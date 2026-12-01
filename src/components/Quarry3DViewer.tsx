@@ -42,7 +42,6 @@ import {
   hypsometricColorRgb,
   renderHypsometryCanvas,
   renderOrthophotoCanvas,
-  sampleProfileLine,
   type ProfileSample,
   type QuarryTerrainData,
 } from '../utils/quarryTerrainModel.ts';
@@ -82,6 +81,13 @@ import {
 } from '../utils/dxfContourParser.ts';
 import type { FlightDxfOverlay, Quarry, Stockpile, Survey } from '../types.ts';
 import { formatEsInt, formatEsNumber } from '../utils/numberFormat.ts';
+import {
+  buildSceneSurfaceSampler,
+  computeDefaultProfileEndpoints,
+  sampleSceneProfile3D,
+  type PlanFootprintBounds,
+  type SceneSurfaceSampler,
+} from '../utils/profile3DSampler.ts';
 
 type RenderMode3D = 'ortofoto' | 'hipsometria' | 'curvas' | 'nube' | 'tin' | 'dxf';
 type CameraPresetId = 'oblique' | 'nadir' | 'north' | 'east';
@@ -243,6 +249,8 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
   const [hoverSampleIdx, setHoverSampleIdx] = useState<number | null>(null);
   const [showProfilePanel, setShowProfilePanel] = useState<boolean>(false);
   const [showProfileIn3D, setShowProfileIn3D] = useState<boolean>(false);
+  const [scenePlanBounds, setScenePlanBounds] = useState<PlanFootprintBounds | null>(null);
+  const [surfaceRevision, setSurfaceRevision] = useState<number>(0);
 
   const [internalShowDxfOverlay, setInternalShowDxfOverlay] = useState<boolean>(true);
   const [internalShowDxfContours, setInternalShowDxfContours] = useState<boolean>(true);
@@ -356,6 +364,9 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
   const metersPerUnitRef = useRef<number>(1);
   const isCssFullscreenRef = useRef<boolean>(isCssFullscreen);
   const showProfileIn3DRef = useRef<boolean>(showProfileIn3D);
+  const customPtsRef = useRef<Array<{ x: number; z: number }>>(customPts);
+  const hoverSampleIdxRef = useRef<number | null>(hoverSampleIdx);
+  const surfaceSamplerRef = useRef<SceneSurfaceSampler>({ kind: 'dem' });
   const dxfOverlayRef = useRef<FlightDxfOverlay | null>(dxfOverlay);
   const dxfStockpilesRef = useRef<Stockpile[]>(dxfStockpiles);
   const showDxfOverlayRef = useRef<boolean>(showDxfOverlay);
@@ -379,6 +390,8 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
   externalHeightSpanRef.current = externalHeightSpan;
   profileModeRef.current = profileMode;
   showProfileIn3DRef.current = showProfileIn3D;
+  customPtsRef.current = customPts;
+  hoverSampleIdxRef.current = hoverSampleIdx;
   dxfOverlayRef.current = dxfOverlay;
   dxfStockpilesRef.current = dxfStockpiles;
   showDxfOverlayRef.current = showDxfOverlay;
@@ -413,6 +426,11 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
       }`,
     [quarry?.id, activeFlight?.id, external3DSource?.fileName]
   );
+
+  useEffect(() => {
+    setCustomPts([]);
+    setHoverSampleIdx(null);
+  }, [quarry?.id, activeFlight?.id, external3DSource?.fileName]);
 
   // Hydrate saved volumes, materials, labels & pins for this quarry/flight/model
   useEffect(() => {
@@ -504,7 +522,6 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
     tinBaseMat: THREE.MeshStandardMaterial;
     profileGroup: THREE.Group;
     profileLine: THREE.Line;
-    profileRibbon: THREE.Mesh;
     drawOverlayGroup: THREE.Group;
     dxfOverlayGroup: THREE.Group;
     dxfContourGroup: THREE.Group;
@@ -526,6 +543,8 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
       p1: { x: number; z: number },
       ex: number
     ) => void;
+    updateProfileHoverMarker: (sampleIdx: number | null) => void;
+    refreshSurfaceSampler: () => void;
     rebuildDrawOverlay: () => void;
     rebuildDxfOverlay: () => void;
     rebuildDxfContourOverlay: () => void;
@@ -533,20 +552,31 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
     isSoftwareGl: boolean;
   } | null>(null);
 
-  // Compute active profile endpoints
+  // Compute active profile endpoints using true active model bounds when available
   const activeProfileSegment = useMemo(() => {
+    const defaultA = scenePlanBounds
+      ? computeDefaultProfileEndpoints(scenePlanBounds, 'A')
+      : {
+          p0: { x: terrain.defaultProfileA.x0, z: terrain.defaultProfileA.z0 },
+          p1: { x: terrain.defaultProfileA.x1, z: terrain.defaultProfileA.z1 },
+        };
+    const defaultB = scenePlanBounds
+      ? computeDefaultProfileEndpoints(scenePlanBounds, 'B')
+      : {
+          p0: { x: terrain.defaultProfileB.x0, z: terrain.defaultProfileB.z0 },
+          p1: { x: terrain.defaultProfileB.x1, z: terrain.defaultProfileB.z1 },
+        };
+
     if (profileMode === 'A') {
       return {
         label: "Perfil A–A' (Oeste–Este)",
-        p0: { x: terrain.defaultProfileA.x0, z: terrain.defaultProfileA.z0 },
-        p1: { x: terrain.defaultProfileA.x1, z: terrain.defaultProfileA.z1 },
+        ...defaultA,
       };
     }
     if (profileMode === 'B') {
       return {
         label: "Perfil B–B' (Norte–Sur)",
-        p0: { x: terrain.defaultProfileB.x0, z: terrain.defaultProfileB.z0 },
-        p1: { x: terrain.defaultProfileB.x1, z: terrain.defaultProfileB.z1 },
+        ...defaultB,
       };
     }
     if (customPts.length === 2) {
@@ -561,34 +591,37 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
         customPts.length === 1
           ? 'Selecciona el 2.º punto sobre el modelo 3D'
           : 'Haz 2 clics en el modelo 3D para trazar el corte',
-      p0: terrain.defaultProfileA.x0 !== undefined ? { x: terrain.defaultProfileA.x0, z: terrain.defaultProfileA.z0 } : { x: -160, z: 0 },
-      p1: { x: terrain.defaultProfileA.x1, z: terrain.defaultProfileA.z1 },
+      ...defaultA,
     };
-  }, [profileMode, customPts, terrain]);
+  }, [profileMode, customPts, terrain, scenePlanBounds]);
 
   const profileSamples = useMemo<ProfileSample[]>(() => {
-    const raw = sampleProfileLine(
+    const res = sampleSceneProfile3D({
+      p0: activeProfileSegment.p0,
+      p1: activeProfileSegment.p1,
+      sampleCount: 120,
+      sampler: surfaceSamplerRef.current,
+      exaggeration: exaggerationRef.current,
       terrain,
-      activeProfileSegment.p0.x,
-      activeProfileSegment.p0.z,
-      activeProfileSegment.p1.x,
-      activeProfileSegment.p1.z,
-      120
-    );
-    return raw.map((s) => ({
-      ...s,
-      elevationM:
-        Math.round(
-          demElevToViewerZ(
-            s.elevationM,
-            demElevationBounds.minM,
-            demElevationBounds.maxM,
-            zMinM,
-            zMaxM
-          ) * 100
-        ) / 100,
-    }));
-  }, [terrain, activeProfileSegment, demElevationBounds, zMinM, zMaxM]);
+      demBounds: demElevationBounds,
+      zMinM,
+      zMaxM,
+      metersPerUnit: metersPerUnitRef.current,
+      externalHeightSpan,
+      demElevToBaseY,
+      demElevToViewerZ,
+      baseYToViewerZ,
+    });
+    return res.samples;
+  }, [
+    terrain,
+    activeProfileSegment,
+    demElevationBounds,
+    zMinM,
+    zMaxM,
+    surfaceRevision,
+    externalHeightSpan,
+  ]);
 
   // Fullscreen state synchronization & CSS fallback body scroll lock
   useEffect(() => {
@@ -1340,26 +1373,35 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
     baseGrid.position.y = -14.2;
     scene.add(baseGrid);
 
-    // 7. Transverse Profile Line + Vertical Ribbon on terrain
+    // 7. Transverse Profile Line + Start/End Surface Points on terrain/model
     const profileGroup = new THREE.Group();
     const profileLineGeom = new THREE.BufferGeometry();
     const profileLine = new THREE.Line(
       profileLineGeom,
-      new THREE.LineBasicMaterial({ color: '#f43f5e' })
-    );
-    const profileRibbonGeom = new THREE.BufferGeometry();
-    const profileRibbon = new THREE.Mesh(
-      profileRibbonGeom,
-      new THREE.MeshBasicMaterial({
-        color: '#fb7185',
+      new THREE.LineBasicMaterial({
+        color: '#f43f5e',
         transparent: true,
-        opacity: 0.22,
-        side: THREE.DoubleSide,
+        opacity: 0.98,
         depthWrite: false,
       })
     );
-    profileGroup.add(profileRibbon);
+    profileLine.renderOrder = 20;
+
+    const profileMarkersGroup = new THREE.Group();
+    const profileHoverGroup = new THREE.Group();
+    profileHoverGroup.visible = false;
+    const hoverDotGeom = new THREE.SphereGeometry(1, 14, 14);
+    const hoverDotMat = new THREE.MeshBasicMaterial({
+      color: '#facc15',
+      toneMapped: false,
+    });
+    const hoverDotMesh = new THREE.Mesh(hoverDotGeom, hoverDotMat);
+    hoverDotMesh.renderOrder = 23;
+    profileHoverGroup.add(hoverDotMesh);
+
     profileGroup.add(profileLine);
+    profileGroup.add(profileMarkersGroup);
+    profileGroup.add(profileHoverGroup);
     scene.add(profileGroup);
 
     // 8. Host Group for Uploaded External 3D Meshes & Point Clouds
@@ -1488,46 +1530,190 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
       skirtGeom.computeVertexNormals();
     };
 
+    let activeProfileSurfPts: Array<{ x: number; ySurf: number; z: number }> = [];
+    let activeProfileHorizSpan = 400;
+
+    const updateProfileHoverMarker = (sampleIdx: number | null) => {
+      if (
+        sampleIdx === null ||
+        !showProfileIn3DRef.current ||
+        activeProfileSurfPts.length === 0 ||
+        sampleIdx < 0 ||
+        sampleIdx >= activeProfileSurfPts.length
+      ) {
+        profileHoverGroup.visible = false;
+        return;
+      }
+      const pt = activeProfileSurfPts[sampleIdx];
+      const dotRadius = Math.max(0.35, activeProfileHorizSpan * 0.0022);
+      hoverDotMesh.position.set(pt.x, pt.ySurf, pt.z);
+      hoverDotMesh.scale.setScalar(dotRadius);
+      profileHoverGroup.visible = true;
+    };
+
     const updateProfileGeometry = (
       p0: { x: number; z: number },
       p1: { x: number; z: number },
       ex: number
     ) => {
-      const steps = 100;
+      while (profileMarkersGroup.children.length > 0) {
+        const child = profileMarkersGroup.children[0];
+        profileMarkersGroup.remove(child);
+        disposeObject3DTree(child);
+      }
+
+      const mode = profileModeRef.current;
+      const customPoints = customPtsRef.current;
+
+      // Custom mode before 1st point: clear cut until user clicks P1
+      if (mode === 'custom' && customPoints.length === 0) {
+        activeProfileSurfPts = [];
+        profileLine.visible = false;
+        profileHoverGroup.visible = false;
+        return;
+      }
+
+      // Custom mode with only 1st point placed: show P1 surface point while awaiting P2
+      if (mode === 'custom' && customPoints.length === 1) {
+        activeProfileSurfPts = [];
+        profileLine.visible = false;
+        profileHoverGroup.visible = false;
+
+        const pt1 = customPoints[0];
+        const singleRes = sampleSceneProfile3D({
+          p0: pt1,
+          p1: pt1,
+          sampleCount: 2,
+          sampler: surfaceSamplerRef.current,
+          exaggeration: ex,
+          terrain,
+          demBounds: demElevationBoundsRef.current,
+          zMinM: zMinMRef.current,
+          zMaxM: zMaxMRef.current,
+          metersPerUnit: metersPerUnitRef.current,
+          externalHeightSpan: externalHeightSpanRef.current,
+          demElevToBaseY,
+          demElevToViewerZ,
+          baseYToViewerZ,
+        });
+        const hSpan = singleRes.horizSpan;
+        const surfOffset = Math.max(0.18, hSpan * 0.0007);
+        const ySurf = singleRes.points3D[0].baseY * ex + surfOffset;
+        const capRadius = Math.max(0.32, hSpan * 0.002);
+
+        const pointMat = new THREE.MeshBasicMaterial({ color: '#f43f5e', toneMapped: false });
+        const startSphere = new THREE.Mesh(new THREE.SphereGeometry(capRadius, 14, 14), pointMat);
+        startSphere.position.set(pt1.x, ySurf, pt1.z);
+        startSphere.renderOrder = 22;
+
+        profileMarkersGroup.add(startSphere);
+        return;
+      }
+
+      const sampled = sampleSceneProfile3D({
+        p0,
+        p1,
+        sampleCount: 120,
+        sampler: surfaceSamplerRef.current,
+        exaggeration: ex,
+        terrain,
+        demBounds: demElevationBoundsRef.current,
+        zMinM: zMinMRef.current,
+        zMaxM: zMaxMRef.current,
+        metersPerUnit: metersPerUnitRef.current,
+        externalHeightSpan: externalHeightSpanRef.current,
+        demElevToBaseY,
+        demElevToViewerZ,
+        baseYToViewerZ,
+      });
+
+      const pts = sampled.points3D;
+      const steps = pts.length;
+      const hSpan = sampled.horizSpan;
+      activeProfileHorizSpan = hSpan;
+      const surfOffset = Math.max(0.18, hSpan * 0.0007);
+      const tubeRadius = Math.max(0.11, hSpan * 0.00055);
+      const capRadius = Math.max(0.3, hSpan * 0.0018);
+
       const linePos = new Float32Array(steps * 3);
-      const ribPos: number[] = [];
-      const demMin = demElevationBoundsRef.current.minM;
-      const demMax = demElevationBoundsRef.current.maxM;
+      const curvePts: THREE.Vector3[] = new Array(steps);
+      activeProfileSurfPts = new Array(steps);
 
       for (let i = 0; i < steps; i++) {
-        const t = i / (steps - 1);
-        const wx = p0.x + (p1.x - p0.x) * t;
-        const wz = p0.z + (p1.z - p0.z) * t;
-        const elev = terrain.sampleElevationAt(wx, wz);
-        const ySurf = demElevToBaseY(elev, demMin, demMax) * ex + 0.45;
-        const yTop = ySurf + 14;
+        const pt = pts[i];
+        const ySurf = pt.baseY * ex + surfOffset;
+        activeProfileSurfPts[i] = { x: pt.x, ySurf, z: pt.z };
+        curvePts[i] = new THREE.Vector3(pt.x, ySurf, pt.z);
 
-        linePos[i * 3] = wx;
+        linePos[i * 3] = pt.x;
         linePos[i * 3 + 1] = ySurf;
-        linePos[i * 3 + 2] = wz;
+        linePos[i * 3 + 2] = pt.z;
+      }
 
-        if (i < steps - 1) {
-          const t2 = (i + 1) / (steps - 1);
-          const wx2 = p0.x + (p1.x - p0.x) * t2;
-          const wz2 = p0.z + (p1.z - p0.z) * t2;
-          const elev2 = terrain.sampleElevationAt(wx2, wz2);
-          const ySurf2 = demElevToBaseY(elev2, demMin, demMax) * ex + 0.45;
-          const yTop2 = ySurf2 + 14;
+      profileLine.visible = true;
+      profileLineGeom.setAttribute('position', new THREE.BufferAttribute(linePos, 3));
+      profileLineGeom.computeBoundingSphere();
 
-          ribPos.push(wx, ySurf, wz, wx2, ySurf2, wz2, wx, yTop, wz);
-          ribPos.push(wx2, ySurf2, wz2, wx2, yTop2, wz2, wx, yTop, wz);
+      // Surface-hugging fine 3D line + start/end surface spheres only
+      if (curvePts.length >= 2) {
+        const cutCurve = new THREE.CatmullRomCurve3(curvePts, false, 'centripetal', 0.2);
+        const tubeGeom = new THREE.TubeGeometry(cutCurve, Math.min(120, curvePts.length), tubeRadius, 6, false);
+        const tubeMat = new THREE.MeshBasicMaterial({
+          color: '#f43f5e',
+          toneMapped: false,
+        });
+        const tubeMesh = new THREE.Mesh(tubeGeom, tubeMat);
+        tubeMesh.renderOrder = 20;
+        profileMarkersGroup.add(tubeMesh);
+
+        const startSurf = activeProfileSurfPts[0];
+        const endSurf = activeProfileSurfPts[steps - 1];
+        for (const endPt of [startSurf, endSurf]) {
+          const endSphere = new THREE.Mesh(new THREE.SphereGeometry(capRadius, 12, 12), tubeMat);
+          endSphere.position.set(endPt.x, endPt.ySurf, endPt.z);
+          endSphere.renderOrder = 22;
+          profileMarkersGroup.add(endSphere);
         }
       }
 
-      profileLineGeom.setAttribute('position', new THREE.BufferAttribute(linePos, 3));
-      profileRibbonGeom.setAttribute('position', new THREE.Float32BufferAttribute(ribPos, 3));
-      profileLineGeom.computeBoundingSphere();
-      profileRibbonGeom.computeBoundingSphere();
+      updateProfileHoverMarker(hoverSampleIdxRef.current);
+    };
+
+    const refreshSurfaceSampler = () => {
+      const extAsset = sceneRef.current?.externalAsset ?? null;
+      const extLoaded = Boolean(extAsset && hasExternalRef.current);
+      const contourLoaded = Boolean(contourDxfRef.current && dxfContourGroup.children.length > 0);
+      const hasCustomOrtho = Boolean(customOrthoCanvasRef.current && sceneRef.current?.customOrthoTexture);
+
+      const { sampler, bounds } = buildSceneSurfaceSampler({
+        hasExternal: extLoaded,
+        externalHost,
+        externalCadTransform: extAsset?.cadTransform ?? null,
+        exaggeration: exaggerationRef.current,
+        contourLoaded,
+        dxfContourGroup,
+        contourCadTransform: contourCadTransformRef.current,
+        hasCustomOrtho,
+        customOrthoMesh,
+        orthoCadTransform: orthoCadTransformRef.current,
+      });
+
+      surfaceSamplerRef.current = sampler;
+      setScenePlanBounds((prev) => {
+        if (!prev && !bounds) return prev;
+        if (
+          prev &&
+          bounds &&
+          Math.abs(prev.minX - bounds.minX) < 0.01 &&
+          Math.abs(prev.maxX - bounds.maxX) < 0.01 &&
+          Math.abs(prev.minZ - bounds.minZ) < 0.01 &&
+          Math.abs(prev.maxZ - bounds.maxZ) < 0.01
+        ) {
+          return prev;
+        }
+        return bounds;
+      });
+      setSurfaceRevision((r) => r + 1);
     };
 
     const updateExaggeration = (ex: number) => {
@@ -1597,7 +1783,7 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
       contourGroup.visible = !hideSyntheticDem && mode === 'curvas';
       pointCloud.visible = !hideSyntheticDem && mode === 'nube';
       tinWireMesh.visible = !hideSyntheticDem && mode === 'tin';
-      profileGroup.visible = !hideSyntheticDem && showProfileIn3DRef.current;
+      profileGroup.visible = showProfileIn3DRef.current;
       externalHost.visible = extLoaded;
 
       const showOrthoPlane =
@@ -2223,7 +2409,44 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
 
       raycaster.setFromCamera(pointer, camera);
 
-      // 1. Check 3D DXF Stockpile polygons first when DXF overlay is visible
+      // 1. If in custom profile mode ('Libre'), pick 2 surface points across active 3D model/DEM/ortho/contours
+      if (profileModeRef.current === 'custom' && showProfileIn3DRef.current) {
+        let hitPt = pickSurfacePoint3D(raycaster, pointer, camera, {
+          hasExternal: hasExternalRef.current,
+          terrainMesh,
+          externalHost,
+          customOrthoMesh,
+          maxPointSamples: 60_000,
+        });
+        if (!hitPt && dxfContourGroup.visible && dxfContourGroup.children.length > 0) {
+          const cBox = new THREE.Box3().setFromObject(dxfContourGroup);
+          if (!cBox.isEmpty()) {
+            const midY = (cBox.min.y + cBox.max.y) * 0.5;
+            const hitPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -midY);
+            const planePt = new THREE.Vector3();
+            if (raycaster.ray.intersectPlane(hitPlane, planePt)) {
+              if (
+                planePt.x >= cBox.min.x - 10 &&
+                planePt.x <= cBox.max.x + 10 &&
+                planePt.z >= cBox.min.z - 10 &&
+                planePt.z <= cBox.max.z + 10
+              ) {
+                hitPt = planePt;
+              }
+            }
+          }
+        }
+        if (hitPt) {
+          const picked = hitPt;
+          setCustomPts((prev) => {
+            if (prev.length >= 2) return [{ x: picked.x, z: picked.z }];
+            return [...prev, { x: picked.x, z: picked.z }];
+          });
+          return;
+        }
+      }
+
+      // 2. Check 3D DXF Stockpile polygons when DXF overlay is visible
       const dxfHits = dxfOverlayGroup.visible
         ? raycaster.intersectObjects(dxfOverlayGroup.children, true)
         : [];
@@ -2243,18 +2466,6 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
             requestRender();
           }
           return;
-        }
-      }
-
-      // 2. If in custom profile mode, allow clicking 2 terrain points
-      if (profileModeRef.current === 'custom' && showProfileIn3DRef.current) {
-        const terrainHits = raycaster.intersectObject(terrainMesh, false);
-        if (terrainHits.length > 0) {
-          const pt = terrainHits[0].point;
-          setCustomPts((prev) => {
-            if (prev.length >= 2) return [{ x: pt.x, z: pt.z }];
-            return [...prev, { x: pt.x, z: pt.z }];
-          });
         }
       }
     };
@@ -2328,7 +2539,6 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
       tinBaseMat,
       profileGroup,
       profileLine,
-      profileRibbon,
       drawOverlayGroup,
       dxfOverlayGroup,
       dxfContourGroup,
@@ -2346,6 +2556,8 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
       updateExaggeration,
       updateRenderVisibility,
       updateProfileGeometry,
+      updateProfileHoverMarker,
+      refreshSurfaceSampler,
       rebuildDrawOverlay,
       rebuildDxfOverlay,
       rebuildDxfContourOverlay,
@@ -2358,6 +2570,7 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
     rebuildCustomOrthoPlane();
     rebuildDxfOverlay();
     updateRenderVisibility(renderModeRef.current);
+    refreshSurfaceSampler();
     requestRender();
 
     return () => {
@@ -2374,6 +2587,8 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
       disposeObject3DTree(dxfOverlayGroup);
       disposeObject3DTree(dxfContourGroup);
       disposeObject3DTree(refPlaneGroup);
+      disposeObject3DTree(profileMarkersGroup);
+      disposeObject3DTree(profileHoverGroup);
       if (sceneRef.current?.externalAsset) {
         sceneRef.current.externalAsset.dispose();
         sceneRef.current.externalAsset = null;
@@ -2396,7 +2611,7 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
       minorGeom.dispose();
       masterGeom.dispose();
       profileLineGeom.dispose();
-      profileRibbonGeom.dispose();
+      (profileLine.material as THREE.Material).dispose();
       orthoMat.dispose();
       hypsoMat.dispose();
       contourBaseMat.dispose();
@@ -2515,6 +2730,7 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
       setExternalError(null);
       setExternalInfo(null);
       ctx.updateRenderVisibility(renderModeRef.current);
+      ctx.refreshSurfaceSampler();
       ctx.rebuildDrawOverlay();
       ctx.rebuildDxfOverlay();
       if (contourDxfRef.current || customOrthoCanvasRef.current) {
@@ -2581,6 +2797,7 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
         ctx.rebuildDxfContourOverlay();
         ctx.rebuildCustomOrthoPlane();
         ctx.updateRenderVisibility(renderModeRef.current);
+        ctx.refreshSurfaceSampler();
         ctx.rebuildDrawOverlay();
         ctx.rebuildDxfOverlay();
 
@@ -2699,6 +2916,7 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
     }
 
     ctx.updateRenderVisibility(renderModeRef.current);
+    ctx.refreshSurfaceSampler();
     ctx.rebuildDxfOverlay();
 
     if (!external3DSource && !contourDxfRef.current && customOrthoCanvas) {
@@ -2717,7 +2935,7 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
     ctx.requestRender();
   }, [renderMode, showProfileIn3D, showDxfOverlay, dxfOverlay, showDxfContours, contourDxf]);
 
-  // React to exaggeration and Z range change
+  // React to exaggeration, profile selection, Z range, and surface updates
   useEffect(() => {
     const ctx = sceneRef.current;
     if (!ctx) return;
@@ -2730,7 +2948,24 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
     ctx.rebuildDrawOverlay();
     ctx.rebuildDxfOverlay();
     ctx.requestRender();
-  }, [exaggeration, activeProfileSegment, zMinM, zMaxM]);
+  }, [
+    exaggeration,
+    activeProfileSegment,
+    zMinM,
+    zMaxM,
+    showProfileIn3D,
+    profileMode,
+    customPts,
+    surfaceRevision,
+  ]);
+
+  // Sync 3D hover indicator on the profile cut with chart hover
+  useEffect(() => {
+    const ctx = sceneRef.current;
+    if (!ctx) return;
+    ctx.updateProfileHoverMarker(hoverSampleIdx);
+    ctx.requestRender();
+  }, [hoverSampleIdx, showProfileIn3D, surfaceRevision, exaggeration, activeProfileSegment]);
 
   // Rebuild uploaded Contour DXF 3D geometry whenever contourDxf changes
   useEffect(() => {
@@ -2765,6 +3000,7 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
       }
     }
     ctx.updateRenderVisibility(renderModeRef.current);
+    ctx.refreshSurfaceSampler();
     ctx.rebuildDxfOverlay();
     ctx.requestRender();
   }, [contourDxf, external3DSource]);
@@ -3219,6 +3455,7 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
                       syncAutoZFromExternalAsset(ctx.externalAsset);
                       onModelBoundsChangeRef.current?.({ ...ctx.externalAsset.cadTransform });
                       ctx.rebuildCustomOrthoPlane();
+                      ctx.refreshSurfaceSampler();
                       ctx.rebuildDrawOverlay();
                       ctx.rebuildDxfOverlay();
                       ctx.rebuildDxfContourOverlay();
@@ -4925,7 +5162,13 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2.5 shrink-0">
           <button
             type="button"
-            onClick={() => setShowProfilePanel((v) => !v)}
+            onClick={() =>
+              setShowProfilePanel((v) => {
+                const next = !v;
+                if (next) setShowProfileIn3D(true);
+                return next;
+              })
+            }
             className="flex items-center gap-2 min-w-0 text-left group cursor-pointer"
             title={showProfilePanel ? 'Minimizar sección de perfiles' : 'Desplegar sección de perfiles'}
             aria-expanded={showProfilePanel}
@@ -4978,9 +5221,12 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
                   onClick={() => {
                     setProfileMode(pid);
                     setShowProfilePanel(true);
+                    setShowProfileIn3D(true);
                     if (pid === 'custom') {
                       setCustomPts([]);
-                      setShowProfileIn3D(true);
+                      setDrawTool('orbit');
+                      setActiveDrawPoints([]);
+                      previewDrawPointRef.current = null;
                     }
                   }}
                   className={`px-2 py-1 rounded-lg text-[11px] font-mono font-bold transition cursor-pointer ${
@@ -5037,7 +5283,13 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
 
               <button
                 type="button"
-                onClick={() => setShowProfilePanel((v) => !v)}
+                onClick={() =>
+                  setShowProfilePanel((v) => {
+                    const next = !v;
+                    if (next) setShowProfileIn3D(true);
+                    return next;
+                  })
+                }
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 border transition cursor-pointer ${
                   showProfilePanel
                     ? 'text-gray-300 hover:text-white bg-gray-800/80 border-gray-700 hover:border-gray-600'

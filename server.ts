@@ -25,6 +25,7 @@ const FILES_ROOT_DIR = path.resolve(
 );
 const STORAGE_DIR = FILES_ROOT_DIR;
 const TMP_UPLOAD_DIR = path.join(STORAGE_DIR, '.tmp');
+const TMP_CHUNKS_DIR = path.join(TMP_UPLOAD_DIR, 'chunks');
 const DELIVERABLES_INDEX_PATH = path.join(STORAGE_DIR, 'deliverables-index.json');
 const LEGACY_DELIVERABLES_INDEX_PATH = path.join(STORAGE_DIR, 'vuelos', 'deliverables-index.json');
 const STOCKPILE_PHOTOS_INDEX_PATH = path.join(STORAGE_DIR, 'stockpile-photos.json');
@@ -111,6 +112,7 @@ interface ServerStockpilePhotoRecord {
 function ensureStorageDirectories(): void {
   fs.mkdirSync(FILES_ROOT_DIR, { recursive: true });
   fs.mkdirSync(TMP_UPLOAD_DIR, { recursive: true });
+  fs.mkdirSync(TMP_CHUNKS_DIR, { recursive: true });
 }
 
 const MAX_FOLDER_CODE_LEN = 8;
@@ -941,6 +943,20 @@ const DANGEROUS_EXTENSIONS = new Set([
 ]);
 
 ensureStorageDirectories();
+try {
+  const staleCutoffMs = Date.now() - 6 * 60 * 60 * 1000;
+  for (const entry of fs.readdirSync(TMP_CHUNKS_DIR, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const dirPath = path.join(TMP_CHUNKS_DIR, entry.name);
+    if (!isPathInsideDir(dirPath, TMP_CHUNKS_DIR)) continue;
+    const st = fs.statSync(dirPath);
+    if (st.mtimeMs < staleCutoffMs) {
+      fs.rmSync(dirPath, { recursive: true, force: true });
+    }
+  }
+} catch {
+  // Ignore startup chunk cleanup errors
+}
 ensureExampleAssetsSeeded({
   storageDir: STORAGE_DIR,
   deliverablesIndexPath: DELIVERABLES_INDEX_PATH,
@@ -954,6 +970,9 @@ ensureExampleAssetsSeeded({
   formatFileSize,
 });
 
+const MAX_DELIVERABLE_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB max per deliverable
+const CHUNK_UPLOAD_PART_BYTES = 8 * 1024 * 1024; // 8 MB per chunk (< 32 MB proxy limit)
+
 const upload = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, cb) => {
@@ -966,7 +985,23 @@ const upload = multer({
     },
   }),
   limits: {
-    fileSize: 2 * 1024 * 1024 * 1024, // 2 GB max per deliverable
+    fileSize: MAX_DELIVERABLE_BYTES,
+  },
+});
+
+const uploadChunk = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => {
+      ensureStorageDirectories();
+      cb(null, TMP_UPLOAD_DIR);
+    },
+    filename: (_req, _file, cb) => {
+      const unique = `chunk-${Date.now()}-${Math.round(Math.random() * 1e6)}.part`;
+      cb(null, unique);
+    },
+  }),
+  limits: {
+    fileSize: 24 * 1024 * 1024, // Safety ceiling above 8 MB chunk
   },
 });
 
@@ -1259,6 +1294,181 @@ async function startServer(): Promise<void> {
     });
   });
 
+  interface ResolvedDeliverableUploadMeta {
+    quarryId: number;
+    surveyId?: number;
+    clientCode: string;
+    clientName: string;
+    clientFolder: string;
+    flightSubFolder: string;
+    flightDir: string;
+    finalFileName: string;
+    finalDestPath: string;
+    title: string;
+    category: string;
+    crs: string;
+    overwrite: boolean;
+  }
+
+  function resolveDeliverableUploadParams(
+    user: AuthTokenPayload,
+    body: Record<string, unknown>,
+    fallbackFileName: string
+  ): { ok: true; data: ResolvedDeliverableUploadMeta } | { ok: false; status: number; payload: Record<string, unknown> } {
+    const quarryId = Number(body.quarryId);
+    if (!Number.isFinite(quarryId) || quarryId <= 0) {
+      return {
+        ok: false,
+        status: 400,
+        payload: { error: 'Falta seleccionar una explotación válida.' },
+      };
+    }
+
+    const surveyIdRaw = body.surveyId !== undefined && body.surveyId !== '' ? Number(body.surveyId) : undefined;
+    const surveyId = surveyIdRaw && Number.isFinite(surveyIdRaw) ? surveyIdRaw : undefined;
+
+    let clientCode = sanitizeClientCode(typeof body.clientCode === 'string' ? body.clientCode : undefined);
+    const clientName = (typeof body.clientName === 'string' ? body.clientName : 'Cliente General').trim() || 'Cliente General';
+    let targetExplicitFolder = typeof body.clientFolder === 'string' ? body.clientFolder : undefined;
+
+    // Strict authorization: Client users can ONLY upload to their own client directory
+    if (user.role === 'client') {
+      if (!user.clientFolder) {
+        return {
+          ok: false,
+          status: 403,
+          payload: { error: 'Tu usuario no tiene asociada una carpeta de cliente válida.' },
+        };
+      }
+      targetExplicitFolder = user.clientFolder;
+      clientCode = user.clientCode || clientCode;
+    }
+
+    const { clientFolder, clientDir } = ensureClientDirectoryOnDisk(
+      clientCode,
+      clientName,
+      targetExplicitFolder
+    );
+
+    const rawFlightCode =
+      (typeof body.flightCode === 'string' ? body.flightCode.trim() : '') ||
+      (surveyId ? `VUE-${surveyId}` : 'GENERAL');
+    const rawFlightNotes = (typeof body.flightNotes === 'string' ? body.flightNotes.trim() : '') || 'Vuelo';
+    const { flightSubFolder, flightDir } = ensureFlightSubDirectory(clientDir, rawFlightCode, rawFlightNotes);
+
+    const requestedFileName =
+      (typeof body.fileName === 'string' ? body.fileName.trim() : '') || fallbackFileName;
+    const finalFileName = sanitizeFileName(requestedFileName);
+
+    const ext = path.extname(finalFileName).toLowerCase();
+    if (!ALLOWED_DELIVERABLE_EXTENSIONS.has(ext)) {
+      return {
+        ok: false,
+        status: 400,
+        payload: {
+          error: `Extensión de archivo "${ext}" no permitida por seguridad. Solo se admiten formatos fotogramétricos, nubes de puntos, mallas 3D, ortofotos, CAD y reportes.`,
+          code: 'FORBIDDEN_FILE_TYPE',
+        },
+      };
+    }
+
+    const finalDestPath = path.join(flightDir, finalFileName);
+    if (!isPathInsideDir(finalDestPath, flightDir)) {
+      return {
+        ok: false,
+        status: 400,
+        payload: { error: 'Nombre de archivo no válido.' },
+      };
+    }
+
+    const overwrite = body.overwrite === true || body.overwrite === 'true';
+    const title = ((typeof body.title === 'string' ? body.title : '') || finalFileName).trim();
+    const category = ((typeof body.category === 'string' ? body.category : '') || 'pdf_report').trim();
+    const crs = ((typeof body.crs === 'string' ? body.crs : '') || 'ETRS89 / UTM zone 30N (EPSG:25830)').trim();
+
+    return {
+      ok: true,
+      data: {
+        quarryId,
+        surveyId,
+        clientCode,
+        clientName,
+        clientFolder,
+        flightSubFolder,
+        flightDir,
+        finalFileName,
+        finalDestPath,
+        title,
+        category,
+        crs,
+        overwrite,
+      },
+    };
+  }
+
+  function registerDeliverableOnDisk(
+    meta: ResolvedDeliverableUploadMeta,
+    expectedSize: number,
+    alreadyExists: boolean
+  ): { bytesStored: number; record: ServerDeliverableRecord } {
+    if (!fs.existsSync(meta.finalDestPath)) {
+      throw new Error('El archivo no se encontró en el servidor tras finalizar la escritura.');
+    }
+    const finalStat = fs.statSync(meta.finalDestPath);
+    if (!finalStat.isFile() || (expectedSize > 0 && finalStat.size !== expectedSize)) {
+      throw new Error('Error de integridad: el tamaño almacenado no coincide con el archivo subido.');
+    }
+
+    const current = readDeliverablesIndex();
+    const existingIdx = current.findIndex(
+      (d) =>
+        d.clientFolder === meta.clientFolder &&
+        d.flightSubFolder === meta.flightSubFolder &&
+        (d.storedFileName || d.fileName) === meta.finalFileName
+    );
+
+    const relativePath = `storage/${meta.clientFolder}/${meta.flightSubFolder}/${meta.finalFileName}`;
+    const shareUrl = `/files/${encodeURIComponent(meta.clientFolder)}/${encodeURIComponent(meta.flightSubFolder)}/${encodeURIComponent(meta.finalFileName)}`;
+    const nextId =
+      existingIdx >= 0
+        ? current[existingIdx].id
+        : current.length > 0
+          ? Math.max(1000, ...current.map((d) => Number(d.id) || 0)) + 1
+          : 1001;
+    const downloadUrl = `/api/deliverables/${nextId}/download`;
+
+    const record: ServerDeliverableRecord = {
+      id: nextId,
+      quarryId: meta.quarryId,
+      surveyId: meta.surveyId,
+      clientCode: meta.clientCode,
+      clientName: meta.clientName,
+      clientFolder: meta.clientFolder,
+      flightSubFolder: meta.flightSubFolder,
+      title: meta.title,
+      category: meta.category,
+      fileUrl: downloadUrl,
+      shareUrl,
+      relativePath,
+      fileName: meta.finalFileName,
+      storedFileName: meta.finalFileName,
+      fileSize: formatFileSize(finalStat.size),
+      crs: meta.crs,
+      uploadDate: new Date().toISOString().slice(0, 10),
+      hasPhysicalFile: true,
+      isServerStored: true,
+      createdAt: new Date().toISOString(),
+    };
+
+    if (existingIdx >= 0) {
+      current.splice(existingIdx, 1);
+    }
+    current.unshift(record);
+    writeDeliverablesIndex(current);
+
+    return { bytesStored: finalStat.size, record };
+  }
+
   // Upload deliverable file into storage/<clientFolder>/<flightCode>-<Mision>/<archivo>
   app.post(
     '/api/deliverables/upload',
@@ -1298,139 +1508,33 @@ async function startServer(): Promise<void> {
 
       try {
         const body = req.body as Record<string, string | undefined>;
-        const quarryId = Number(body.quarryId);
-        if (!Number.isFinite(quarryId) || quarryId <= 0) {
+        const resolved = resolveDeliverableUploadParams(user, body, uploadedFile.originalname);
+        if (!resolved.ok) {
           if (fs.existsSync(uploadedFile.path)) fs.unlinkSync(uploadedFile.path);
-          res.status(400).json({ error: 'Falta seleccionar una explotación válida.' });
+          res.status(resolved.status).json(resolved.payload);
           return;
         }
 
-        const surveyIdRaw = body.surveyId ? Number(body.surveyId) : undefined;
-        const surveyId = surveyIdRaw && Number.isFinite(surveyIdRaw) ? surveyIdRaw : undefined;
-
-        let clientCode = sanitizeClientCode(body.clientCode);
-        let clientName = (body.clientName || 'Cliente General').trim();
-        let targetExplicitFolder = body.clientFolder;
-
-        // Strict authorization: Client users can ONLY upload to their own client directory
-        if (user.role === 'client') {
-          if (!user.clientFolder) {
-            if (fs.existsSync(uploadedFile.path)) fs.unlinkSync(uploadedFile.path);
-            res.status(403).json({ error: 'Tu usuario no tiene asociada una carpeta de cliente válida.' });
-            return;
-          }
-          targetExplicitFolder = user.clientFolder;
-          clientCode = user.clientCode || clientCode;
-        }
-
-        const { clientFolder, clientDir } = ensureClientDirectoryOnDisk(
-          clientCode,
-          clientName,
-          targetExplicitFolder
-        );
-
-        // Determine flight subfolder: <flightCode>-<missionLabel> (e.g. 120V-Vuelo_cantera)
-        const rawFlightCode = body.flightCode?.trim() || (surveyId ? `VUE-${surveyId}` : 'GENERAL');
-        const rawFlightNotes = body.flightNotes?.trim() || 'Vuelo';
-        const { flightSubFolder, flightDir } = ensureFlightSubDirectory(clientDir, rawFlightCode, rawFlightNotes);
-
-        const requestedFileName = body.fileName?.trim() || uploadedFile.originalname;
-        const finalFileName = sanitizeFileName(requestedFileName);
-
-        // Security check: Extension validation
-        const ext = path.extname(finalFileName).toLowerCase();
-        if (!ALLOWED_DELIVERABLE_EXTENSIONS.has(ext)) {
-          if (fs.existsSync(uploadedFile.path)) fs.unlinkSync(uploadedFile.path);
-          res.status(400).json({
-            error: `Extensión de archivo "${ext}" no permitida por seguridad. Solo se admiten formatos fotogramétricos, nubes de puntos, mallas 3D, ortofotos, CAD y reportes.`,
-            code: 'FORBIDDEN_FILE_TYPE',
-          });
-          return;
-        }
-
-        const finalDestPath = path.join(flightDir, finalFileName);
-        if (!isPathInsideDir(finalDestPath, flightDir)) {
-          if (fs.existsSync(uploadedFile.path)) fs.unlinkSync(uploadedFile.path);
-          res.status(400).json({ error: 'Nombre de archivo no válido.' });
-          return;
-        }
-
-        const alreadyExists = fs.existsSync(finalDestPath);
-        const allowOverwrite = body.overwrite === 'true';
-
-        if (alreadyExists && !allowOverwrite) {
+        const meta = resolved.data;
+        const alreadyExists = fs.existsSync(meta.finalDestPath);
+        if (alreadyExists && !meta.overwrite) {
           if (fs.existsSync(uploadedFile.path)) fs.unlinkSync(uploadedFile.path);
           res.status(409).json({
-            error: `El archivo "${finalFileName}" ya existe en storage/${clientFolder}/${flightSubFolder}/. Confirma si deseas sobrescribirlo.`,
+            error: `El archivo "${meta.finalFileName}" ya existe en storage/${meta.clientFolder}/${meta.flightSubFolder}/. Confirma si deseas sobrescribirlo.`,
             code: 'FILE_EXISTS',
             exists: true,
-            fileName: finalFileName,
-            relativePath: `storage/${clientFolder}/${flightSubFolder}/${finalFileName}`,
+            fileName: meta.finalFileName,
+            relativePath: `storage/${meta.clientFolder}/${meta.flightSubFolder}/${meta.finalFileName}`,
           });
           return;
         }
 
-        moveFileSafe(uploadedFile.path, finalDestPath);
-
-        // Explicit verification on disk after moving file
-        if (!fs.existsSync(finalDestPath)) {
-          throw new Error('El archivo no se encontró en el servidor tras finalizar la escritura.');
-        }
-        const finalStat = fs.statSync(finalDestPath);
-        if (!finalStat.isFile() || (uploadedFile.size > 0 && finalStat.size !== uploadedFile.size)) {
-          throw new Error('Error de integridad: el tamaño almacenado no coincide con el archivo subido.');
-        }
-
-        const current = readDeliverablesIndex();
-        const existingIdx = current.findIndex(
-          (d) =>
-            d.clientFolder === clientFolder &&
-            d.flightSubFolder === flightSubFolder &&
-            (d.storedFileName || d.fileName) === finalFileName
-        );
-
-        const relativePath = `storage/${clientFolder}/${flightSubFolder}/${finalFileName}`;
-        const shareUrl = `/files/${encodeURIComponent(clientFolder)}/${encodeURIComponent(flightSubFolder)}/${encodeURIComponent(finalFileName)}`;
-        const nextId =
-          existingIdx >= 0
-            ? current[existingIdx].id
-            : current.length > 0
-              ? Math.max(1000, ...current.map((d) => Number(d.id) || 0)) + 1
-              : 1001;
-        const downloadUrl = `/api/deliverables/${nextId}/download`;
-
-        const record: ServerDeliverableRecord = {
-          id: nextId,
-          quarryId,
-          surveyId,
-          clientCode,
-          clientName,
-          clientFolder,
-          flightSubFolder,
-          title: (body.title || finalFileName).trim(),
-          category: (body.category || 'pdf_report').trim(),
-          fileUrl: downloadUrl,
-          shareUrl,
-          relativePath,
-          fileName: finalFileName,
-          storedFileName: finalFileName,
-          fileSize: formatFileSize(finalStat.size),
-          crs: (body.crs || 'ETRS89 / UTM zone 30N (EPSG:25830)').trim(),
-          uploadDate: new Date().toISOString().slice(0, 10),
-          hasPhysicalFile: true,
-          isServerStored: true,
-          createdAt: new Date().toISOString(),
-        };
-
-        if (existingIdx >= 0) {
-          current.splice(existingIdx, 1);
-        }
-        current.unshift(record);
-        writeDeliverablesIndex(current);
+        moveFileSafe(uploadedFile.path, meta.finalDestPath);
+        const { bytesStored, record } = registerDeliverableOnDisk(meta, uploadedFile.size, alreadyExists);
 
         res.status(alreadyExists ? 200 : 201).json({
           verified: true,
-          bytesStored: finalStat.size,
+          bytesStored,
           deliverable: record,
           overwritten: alreadyExists,
         });
@@ -1448,6 +1552,280 @@ async function startServer(): Promise<void> {
       }
     }
   );
+
+  // Chunked deliverable upload (bypasses proxy 32 MB single-request limit for large models/orthophotos up to 2 GB)
+  const CHUNK_SESSION_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  interface ChunkUploadSessionMeta extends ResolvedDeliverableUploadMeta {
+    uploadId: string;
+    ownerEmail: string;
+    ownerRole: 'admin' | 'client';
+    totalSize: number;
+    totalChunks: number;
+    createdAt: string;
+  }
+
+  app.post('/api/deliverables/upload-chunk/init', requireAuth, (req: Request, res: Response) => {
+    const user = (req as unknown as { authUser: AuthTokenPayload }).authUser;
+    try {
+      ensureStorageDirectories();
+      const body = (req.body || {}) as Record<string, unknown>;
+      const totalSize = Number(body.totalSize);
+      const totalChunks = Number(body.totalChunks);
+
+      if (!Number.isFinite(totalSize) || totalSize <= 0 || totalSize > MAX_DELIVERABLE_BYTES) {
+        res.status(400).json({
+          error: 'Tamaño de archivo no válido (debe ser entre 1 byte y 2 GB).',
+        });
+        return;
+      }
+      if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 1024) {
+        res.status(400).json({ error: 'Número de bloques de subida no válido.' });
+        return;
+      }
+
+      const fallbackName = typeof body.fileName === 'string' ? body.fileName : `entregable_${Date.now()}`;
+      const resolved = resolveDeliverableUploadParams(user, body, fallbackName);
+      if (!resolved.ok) {
+        res.status(resolved.status).json(resolved.payload);
+        return;
+      }
+
+      const meta = resolved.data;
+      const alreadyExists = fs.existsSync(meta.finalDestPath);
+      if (alreadyExists && !meta.overwrite) {
+        res.status(409).json({
+          error: `El archivo "${meta.finalFileName}" ya existe en storage/${meta.clientFolder}/${meta.flightSubFolder}/. Confirma si deseas sobrescribirlo.`,
+          code: 'FILE_EXISTS',
+          exists: true,
+          fileName: meta.finalFileName,
+          relativePath: `storage/${meta.clientFolder}/${meta.flightSubFolder}/${meta.finalFileName}`,
+        });
+        return;
+      }
+
+      const uploadId = crypto.randomUUID();
+      const sessionDir = path.join(TMP_CHUNKS_DIR, uploadId);
+      if (!isPathInsideDir(sessionDir, TMP_CHUNKS_DIR)) {
+        res.status(400).json({ error: 'Identificador de sesión de subida no válido.' });
+        return;
+      }
+      fs.mkdirSync(sessionDir, { recursive: true });
+
+      const sessionMeta: ChunkUploadSessionMeta = {
+        ...meta,
+        uploadId,
+        ownerEmail: user.email,
+        ownerRole: user.role,
+        totalSize,
+        totalChunks,
+        createdAt: new Date().toISOString(),
+      };
+      fs.writeFileSync(path.join(sessionDir, 'meta.json'), JSON.stringify(sessionMeta), 'utf-8');
+
+      res.json({
+        uploadId,
+        chunkSize: CHUNK_UPLOAD_PART_BYTES,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'No se pudo iniciar la subida por bloques.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post(
+    '/api/deliverables/upload-chunk/:uploadId',
+    requireAuth,
+    (req: Request, res: Response, next: NextFunction) => {
+      uploadChunk.single('chunk')(req, res, (err: unknown) => {
+        if (!err) {
+          next();
+          return;
+        }
+        if (err instanceof multer.MulterError) {
+          res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({
+            error: `Error al recibir bloque (${err.code}): ${err.message}`,
+            code: err.code,
+          });
+          return;
+        }
+        const msg = err instanceof Error ? err.message : 'Error procesando el bloque.';
+        res.status(500).json({ error: msg });
+      });
+    },
+    (req: Request, res: Response) => {
+      const user = (req as unknown as { authUser: AuthTokenPayload }).authUser;
+      const chunkFile = req.file;
+      const uploadId = String(req.params.uploadId || '').trim();
+
+      const cleanupTemp = () => {
+        if (chunkFile && fs.existsSync(chunkFile.path)) {
+          try {
+            fs.unlinkSync(chunkFile.path);
+          } catch {
+            // ignore
+          }
+        }
+      };
+
+      if (!CHUNK_SESSION_UUID_RE.test(uploadId)) {
+        cleanupTemp();
+        res.status(400).json({ error: 'ID de subida por bloques inválido.' });
+        return;
+      }
+      if (!chunkFile) {
+        res.status(400).json({ error: 'Falta el bloque binario del archivo.' });
+        return;
+      }
+
+      try {
+        const sessionDir = path.join(TMP_CHUNKS_DIR, uploadId);
+        const metaPath = path.join(sessionDir, 'meta.json');
+        if (!isPathInsideDir(sessionDir, TMP_CHUNKS_DIR) || !fs.existsSync(metaPath)) {
+          cleanupTemp();
+          res.status(404).json({ error: 'Sesión de subida no encontrada o caducada.' });
+          return;
+        }
+
+        const sessionMeta = JSON.parse(fs.readFileSync(metaPath, 'utf-8')) as ChunkUploadSessionMeta;
+        if (user.role !== 'admin' && sessionMeta.ownerEmail !== user.email) {
+          cleanupTemp();
+          res.status(403).json({ error: 'No tienes permiso para escribir en esta subida.' });
+          return;
+        }
+
+        const chunkIndex = Number((req.body as Record<string, unknown>)?.chunkIndex);
+        if (!Number.isInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= sessionMeta.totalChunks) {
+          cleanupTemp();
+          res.status(400).json({ error: 'Índice de bloque fuera de rango.' });
+          return;
+        }
+
+        const partPath = path.join(sessionDir, `part_${String(chunkIndex).padStart(5, '0')}.bin`);
+        if (!isPathInsideDir(partPath, sessionDir)) {
+          cleanupTemp();
+          res.status(400).json({ error: 'Ruta de bloque inválida.' });
+          return;
+        }
+
+        moveFileSafe(chunkFile.path, partPath);
+        res.json({ ok: true, chunkIndex, bytesReceived: chunkFile.size });
+      } catch (err: unknown) {
+        cleanupTemp();
+        const msg = err instanceof Error ? err.message : 'Error guardando bloque en el servidor.';
+        res.status(500).json({ error: msg });
+      }
+    }
+  );
+
+  app.post('/api/deliverables/upload-chunk/:uploadId/complete', requireAuth, (req: Request, res: Response) => {
+    const user = (req as unknown as { authUser: AuthTokenPayload }).authUser;
+    const uploadId = String(req.params.uploadId || '').trim();
+
+    if (!CHUNK_SESSION_UUID_RE.test(uploadId)) {
+      res.status(400).json({ error: 'ID de subida por bloques inválido.' });
+      return;
+    }
+
+    const sessionDir = path.join(TMP_CHUNKS_DIR, uploadId);
+    const metaPath = path.join(sessionDir, 'meta.json');
+    if (!isPathInsideDir(sessionDir, TMP_CHUNKS_DIR) || !fs.existsSync(metaPath)) {
+      res.status(404).json({ error: 'Sesión de subida no encontrada o caducada.' });
+      return;
+    }
+
+    let shouldCleanup = false;
+    try {
+      const sessionMeta = JSON.parse(fs.readFileSync(metaPath, 'utf-8')) as ChunkUploadSessionMeta;
+      if (user.role !== 'admin' && sessionMeta.ownerEmail !== user.email) {
+        res.status(403).json({ error: 'No tienes permiso para finalizar esta subida.' });
+        return;
+      }
+
+      shouldCleanup = true;
+
+      if (!isPathInsideDir(sessionMeta.finalDestPath, sessionMeta.flightDir)) {
+        res.status(400).json({ error: 'Ruta de destino inválida.' });
+        return;
+      }
+
+      fs.mkdirSync(sessionMeta.flightDir, { recursive: true });
+      const alreadyExists = fs.existsSync(sessionMeta.finalDestPath);
+      if (alreadyExists && !sessionMeta.overwrite) {
+        res.status(409).json({
+          error: `El archivo "${sessionMeta.finalFileName}" ya existe en storage/${sessionMeta.clientFolder}/${sessionMeta.flightSubFolder}/. Confirma si deseas sobrescribirlo.`,
+          code: 'FILE_EXISTS',
+          exists: true,
+          fileName: sessionMeta.finalFileName,
+          relativePath: `storage/${sessionMeta.clientFolder}/${sessionMeta.flightSubFolder}/${sessionMeta.finalFileName}`,
+        });
+        return;
+      }
+
+      const partPaths: string[] = [];
+      for (let i = 0; i < sessionMeta.totalChunks; i++) {
+        const p = path.join(sessionDir, `part_${String(i).padStart(5, '0')}.bin`);
+        if (!isPathInsideDir(p, sessionDir) || !fs.existsSync(p)) {
+          res.status(400).json({
+            error: `Falta el bloque ${i + 1} de ${sessionMeta.totalChunks}. Vuelve a intentar la subida.`,
+          });
+          return;
+        }
+        partPaths.push(p);
+      }
+
+      const assembledPath = path.join(sessionDir, 'assembled.tmp');
+      const copyBuf = Buffer.allocUnsafe(1024 * 1024);
+      const outFd = fs.openSync(assembledPath, 'w');
+      try {
+        for (const p of partPaths) {
+          const inFd = fs.openSync(p, 'r');
+          try {
+            let bytesRead = 0;
+            while ((bytesRead = fs.readSync(inFd, copyBuf, 0, copyBuf.length, null)) > 0) {
+              fs.writeSync(outFd, copyBuf, 0, bytesRead);
+            }
+          } finally {
+            fs.closeSync(inFd);
+          }
+        }
+      } finally {
+        fs.closeSync(outFd);
+      }
+
+      const assembledStat = fs.statSync(assembledPath);
+      if (assembledStat.size !== sessionMeta.totalSize) {
+        throw new Error(
+          `Error de integridad al ensamblar el archivo (${assembledStat.size} vs ${sessionMeta.totalSize} bytes).`
+        );
+      }
+
+      moveFileSafe(assembledPath, sessionMeta.finalDestPath);
+      const { bytesStored, record } = registerDeliverableOnDisk(
+        sessionMeta,
+        sessionMeta.totalSize,
+        alreadyExists
+      );
+
+      res.status(alreadyExists ? 200 : 201).json({
+        verified: true,
+        bytesStored,
+        deliverable: record,
+        overwritten: alreadyExists,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Error ensamblando el archivo en el servidor.';
+      res.status(500).json({ error: msg });
+    } finally {
+      if (shouldCleanup && isPathInsideDir(sessionDir, TMP_CHUNKS_DIR)) {
+        try {
+          fs.rmSync(sessionDir, { recursive: true, force: true });
+        } catch {
+          // ignore cleanup failure
+        }
+      }
+    }
+  });
 
   // Verify deliverable physical presence and index registration
   app.get('/api/deliverables/:id/verify', requireAuth, (req: Request, res: Response) => {

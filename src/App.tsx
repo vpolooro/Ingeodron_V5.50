@@ -69,6 +69,7 @@ import {
   buildRenamedStockpilePhotoFileName,
 } from './utils/stockpilePhotoUtils.ts';
 import { cleanupZoneStorage, cleanupFlightStorage } from './utils/storageCleanup.ts';
+import { uploadDeliverableSmart } from './utils/deliverableUpload.ts';
 
 function sortSurveysNewestFirst(list: Survey[]): Survey[] {
   return [...list].sort((a, b) => {
@@ -180,53 +181,6 @@ function getAuthHeaders(customHeaders: Record<string, string> = {}): Record<stri
     headers['Authorization'] = `Bearer ${token}`;
   }
   return headers;
-}
-
-function uploadFormDataWithProgress(
-  url: string,
-  formData: FormData,
-  headers: Record<string, string>,
-  onProgress?: (pct: number) => void
-): Promise<{ status: number; ok: boolean; payload: any }> {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', url, true);
-    xhr.withCredentials = true;
-    Object.entries(headers).forEach(([key, val]) => {
-      xhr.setRequestHeader(key, val);
-    });
-
-    xhr.upload.onprogress = (evt) => {
-      if (evt.lengthComputable && onProgress) {
-        const pct = Math.min(100, Math.max(0, Math.round((evt.loaded / evt.total) * 100)));
-        onProgress(pct);
-      }
-    };
-
-    xhr.onload = () => {
-      let payload: any = {};
-      try {
-        payload = xhr.responseText ? JSON.parse(xhr.responseText) : {};
-      } catch {
-        payload = { error: xhr.responseText || 'Respuesta no válida del servidor.' };
-      }
-      resolve({
-        status: xhr.status,
-        ok: xhr.status >= 200 && xhr.status < 300,
-        payload,
-      });
-    };
-
-    xhr.onerror = () => {
-      reject(new Error('Error de conexión de red al intentar subir el archivo al servidor.'));
-    };
-
-    xhr.onabort = () => {
-      reject(new Error('La subida del archivo fue cancelada.'));
-    };
-
-    xhr.send(formData);
-  });
 }
 
 export default function App() {
@@ -521,35 +475,29 @@ export default function App() {
           const flightCode = targetFlight.flightCode;
           const flightNotes = targetFlight.notes || 'Vuelo';
 
-          const formData = new FormData();
-          formData.append('quarryId', String(consolidatedQuarryForExport.id));
-          formData.append('surveyId', String(targetFlight.id));
-          formData.append('clientCode', clientCode);
-          formData.append('clientName', clientName);
-          formData.append('clientFolder', clientFolder);
-          formData.append('flightCode', flightCode);
-          formData.append('flightNotes', flightNotes);
-          formData.append(
-            'title',
-            `${
-              selectedReportType === 'photographic'
-                ? 'Informe Fotográfico de Cubicación'
-                : 'Informe de Cubicación'
-            } ${flightCode} - ${resolvedZones[0]?.name || 'Explotación'}`
+          const { ok: uploadOk, payload: uploadPayload } = await uploadDeliverableSmart(
+            blob,
+            {
+              quarryId: consolidatedQuarryForExport.id,
+              surveyId: targetFlight.id,
+              clientCode,
+              clientName,
+              clientFolder,
+              flightCode,
+              flightNotes,
+              title: `${
+                selectedReportType === 'photographic'
+                  ? 'Informe Fotográfico de Cubicación'
+                  : 'Informe de Cubicación'
+              } ${flightCode} - ${resolvedZones[0]?.name || 'Explotación'}`,
+              category: 'pdf_report',
+              fileName,
+              overwrite: true,
+            },
+            getAuthHeaders()
           );
-          formData.append('category', 'pdf_report');
-          formData.append('fileName', fileName);
-          formData.append('overwrite', 'true');
-          formData.append('file', blob, fileName);
 
-          const uploadResp = await fetch('/api/deliverables/upload', {
-            method: 'POST',
-            headers: getAuthHeaders(),
-            body: formData,
-          });
-          const uploadPayload = await uploadResp.json().catch(() => ({}));
-
-          if (uploadResp.ok && uploadPayload?.verified && uploadPayload?.deliverable?.id) {
+          if (uploadOk && uploadPayload?.verified && uploadPayload?.deliverable?.id) {
             const verifyResp = await fetch(`/api/deliverables/${uploadPayload.deliverable.id}/verify`, {
               headers: getAuthHeaders(),
             });
@@ -2320,30 +2268,22 @@ export default function App() {
     setUploadErrorMessage('');
     try {
       const targetFileName = modalUploadData.fileName.trim() || selectedUploadFile.name;
-      const formData = new FormData();
-      formData.append('quarryId', String(targetQuarry.id));
-      if (modalUploadData.surveyId) {
-        formData.append('surveyId', String(modalUploadData.surveyId));
-      }
-      formData.append('clientCode', clientCode);
-      formData.append('clientName', clientName);
-      formData.append('clientFolder', clientFolder);
-      if (flightCode) {
-        formData.append('flightCode', flightCode);
-      }
-      if (flightNotes) {
-        formData.append('flightNotes', flightNotes);
-      }
-      formData.append('title', modalUploadData.title.trim() || selectedUploadFile.name);
-      formData.append('category', modalUploadData.category);
-      formData.append('fileName', targetFileName);
-      formData.append('crs', 'ETRS89 / UTM zone 30N (EPSG:25830)');
-      formData.append('overwrite', overwrite ? 'true' : 'false');
-      formData.append('file', selectedUploadFile);
-
-      const { status, ok, payload } = await uploadFormDataWithProgress(
-        '/api/deliverables/upload',
-        formData,
+      const { status, ok, payload } = await uploadDeliverableSmart(
+        selectedUploadFile,
+        {
+          quarryId: targetQuarry.id,
+          surveyId: modalUploadData.surveyId || undefined,
+          clientCode,
+          clientName,
+          clientFolder,
+          flightCode: flightCode || undefined,
+          flightNotes: flightNotes || undefined,
+          title: modalUploadData.title.trim() || selectedUploadFile.name,
+          category: modalUploadData.category,
+          fileName: targetFileName,
+          crs: 'ETRS89 / UTM zone 30N (EPSG:25830)',
+          overwrite,
+        },
         getAuthHeaders(),
         (pct) => setUploadProgress(pct)
       );
@@ -2624,21 +2564,26 @@ export default function App() {
       )}
 
       {/* CABECERA PRINCIPAL (Responsive) */}
-      <header className="border-b border-gray-800 bg-[#111827]/95 backdrop-blur sticky top-0 z-40 px-3 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 lg:gap-3">
+      <header
+        className={`border-b border-gray-800 bg-[#111827]/95 backdrop-blur sticky top-0 z-40 px-3 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 lg:gap-3 ${
+          authenticatedRole === 'admin' ? '2xl:flex-nowrap' : 'xl:flex-nowrap'
+        }`}
+      >
         {/* Left branding & Active Client / Quarry Badge */}
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 order-1">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 order-1">
           <IngeodronLogo
             subtitleText="Fotogravimetria con dron"
-            iconClassName="w-[60px] h-[51px]"
-            brandSpanClassName="text-[23px]"
-            subtitleClassName={`text-[9px] leading-[17px] font-bold tracking-wider uppercase ${theme === 'light' ? 'text-slate-700' : 'text-[#e5e3ef]'
+            iconClassName="w-[46px] h-[39px] sm:w-[58px] sm:h-[49px]"
+            brandSpanClassName="text-[19px] sm:text-[23px]"
+            subtitleClassName={`text-[8px] sm:text-[9px] leading-[15px] sm:leading-[17px] font-bold tracking-wider uppercase ${theme === 'light' ? 'text-slate-700' : 'text-[#e5e3ef]'
               }`}
+            containerClassName="gap-2 sm:gap-2.5 shrink-0"
           />
 
-          <div className="h-6 w-[1px] bg-gray-700 mx-1 hidden xl:block" />
+          <div className="h-7 w-[1px] bg-gray-700 mx-0.5 hidden md:block shrink-0" />
 
           {/* Active Client & Quarry display card */}
-          <div className="flex items-center gap-2.5 bg-[#0b0f17]/90 border border-gray-700/80 rounded-xl px-3 py-1.5 shadow-inner min-w-0 w-[332.042px] h-[62.3333px]">
+          <div className="hidden md:flex items-center gap-2.5 bg-[#0b0f17]/90 border border-gray-700/80 rounded-xl px-3 py-1.5 shadow-inner min-w-0 flex-initial md:max-w-[195px] lg:max-w-[290px] xl:max-w-[320px] 2xl:max-w-[290px] min-h-[58px]">
             <div className="w-[44px] h-[44px] rounded-lg bg-blue-600/20 border border-blue-500/40 flex items-center justify-center overflow-hidden shrink-0">
               {activeClient?.logoUrl ? (
                 <img
@@ -2654,12 +2599,19 @@ export default function App() {
             </div>
             <div className="flex flex-col min-w-0">
               <span
-                className="text-[14px] text-amber-300 uppercase tracking-wide font-bold leading-tight whitespace-normal sm:whitespace-nowrap"
+                className="text-[14px] text-amber-300 uppercase tracking-wide font-bold leading-tight truncate block"
                 title={activeClient?.name}
               >
                 {activeClient ? activeClient.name : isAllQuarries ? 'Vista Multi-Explotación' : 'Explotación Activa'}
               </span>
-              <span className="text-xs font-semibold text-white whitespace-normal sm:whitespace-nowrap leading-tight">
+              <span
+                className="text-xs font-semibold text-white truncate block leading-tight mt-0.5"
+                title={
+                  isAllQuarries
+                    ? `Todas (${visibleQuarries.length})`
+                    : activeQuarry?.name || 'Sin explotación asignada'
+                }
+              >
                 {isAllQuarries
                   ? `Todas (${visibleQuarries.length})`
                   : activeQuarry?.name || 'Sin explotación asignada'}
@@ -2668,8 +2620,14 @@ export default function App() {
           </div>
         </div>
 
-        {/* Center Selectors (full-width grid on mobile/tablet, spacious prominent cards on desktop) */}
-        <div className="order-3 xl:order-2 w-full xl:w-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:flex xl:flex-wrap items-stretch gap-2.5 sm:gap-3">
+        {/* Center Selectors (balanced equal-width grid; fits inline on wide desktops and spans cleanly on narrower screens) */}
+        <div
+          className={`order-3 w-full min-w-0 grid gap-2 sm:gap-2.5 items-stretch ${
+            authenticatedRole === 'admin'
+              ? '2xl:order-2 2xl:w-auto 2xl:flex-1 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+              : 'xl:order-2 xl:w-auto xl:flex-1 grid-cols-1 sm:grid-cols-2'
+          }`}
+        >
           {/* Admin-only Client Switcher to inspect any client's data */}
           {authenticatedRole === 'admin' && (() => {
             const switcherClient =
@@ -2677,7 +2635,7 @@ export default function App() {
                 ? null
                 : clients.find((c) => c.id === adminSelectedClientId) || null;
             return (
-              <div className="flex items-center gap-2.5 bg-[#0b0f17] border-2 border-amber-500/55 hover:border-amber-400 focus-within:border-amber-400 focus-within:ring-2 focus-within:ring-amber-500/25 rounded-xl px-3.5 py-2 shadow-md transition w-[346px] min-h-[52px]">
+              <div className="w-full min-w-0 flex items-center gap-2.5 bg-[#0b0f17] border-2 border-amber-500/55 hover:border-amber-400 focus-within:border-amber-400 focus-within:ring-2 focus-within:ring-amber-500/25 rounded-xl px-3 py-1.5 shadow-md transition min-h-[54px]">
                 <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-500/40 flex items-center justify-center overflow-hidden shrink-0">
                   {switcherClient?.logoUrl ? (
                     <img
@@ -2690,7 +2648,7 @@ export default function App() {
                   )}
                 </div>
                 <div className="flex flex-col min-w-0 flex-1">
-                  <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-amber-400 leading-none mb-1">
+                  <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-amber-400 leading-none mb-1 whitespace-nowrap">
                     Cliente
                   </span>
                   <select
@@ -2699,7 +2657,7 @@ export default function App() {
                       const val = e.target.value === 'all' ? 'all' : parseInt(e.target.value, 10);
                       handleAdminClientChange(val);
                     }}
-                    className="bg-transparent text-amber-200 font-bold text-sm sm:text-[15px] leading-tight focus:outline-none cursor-pointer w-[300px] truncate"
+                    className="bg-transparent text-amber-200 font-bold text-sm sm:text-[15px] leading-tight focus:outline-none cursor-pointer w-full min-w-0 max-w-full truncate"
                     title="Seleccionar cliente para visualizar exclusivamente sus explotaciones y datos"
                   >
                     <option value="all" className="bg-[#111827] text-white">
@@ -2717,12 +2675,12 @@ export default function App() {
           })()}
 
           {/* Quarry Selector (One or All; strictly single-quarry in 3D Viewer) */}
-          <div className="flex items-center gap-2.5 bg-[#0b0f17] border-2 border-blue-500/55 hover:border-blue-400 focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500/25 rounded-xl px-3.5 py-2 shadow-md transition min-w-0 min-h-[52px]">
+          <div className="w-full min-w-0 flex items-center gap-2.5 bg-[#0b0f17] border-2 border-blue-500/55 hover:border-blue-400 focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500/25 rounded-xl px-3 py-1.5 shadow-md transition min-h-[54px]">
             <div className="w-8 h-8 rounded-lg bg-blue-500/15 border border-blue-500/40 flex items-center justify-center shrink-0">
               <Layers className="w-[18px] h-[18px] text-blue-400" />
             </div>
             <div className="flex flex-col min-w-0 flex-1">
-              <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-blue-400 leading-none mb-1">
+              <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-blue-400 leading-none mb-1 whitespace-nowrap">
                 Explotación
               </span>
               <select
@@ -2737,7 +2695,7 @@ export default function App() {
                 onChange={(e) =>
                   handleQuarryChange(e.target.value === 'all' ? 'all' : parseInt(e.target.value, 10))
                 }
-                className="bg-transparent text-white font-bold text-sm sm:text-[15px] leading-tight focus:outline-none cursor-pointer w-full min-w-0 sm:min-w-[180px] xl:max-w-[240px] truncate disabled:opacity-50"
+                className="bg-transparent text-white font-bold text-sm sm:text-[15px] leading-tight focus:outline-none cursor-pointer w-full min-w-0 max-w-full truncate disabled:opacity-50"
                 title={
                   activeTab === 'tab-viewer3d'
                     ? 'En el Visor 3D solo se visualiza una explotación a la vez'
@@ -2767,12 +2725,16 @@ export default function App() {
           </div>
 
           {/* Active Flight Display & Global Selector (One, Several or All; strictly single-flight in 3D Viewer) */}
-          <div className={`flex items-center gap-2.5 bg-[#0b0f17] border-2 border-emerald-500/55 hover:border-emerald-400 focus-within:border-emerald-400 focus-within:ring-2 focus-within:ring-emerald-500/25 rounded-xl px-3.5 py-2 shadow-md transition min-w-0 min-h-[52px] ${authenticatedRole === 'admin' ? 'sm:col-span-2 lg:col-span-1' : ''}`}>
+          <div
+            className={`w-full min-w-0 flex items-center gap-2.5 bg-[#0b0f17] border-2 border-emerald-500/55 hover:border-emerald-400 focus-within:border-emerald-400 focus-within:ring-2 focus-within:ring-emerald-500/25 rounded-xl px-3 py-1.5 shadow-md transition min-h-[54px] ${
+              authenticatedRole === 'admin' ? 'sm:col-span-2 lg:col-span-1' : ''
+            }`}
+          >
             <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center shrink-0">
               <Plane className="w-[18px] h-[18px] text-emerald-400" />
             </div>
             <div className="flex flex-col min-w-0 flex-1">
-              <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-emerald-400 leading-none mb-1">
+              <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-emerald-400 leading-none mb-1 whitespace-nowrap">
                 Vuelo
               </span>
               {activeTab === 'tab-viewer3d' ? (
@@ -2780,7 +2742,7 @@ export default function App() {
                   value={viewer3DFlight?.id || ''}
                   disabled={viewer3DSurveys.length === 0}
                   onChange={(e) => handleActivateFlight(parseInt(e.target.value, 10))}
-                  className="bg-transparent text-emerald-300 font-bold text-sm sm:text-[15px] leading-tight focus:outline-none cursor-pointer w-full min-w-0 sm:min-w-[190px] xl:max-w-[260px] truncate disabled:opacity-50"
+                  className="bg-transparent text-emerald-300 font-bold text-sm sm:text-[15px] leading-tight focus:outline-none cursor-pointer w-full min-w-0 max-w-full truncate disabled:opacity-50"
                   title="En el Visor 3D solo se puede seleccionar un vuelo de la explotación activa"
                 >
                   {headerSortedViewer3DSurveys.length === 0 ? (
@@ -2831,10 +2793,14 @@ export default function App() {
         </div>
 
         {/* Right Actions */}
-        <div className="flex items-center gap-1.5 sm:gap-2 order-2 lg:order-3 shrink-0">
+        <div
+          className={`flex items-center gap-1.5 sm:gap-2 order-2 shrink-0 ${
+            authenticatedRole === 'admin' ? '2xl:order-3' : 'xl:order-3'
+          }`}
+        >
           {/* Light / Dark Mode Selector (available to clients & admins) */}
           <div
-            className="flex items-center bg-[#0b0f17] p-0.5 sm:p-1 rounded-lg border border-gray-700 text-xs"
+            className="flex items-center bg-[#0b0f17] p-0.5 sm:p-1 rounded-lg border border-gray-700 text-xs shrink-0"
             role="group"
             aria-label="Selector de tema claro u oscuro"
           >
@@ -2842,37 +2808,37 @@ export default function App() {
               type="button"
               onClick={() => setTheme('light')}
               title="Activar diseño en modo claro"
-              className={`px-2 py-1 rounded text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer ${theme === 'light'
+              className={`px-2 py-1 rounded text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition cursor-pointer ${theme === 'light'
                 ? 'bg-blue-600 text-white shadow-sm'
                 : 'text-gray-400 hover:text-white'
                 }`}
             >
-              <Sun className="w-3.5 h-3.5" />
+              <Sun className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">Claro</span>
             </button>
             <button
               type="button"
               onClick={() => setTheme('dark')}
               title="Activar diseño en modo oscuro"
-              className={`px-2 py-1 rounded text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer ${theme === 'dark'
+              className={`px-2 py-1 rounded text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition cursor-pointer ${theme === 'dark'
                 ? 'bg-blue-600 text-white shadow-sm'
                 : 'text-gray-400 hover:text-white'
                 }`}
             >
-              <Moon className="w-3.5 h-3.5" />
+              <Moon className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">Oscuro</span>
             </button>
           </div>
 
           {authenticatedRole === 'admin' && (
-            <div className="flex items-center bg-[#0b0f17] p-0.5 sm:p-1 rounded-lg border border-gray-700 text-xs">
+            <div className="flex items-center bg-[#0b0f17] p-0.5 sm:p-1 rounded-lg border border-gray-700 text-xs shrink-0">
               <button
                 type="button"
                 onClick={() => {
                   setCurrentUserRole('admin');
                   showToast('Perfil Cambiado', 'Modo Administrador / Técnico');
                 }}
-                className={`px-2 py-1 rounded text-[11px] font-semibold transition cursor-pointer ${currentUserRole === 'admin' ? 'bg-blue-600 text-white shadow-sm' : 'text-gray-400 hover:text-white'
+                className={`px-2 py-1 rounded text-[11px] font-semibold whitespace-nowrap transition cursor-pointer ${currentUserRole === 'admin' ? 'bg-blue-600 text-white shadow-sm' : 'text-gray-400 hover:text-white'
                   }`}
               >
                 Admin
@@ -2886,7 +2852,7 @@ export default function App() {
                   }
                   showToast('Perfil Cambiado', 'Vista previa Modo Cliente');
                 }}
-                className={`px-2 py-1 rounded text-[11px] font-semibold transition cursor-pointer ${currentUserRole === 'manager' ? 'bg-amber-600 text-white shadow-sm' : 'text-gray-400 hover:text-white'
+                className={`px-2 py-1 rounded text-[11px] font-semibold whitespace-nowrap transition cursor-pointer ${currentUserRole === 'manager' ? 'bg-amber-600 text-white shadow-sm' : 'text-gray-400 hover:text-white'
                   }`}
               >
                 Cliente
@@ -2898,10 +2864,10 @@ export default function App() {
           <button
             type="button"
             onClick={handleLogout}
-            className="px-2.5 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-lg border border-red-500/30 text-xs font-semibold transition flex items-center gap-1 cursor-pointer"
+            className="px-2.5 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-lg border border-red-500/30 text-xs font-semibold whitespace-nowrap transition inline-flex items-center gap-1 shrink-0 cursor-pointer"
             title="Cerrar sesión"
           >
-            <LogOut className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Salir</span>
+            <LogOut className="w-3.5 h-3.5 shrink-0" /> <span className="hidden sm:inline">Salir</span>
           </button>
         </div>
       </header>

@@ -127,7 +127,7 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
   return (
     <div
       ref={containerRef}
-      className={isHeader ? 'relative flex-1 min-w-0' : 'relative inline-block'}
+      className={isHeader ? 'relative w-full min-w-0' : 'relative inline-block'}
     >
       <button
         type="button"
@@ -136,7 +136,7 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
         title={title}
         className={
           isHeader
-            ? `w-full bg-transparent text-emerald-300 font-bold text-sm sm:text-[15px] leading-tight focus:outline-none cursor-pointer inline-flex items-center justify-between gap-2 min-w-0 lg:max-w-[290px] disabled:opacity-50 disabled:cursor-not-allowed`
+            ? `w-full bg-transparent text-emerald-300 font-bold text-sm sm:text-[15px] leading-tight focus:outline-none cursor-pointer inline-flex items-center justify-between gap-2 min-w-0 disabled:opacity-50 disabled:cursor-not-allowed`
             : `bg-[#111827] border rounded-lg px-2.5 py-1 text-[11px] font-medium outline-none transition cursor-pointer inline-flex items-center justify-between gap-2 min-w-[220px] max-w-[330px] disabled:opacity-50 disabled:cursor-not-allowed ${
                 open || isCustomActive
                   ? 'border-cyan-500 text-white'
@@ -145,7 +145,7 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
         }
         aria-expanded={open}
       >
-        <span className="truncate">{summaryLabel}</span>
+        <span className="truncate text-left flex-1 min-w-0">{summaryLabel}</span>
         <ChevronDown
           className={`${isHeader ? 'w-4 h-4' : 'w-3.5 h-3.5'} shrink-0 transition-transform ${
             isHeader
