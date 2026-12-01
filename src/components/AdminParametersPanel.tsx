@@ -538,9 +538,9 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
 
             {/* Desktop Table */}
             <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
+              <table className="w-full text-left border-collapse text-sm">
                 <thead>
-                  <tr className="bg-[#0b0f17]/90 border-b border-gray-800 text-[10px] uppercase tracking-wider text-gray-400">
+                  <tr className="bg-[#0b0f17]/90 border-b border-gray-800 text-xs uppercase tracking-wider text-gray-400">
                     <th className="p-3 font-semibold">Categoría</th>
                     <th className="p-3 font-semibold">Material / Granulometría</th>
                     <th className="p-3 font-semibold">Nombre en Desplegable Cliente</th>
@@ -555,7 +555,7 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
                   {filteredMaterials.map((item) => (
                     <tr key={item.id} className="hover:bg-gray-800/35 transition">
                       <td className="p-3 whitespace-nowrap">
-                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-blue-500/10 border border-blue-500/30 text-blue-300 text-[11px] font-medium">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-blue-500/10 border border-blue-500/30 text-blue-300 text-xs font-medium">
                           <span
                             className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/20"
                             style={{ backgroundColor: item.color || '#eab308' }}
@@ -568,7 +568,7 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
                         <div className="text-cyan-300 font-medium">
                           {formatMaterialDisplayName(item)}
                         </div>
-                        <div className="text-[10px] text-gray-400 mt-0.5">
+                        <div className="text-xs text-gray-400 mt-0.5">
                           Opción: {(item.displayName && item.displayName.trim()) || item.name} ({formatEsNumber(item.minDensity, 2)} – {formatEsNumber(item.maxDensity, 2)} t/m³)
                         </div>
                       </td>
@@ -587,19 +587,19 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
                           <button
                             type="button"
                             onClick={() => handleOpenEdit(item)}
-                            className="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-blue-400 rounded border border-gray-700 text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                            className="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-blue-400 rounded border border-gray-700 text-xs font-medium inline-flex items-center gap-1 transition cursor-pointer"
                             title="Editar material y densidades"
                           >
-                            <Edit className="w-3 h-3" />
+                            <Edit className="w-3.5 h-3.5" />
                             <span>Editar</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => handleRequestDelete(item)}
-                            className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded border border-red-500/30 text-[11px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                            className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded border border-red-500/30 text-xs font-medium inline-flex items-center gap-1 transition cursor-pointer"
                             title="Borrar material"
                           >
-                            <Trash2 className="w-3 h-3" />
+                            <Trash2 className="w-3.5 h-3.5" />
                             <span>Borrar</span>
                           </button>
                         </div>

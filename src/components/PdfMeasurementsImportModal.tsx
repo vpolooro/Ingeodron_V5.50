@@ -691,7 +691,7 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
               <div className="border border-gray-800 rounded-xl overflow-hidden bg-[#0b0f17]">
                 <div className="max-h-[40vh] overflow-auto">
                   <table className="w-full text-left border-collapse">
-                    <thead className="sticky top-0 bg-[#0f172a] text-[10px] uppercase text-gray-400 border-b border-gray-800 z-10">
+                    <thead className="sticky top-0 bg-[#0f172a] text-xs uppercase text-gray-400 border-b border-gray-800 z-10">
                       <tr>
                         <th className="p-2 text-center w-8">
                           <input
@@ -717,7 +717,7 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
                         <th className="p-2 text-right">Tonelaje (t)</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-gray-800/70 text-[11px]">
+                    <tbody className="divide-y divide-gray-800/70 text-[13px]">
                       {rows.map((row, idx) => {
                         const matchedCat = catalog.find(
                           (m) =>
@@ -746,11 +746,11 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
                             </td>
                             <td className="p-2 whitespace-nowrap">
                               {row.existingStockpile ? (
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
                                   Actualizar
                                 </span>
                               ) : (
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                                   Crear
                                 </span>
                               )}
@@ -764,7 +764,7 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
                                     prev.map((it, i) => (i === idx ? { ...it, code: e.target.value } : it))
                                   )
                                 }
-                                className="w-20 bg-[#111827] border border-gray-700 rounded px-1.5 py-1 text-cyan-300 font-mono text-[11px]"
+                                className="w-20 bg-[#111827] border border-gray-700 rounded px-1.5 py-1 text-cyan-300 font-mono text-[13px]"
                               />
                             </td>
                             <td className="p-1.5">
@@ -776,14 +776,14 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
                                     prev.map((it, i) => (i === idx ? { ...it, name: e.target.value } : it))
                                   )
                                 }
-                                className="w-28 bg-[#111827] border border-gray-700 rounded px-1.5 py-1 text-white font-semibold text-[11px]"
+                                className="w-28 bg-[#111827] border border-gray-700 rounded px-1.5 py-1 text-white font-semibold text-[13px]"
                               />
                             </td>
                             <td className="p-1.5">
                               <select
                                 value={matchedCat?.id || '__custom__'}
                                 onChange={(e) => handleRowMaterialChange(idx, e.target.value)}
-                                className="w-40 bg-[#111827] border border-gray-700 rounded px-1.5 py-1 text-white text-[11px] cursor-pointer"
+                                className="w-40 bg-[#111827] border border-gray-700 rounded px-1.5 py-1 text-white text-[13px] cursor-pointer"
                               >
                                 {!matchedCat && <option value="__custom__">{row.material}</option>}
                                 {catalog.map((m) => (
@@ -805,7 +805,7 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
                                     prev.map((it, i) => (i === idx ? { ...it, densityTonM3: next } : it))
                                   );
                                 }}
-                                className="w-16 text-right bg-[#111827] border border-gray-700 rounded px-1.5 py-1 text-amber-300 font-mono text-[11px]"
+                                className="w-16 text-right bg-[#111827] border border-gray-700 rounded px-1.5 py-1 text-amber-300 font-mono text-[13px]"
                               />
                             </td>
                             <td className="p-2 text-right font-mono text-emerald-400 whitespace-nowrap">

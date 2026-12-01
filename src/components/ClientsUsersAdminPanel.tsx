@@ -1590,9 +1590,9 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         {/* SUBTAB 1: CLIENTS */}
         {subTab === 'clients' && (
           <div className="overflow-x-auto -mx-1 px-1">
-            <table className="w-full min-w-[820px] text-left text-xs border-collapse">
+            <table className="w-full min-w-[820px] text-left text-sm border-collapse">
               <thead>
-                <tr className="border-b border-gray-800 text-gray-400 uppercase font-semibold text-[10px]">
+                <tr className="border-b border-gray-800 text-gray-400 uppercase font-semibold text-xs">
                   <SortableTh label="Código" sortKey="code" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} className="p-3" />
                   <SortableTh label="Razón Social" sortKey="name" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} className="p-3" />
                   <SortableTh label="NIF / CIF" sortKey="cif" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} className="p-3" />
@@ -1619,7 +1619,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                     return (
                       <tr key={c.id} className="hover:bg-gray-800/40 transition">
                         <td className="p-3 whitespace-nowrap">
-                          <span className="code-font text-[11px] font-semibold text-cyan-400">
+                          <span className="code-font text-[13px] font-semibold text-cyan-400">
                             {c.code || `C${100 + c.id}`}
                           </span>
                         </td>
@@ -1655,13 +1655,13 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                             <div className="min-w-0">
                               <div className="font-semibold text-white">{c.name}</div>
                               <div
-                                className="text-[10px] font-mono text-emerald-400/90 truncate max-w-[230px]"
+                                className="text-xs font-mono text-emerald-400/90 truncate max-w-[230px]"
                                 title={`Carpeta en servidor: storage/${linuxFolder}`}
                               >
                                 📁 storage/{linuxFolder}
                               </div>
                               {c.notes && (
-                                <div className="text-[11px] text-gray-500 truncate max-w-[210px]" title={c.notes}>
+                                <div className="text-xs text-gray-500 truncate max-w-[210px]" title={c.notes}>
                                   {c.notes}
                                 </div>
                               )}
@@ -1672,19 +1672,19 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                         <td className="p-3 text-gray-200">{c.contactName}</td>
                         <td className="p-3">
                           <div className="flex items-center gap-1.5 text-blue-400">
-                            <Mail className="w-3 h-3 shrink-0" />
+                            <Mail className="w-3.5 h-3.5 shrink-0" />
                             <span>{c.contactEmail}</span>
                           </div>
                           {c.phone && (
-                            <div className="flex items-center gap-1.5 text-[11px] text-gray-400 mt-0.5">
-                              <Phone className="w-3 h-3 shrink-0" />
+                            <div className="flex items-center gap-1.5 text-xs text-gray-400 mt-0.5">
+                              <Phone className="w-3.5 h-3.5 shrink-0" />
                               <span>{c.phone}</span>
                             </div>
                           )}
                         </td>
                         <td className="p-3">
                           <div className="flex flex-wrap items-center justify-center gap-1.5 max-w-[240px] mx-auto">
-                            <span className="px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30 font-mono text-[11px] font-bold">
+                            <span className="px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30 font-mono text-xs font-bold">
                               {clientQuarries.length}
                             </span>
                             {clientQuarries.map((cq) => (
@@ -1693,7 +1693,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                                 type="button"
                                 onClick={() => openEditQuarry(cq)}
                                 title={`Explotación exclusiva de ${c.name} (clic para editar)`}
-                                className="px-2 py-0.5 rounded bg-[#0b0f17] hover:bg-gray-800 text-gray-300 border border-gray-700 text-[10px] truncate max-w-[145px] transition cursor-pointer"
+                                className="px-2 py-0.5 rounded bg-[#0b0f17] hover:bg-gray-800 text-gray-300 border border-gray-700 text-xs truncate max-w-[155px] transition cursor-pointer"
                               >
                                 {cq.name}
                               </button>
@@ -1702,14 +1702,14 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                               type="button"
                               onClick={() => openCreateQuarry(c.id)}
                               title={`Añadir nueva explotación a ${c.name}`}
-                              className="px-1.5 py-0.5 rounded bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-semibold inline-flex items-center gap-0.5 transition cursor-pointer"
+                              className="px-2 py-0.5 rounded bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-semibold inline-flex items-center gap-0.5 transition cursor-pointer"
                             >
-                              <Plus className="w-2.5 h-2.5" /> Añadir
+                              <Plus className="w-3 h-3" /> Añadir
                             </button>
                           </div>
                         </td>
                         <td className="p-3 text-center">
-                          <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 font-mono text-[11px]">
+                          <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 font-mono text-xs">
                             {clientUsers.length}
                           </span>
                         </td>
@@ -1722,7 +1722,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                                 ? 'Visor 3D y Planos 2D activados para este cliente (clic para desactivar)'
                                 : 'Visor 3D desactivado para este cliente (clic para activar)'
                             }
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1.5 transition cursor-pointer ${c.viewer3dEnabled
+                            className={`px-2.5 py-1 rounded-lg text-xs font-semibold border inline-flex items-center gap-1.5 transition cursor-pointer ${c.viewer3dEnabled
                               ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40 hover:bg-cyan-500/30'
                               : 'bg-gray-800/80 text-gray-400 border-gray-700 hover:text-white'
                               }`}
@@ -1736,14 +1736,14 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                             <button
                               type="button"
                               onClick={() => openEditClient(c)}
-                              className="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-blue-400 border border-gray-700 rounded text-xs font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                              className="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-blue-400 border border-gray-700 rounded text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
                             >
                               <Edit className="w-3.5 h-3.5" /> Editar
                             </button>
                             <button
                               type="button"
                               onClick={() => handleDeleteClient(c)}
-                              className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-xs transition cursor-pointer"
+                              className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-[13px] transition cursor-pointer"
                               title="Eliminar Cliente"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1762,9 +1762,9 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         {/* SUBTAB 2: PORTAL USERS */}
         {subTab === 'users' && (
           <div className="overflow-x-auto -mx-1 px-1">
-            <table className="w-full min-w-[700px] text-left text-xs border-collapse">
+            <table className="w-full min-w-[700px] text-left text-sm border-collapse">
               <thead>
-                <tr className="border-b border-gray-800 text-gray-400 uppercase font-semibold text-[10px]">
+                <tr className="border-b border-gray-800 text-gray-400 uppercase font-semibold text-xs">
                   <SortableTh label="Nombre / Usuario" sortKey="displayName" sortState={tableSorts.users} onSort={(k) => handleTableSort('users', k)} className="p-3" />
                   <SortableTh label="Email de Acceso" sortKey="email" sortState={tableSorts.users} onSort={(k) => handleTableSort('users', k)} className="p-3" />
                   <SortableTh label="Contraseña" sortKey="password" sortState={tableSorts.users} onSort={(k) => handleTableSort('users', k)} className="p-3" />
@@ -1789,18 +1789,18 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                       <tr key={u.id} className="hover:bg-gray-800/40 transition">
                         <td className="p-3">
                           <div className="font-semibold text-white">{u.displayName || u.username}</div>
-                          <div className="code-font text-[10px] text-gray-400">@{u.username || u.email.split('@')[0]}</div>
+                          <div className="code-font text-xs text-gray-400">@{u.username || u.email.split('@')[0]}</div>
                         </td>
                         <td className="p-3 font-mono text-cyan-300">{u.email}</td>
                         <td className="p-3 font-mono text-gray-400">{u.password ? '••••••••' : '—'}</td>
                         <td className="p-3">
                           {u.role === 'admin' ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[11px] font-semibold">
-                              <ShieldCheck className="w-3 h-3" /> Admin
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 text-xs font-semibold">
+                              <ShieldCheck className="w-3.5 h-3.5" /> Admin
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30 text-[11px] font-semibold">
-                              <Building2 className="w-3 h-3" /> Cliente
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30 text-xs font-semibold">
+                              <Building2 className="w-3.5 h-3.5" /> Cliente
                             </span>
                           )}
                         </td>
@@ -1826,7 +1826,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                         </td>
                         <td className="p-3 text-center">
                           <span
-                            className={`px-2 py-0.5 rounded text-[11px] font-semibold border ${isActive
+                            className={`px-2 py-0.5 rounded text-xs font-semibold border ${isActive
                               ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
                               : 'bg-red-500/15 text-red-400 border-red-500/30'
                               }`}
@@ -1839,14 +1839,14 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                             <button
                               type="button"
                               onClick={() => openEditUser(u)}
-                              className="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-blue-400 border border-gray-700 rounded text-xs font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                              className="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-blue-400 border border-gray-700 rounded text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
                             >
                               <Edit className="w-3.5 h-3.5" /> Editar
                             </button>
                             <button
                               type="button"
                               onClick={() => handleDeleteUser(u)}
-                              className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-xs transition cursor-pointer"
+                              className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-[13px] transition cursor-pointer"
                               title="Eliminar Usuario"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1865,9 +1865,9 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         {/* SUBTAB 3: QUARRIES */}
         {subTab === 'quarries' && (
           <div className="overflow-x-auto -mx-1 px-1">
-            <table className="w-full min-w-[760px] text-left text-xs border-collapse">
+            <table className="w-full min-w-[760px] text-left text-sm border-collapse">
               <thead>
-                <tr className="border-b border-gray-800 text-gray-400 uppercase font-semibold text-[10px]">
+                <tr className="border-b border-gray-800 text-gray-400 uppercase font-semibold text-xs">
                   <SortableTh label="Código" sortKey="code" sortState={tableSorts.quarries} onSort={(k) => handleTableSort('quarries', k)} className="p-3" />
                   <SortableTh label="Explotación" sortKey="name" sortState={tableSorts.quarries} onSort={(k) => handleTableSort('quarries', k)} className="p-3" />
                   <SortableTh label="Cliente Propietario Único" sortKey="clientName" sortState={tableSorts.quarries} onSort={(k) => handleTableSort('quarries', k)} className="p-3" />
@@ -1890,7 +1890,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                     return (
                       <tr key={item.id} className="hover:bg-gray-800/40 transition">
                         <td className="p-3 whitespace-nowrap">
-                          <span className="code-font text-[11px] font-semibold text-cyan-400">
+                          <span className="code-font text-[13px] font-semibold text-cyan-400">
                             {item.code}
                           </span>
                         </td>
@@ -1900,12 +1900,12 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                         <td className="p-3 text-gray-300">{client?.name || 'Sin cliente'}</td>
                         <td className="p-3 text-gray-400">
                           <span className="inline-flex items-center gap-1">
-                            <MapPin className="w-3 h-3 text-blue-400" />
+                            <MapPin className="w-3.5 h-3.5 text-blue-400" />
                             {item.location}
                           </span>
                         </td>
                         <td className="p-3 text-center">
-                          <span className="px-2 py-0.5 rounded bg-blue-500/10 text-blue-400 text-[11px] font-mono">
+                          <span className="px-2 py-0.5 rounded bg-blue-500/10 text-blue-400 text-xs font-mono">
                             {qZones.length}
                           </span>
                         </td>
@@ -1914,21 +1914,21 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                             <button
                               type="button"
                               onClick={() => onSelectQuarry(item)}
-                              className="px-2.5 py-1 bg-blue-600/20 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-500/40 rounded text-xs font-medium transition cursor-pointer"
+                              className="px-2.5 py-1 bg-blue-600/20 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-500/40 rounded text-[13px] font-medium transition cursor-pointer"
                             >
                               Abrir
                             </button>
                             <button
                               type="button"
                               onClick={() => openEditQuarry(item)}
-                              className="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-blue-400 border border-gray-700 rounded text-xs font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                              className="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-blue-400 border border-gray-700 rounded text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
                             >
                               <Edit className="w-3.5 h-3.5" /> Editar
                             </button>
                             <button
                               type="button"
                               onClick={() => handleDeleteQuarry(item)}
-                              className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-xs transition cursor-pointer"
+                              className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-[13px] transition cursor-pointer"
                               title="Eliminar Explotación"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1947,9 +1947,9 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         {/* SUBTAB 4: ZONES */}
         {subTab === 'zones' && (
           <div className="overflow-x-auto -mx-1 px-1">
-            <table className="w-full min-w-[740px] text-left text-xs border-collapse">
+            <table className="w-full min-w-[740px] text-left text-sm border-collapse">
               <thead>
-                <tr className="border-b border-gray-800 text-gray-400 uppercase font-semibold text-[10px]">
+                <tr className="border-b border-gray-800 text-gray-400 uppercase font-semibold text-xs">
                   <SortableTh label="Código" sortKey="code" sortState={tableSorts.zones} onSort={(k) => handleTableSort('zones', k)} className="p-3" />
                   <SortableTh label="Zona" sortKey="name" sortState={tableSorts.zones} onSort={(k) => handleTableSort('zones', k)} className="p-3" />
                   <SortableTh label="Explotación / Cliente" sortKey="quarryName" sortState={tableSorts.zones} onSort={(k) => handleTableSort('zones', k)} className="p-3" />
@@ -1974,7 +1974,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                     return (
                       <tr key={z.id} className="hover:bg-gray-800/40 transition">
                         <td className="p-3 whitespace-nowrap">
-                          <span className="code-font text-[11px] font-semibold text-cyan-400">
+                          <span className="code-font text-[13px] font-semibold text-cyan-400">
                             {z.code}
                           </span>
                         </td>
@@ -1985,12 +1985,12 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                           <div className="text-gray-200 font-medium">
                             {linkedQuarry?.name || `Explotación #${z.quarryId}`}
                           </div>
-                          <div className="text-[10px] text-gray-400">
+                          <div className="text-xs text-gray-400">
                             {linkedClient?.name || 'Sin cliente'}
                           </div>
                         </td>
                         <td className="p-3 text-center">
-                          <span className="px-2 py-0.5 rounded bg-sky-500/10 text-sky-400 text-[11px] font-mono">
+                          <span className="px-2 py-0.5 rounded bg-sky-500/10 text-sky-400 text-xs font-mono">
                             {zSurveysCount}
                           </span>
                         </td>
@@ -1999,14 +1999,14 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                             <button
                               type="button"
                               onClick={() => openEditZone(z)}
-                              className="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-cyan-300 border border-gray-700 rounded text-xs font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                              className="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-cyan-300 border border-gray-700 rounded text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
                             >
                               <Edit className="w-3.5 h-3.5" /> Editar
                             </button>
                             <button
                               type="button"
                               onClick={() => handleDeleteZone(z)}
-                              className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-xs transition cursor-pointer"
+                              className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-[13px] transition cursor-pointer"
                               title="Eliminar Zona"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -2055,9 +2055,9 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
               </div>
             </div>
             <div className="overflow-x-auto -mx-1 px-1">
-              <table className="w-full min-w-[820px] text-left text-xs border-collapse">
+              <table className="w-full min-w-[820px] text-left text-sm border-collapse">
                 <thead>
-                  <tr className="border-b border-gray-800 text-gray-400 uppercase font-semibold text-[10px]">
+                  <tr className="border-b border-gray-800 text-gray-400 uppercase font-semibold text-xs">
                     <SortableTh label="Código" sortKey="flightCode" sortState={tableSorts.flights} onSort={(k) => handleTableSort('flights', k)} className="p-3" />
                     <SortableTh label="Misión" sortKey="mission" sortState={tableSorts.flights} onSort={(k) => handleTableSort('flights', k)} className="p-3" />
                     <SortableTh label="Fecha" sortKey="surveyDate" sortState={tableSorts.flights} onSort={(k) => handleTableSort('flights', k)} className="p-3" />
@@ -2085,7 +2085,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                       return (
                         <tr key={s.id} className="hover:bg-gray-800/40 transition">
                           <td className="p-3 whitespace-nowrap">
-                            <span className="code-font text-[11px] font-semibold text-sky-300">
+                            <span className="code-font text-[13px] font-semibold text-sky-300">
                               {s.flightCode}
                             </span>
                           </td>
@@ -2093,13 +2093,13 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                             <div className="font-semibold text-white max-w-[230px] truncate" title={s.notes || `Misión ${s.flightCode}`}>
                               {s.notes || `Misión ${s.flightCode}`}
                             </div>
-                            <div className="text-[10px] text-gray-400 font-mono">
+                            <div className="text-xs text-gray-400 font-mono">
                               {s.droneModel}
                             </div>
                           </td>
                           <td className="p-3 text-gray-300 font-mono">
                             <span className="inline-flex items-center gap-1">
-                              <Calendar className="w-3 h-3 text-sky-400" />
+                              <Calendar className="w-3.5 h-3.5 text-sky-400" />
                               {formatDateEu(s.surveyDate)}
                             </span>
                           </td>
@@ -2107,19 +2107,19 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                             <div className="text-cyan-300 font-medium">
                               {linkedZone?.name || `Zona #${s.zoneId}`}
                             </div>
-                            <div className="text-[10px] text-gray-400">
+                            <div className="text-xs text-gray-400">
                               {linkedQuarry?.name || ''}
                             </div>
                           </td>
                           <td className="p-3 text-center">
                             <div className="inline-flex flex-col items-center gap-1">
-                              <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-mono text-[11px] font-bold">
+                              <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-mono text-xs font-bold">
                                 {childStockpiles.length} acopio{childStockpiles.length === 1 ? '' : 's'}
                               </span>
                               <button
                                 type="button"
                                 onClick={() => openCreateStockpile(s.id)}
-                                className="text-[10px] text-indigo-400 hover:text-indigo-300 underline cursor-pointer"
+                                className="text-xs text-indigo-400 hover:text-indigo-300 underline cursor-pointer"
                               >
                                 + Añadir acopio
                               </button>
@@ -2127,7 +2127,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                           </td>
                           <td className="p-3 text-center">
                             <span
-                              className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${st === 'active'
+                              className={`px-2 py-0.5 rounded text-xs font-bold uppercase border ${st === 'active'
                                 ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
                                 : st === 'pending'
                                   ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
@@ -2142,14 +2142,14 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                               <button
                                 type="button"
                                 onClick={() => openEditFlight(s)}
-                                className="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-sky-300 border border-gray-700 rounded text-xs font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                                className="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-sky-300 border border-gray-700 rounded text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
                               >
                                 <Edit className="w-3.5 h-3.5" /> Editar
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleDeleteFlight(s)}
-                                className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-xs transition cursor-pointer"
+                                className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-[13px] transition cursor-pointer"
                                 title="Eliminar Vuelo"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -2219,9 +2219,9 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
             </div>
 
             <div className="overflow-x-auto -mx-1 px-1">
-              <table className="w-full min-w-[920px] text-left text-xs border-collapse">
+              <table className="w-full min-w-[920px] text-left text-sm border-collapse">
                 <thead>
-                  <tr className="border-b border-gray-800 text-gray-400 uppercase font-semibold text-[10px]">
+                  <tr className="border-b border-gray-800 text-gray-400 uppercase font-semibold text-xs">
                     <SortableTh label="Código" sortKey="code" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} className="p-3" />
                     <SortableTh label="Acopio" sortKey="name" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} className="p-3" />
                     <SortableTh label="Vuelo Vinculado" sortKey="flight" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} className="p-3" />
@@ -2250,7 +2250,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                       return (
                         <tr key={st.id} className="hover:bg-gray-800/40 transition">
                           <td className="p-3">
-                            <span className="code-font text-[11px] font-semibold text-indigo-300 whitespace-nowrap">
+                            <span className="code-font text-[13px] font-semibold text-indigo-300 whitespace-nowrap">
                               {st.code}
                             </span>
                           </td>
@@ -2261,13 +2261,13 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                             <div className="font-mono text-sky-300 font-semibold">
                               {linkedSurvey?.flightCode || `Vuelo #${st.surveyId}`}
                             </div>
-                            <div className="text-[10px] text-gray-400 font-mono">
+                            <div className="text-xs text-gray-400 font-mono">
                               {linkedSurvey?.surveyDate ? formatDateEu(linkedSurvey.surveyDate) : ''}
                             </div>
                           </td>
                           <td className="p-3">
                             <div className="text-cyan-300 font-medium">{linkedZone?.name || 'Zona'}</div>
-                            <div className="text-[10px] text-gray-400">{linkedQuarry?.name || ''}</div>
+                            <div className="text-xs text-gray-400">{linkedQuarry?.name || ''}</div>
                           </td>
                           <td className="p-3">
                             <button
@@ -2283,20 +2283,20 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                             </button>
                           </td>
                           <td className="p-3 text-right whitespace-nowrap">
-                            <div className="font-mono text-[11px] font-semibold text-amber-400">
+                            <div className="font-mono text-[13px] font-semibold text-amber-400">
                               {formatEsNumber(st.densityTonM3 || 1.68, 2)} t/m³
                             </div>
                           </td>
-                          <td className="p-3 text-right font-mono text-[11px] text-emerald-400 whitespace-nowrap">
+                          <td className="p-3 text-right font-mono text-[13px] text-emerald-400 whitespace-nowrap">
                             +{formatEsNumber(st.fillVolumeM3)} m³
                           </td>
-                          <td className="p-3 text-right font-mono text-[11px] text-red-400 whitespace-nowrap">
+                          <td className="p-3 text-right font-mono text-[13px] text-red-400 whitespace-nowrap">
                             -{formatEsNumber(st.cutVolumeM3)} m³
                           </td>
                           <td className="p-3 text-right font-mono whitespace-nowrap">
                             <div className="text-blue-400 font-bold">{formatEsNumber(st.netVolumeM3)} m³</div>
-                            <div className="text-[10px] text-cyan-300">{formatEsNumber(st.tonnageEst)} t</div>
-                            <div className="text-[10px] text-purple-300">
+                            <div className="text-xs text-cyan-300">{formatEsNumber(st.tonnageEst)} t</div>
+                            <div className="text-xs text-purple-300">
                               {formatEsNumber(st.areaM2 ?? Math.round(Math.max(Math.abs(st.fillVolumeM3), Math.abs(st.cutVolumeM3)) / 6.2))} m²
                             </div>
                           </td>
@@ -2319,7 +2319,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => handleDownloadStockpilePhoto(st)}
-                                    className="px-2 py-1 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/40 rounded text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer"
+                                    className="px-2 py-1 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/40 rounded text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer"
                                     title={`Descargar foto (${st.photoFileName || st.code})`}
                                   >
                                     <Download className="w-3.5 h-3.5" />
@@ -2327,7 +2327,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                                 </>
                               )}
                               <label
-                                className={`px-2 py-1 bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/40 rounded text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer ${
+                                className={`px-2 py-1 bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/40 rounded text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer ${
                                   uploadingStockpilePhotoId === st.id ? 'opacity-60 pointer-events-none' : ''
                                 }`}
                                 title={st.photoUrl ? 'Sustituir fotografía del acopio' : 'Subir fotografía del acopio'}
@@ -2354,14 +2354,14 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                               <button
                                 type="button"
                                 onClick={() => openEditStockpile(st)}
-                                className="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-indigo-300 border border-gray-700 rounded text-xs font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                                className="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-indigo-300 border border-gray-700 rounded text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
                               >
                                 <Edit className="w-3.5 h-3.5" /> Editar
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleDeleteStockpile(st)}
-                                className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-xs transition cursor-pointer"
+                                className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-[13px] transition cursor-pointer"
                                 title="Eliminar Acopio"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />

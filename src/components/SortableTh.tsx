@@ -49,12 +49,12 @@ export const SortableTh: React.FC<SortableThProps> = ({
         <span>{label}</span>
         {isActive ? (
           direction === 'asc' ? (
-            <ArrowUp className="w-3 h-3 shrink-0 text-blue-400" />
+            <ArrowUp className="w-3.5 h-3.5 shrink-0 text-blue-400" />
           ) : (
-            <ArrowDown className="w-3 h-3 shrink-0 text-blue-400" />
+            <ArrowDown className="w-3.5 h-3.5 shrink-0 text-blue-400" />
           )
         ) : (
-          <ArrowUpDown className="w-3 h-3 shrink-0 opacity-45 group-hover:opacity-100 transition-opacity" />
+          <ArrowUpDown className="w-3.5 h-3.5 shrink-0 opacity-45 group-hover:opacity-100 transition-opacity" />
         )}
       </button>
     </th>

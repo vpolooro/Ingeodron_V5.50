@@ -530,8 +530,8 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
 
             <div className="overflow-x-auto max-h-64 border border-gray-800 rounded-xl">
               {mode === 'flights' ? (
-                <table className="w-full min-w-[780px] text-left text-[11px] border-collapse">
-                  <thead className="bg-[#0b0f17] sticky top-0 z-10 border-b border-gray-800 text-gray-400 uppercase text-[10px]">
+                <table className="w-full min-w-[780px] text-left text-[13px] border-collapse">
+                  <thead className="bg-[#0b0f17] sticky top-0 z-10 border-b border-gray-800 text-gray-400 uppercase text-xs">
                     <tr>
                       <SortableTh label="Fila" sortKey="rowNumber" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="p-2.5" />
                       <SortableTh label="Acción" sortKey="action" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="p-2.5" />
@@ -598,8 +598,8 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                   </tbody>
                 </table>
               ) : (
-                <table className="w-full min-w-[840px] text-left text-[11px] border-collapse">
-                  <thead className="bg-[#0b0f17] sticky top-0 z-10 border-b border-gray-800 text-gray-400 uppercase text-[10px]">
+                <table className="w-full min-w-[840px] text-left text-[13px] border-collapse">
+                  <thead className="bg-[#0b0f17] sticky top-0 z-10 border-b border-gray-800 text-gray-400 uppercase text-xs">
                     <tr>
                       <SortableTh label="Fila" sortKey="rowNumber" sortState={stockpilesSort} onSort={(k) => setStockpilesSort((p) => toggleSortState(p, k))} className="p-2.5" />
                       <SortableTh label="Acción" sortKey="action" sortState={stockpilesSort} onSort={(k) => setStockpilesSort((p) => toggleSortState(p, k))} className="p-2.5" />
@@ -652,7 +652,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                           </td>
                           <td className="p-2.5">
                             <div className="text-white font-medium">{row.name || '—'}</div>
-                            <div className="text-[10px] text-gray-400">
+                            <div className="text-xs text-gray-400">
                               {row.material} · {formatEsNumber(row.densityTonM3, 2)} t/m³
                             </div>
                           </td>

@@ -136,7 +136,7 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
         title={title}
         className={
           isHeader
-            ? `w-full bg-transparent text-emerald-400 font-bold text-xs focus:outline-none cursor-pointer inline-flex items-center justify-between gap-1.5 min-w-0 lg:max-w-[220px] disabled:opacity-50 disabled:cursor-not-allowed`
+            ? `w-full bg-transparent text-emerald-300 font-bold text-sm sm:text-[15px] leading-tight focus:outline-none cursor-pointer inline-flex items-center justify-between gap-2 min-w-0 lg:max-w-[290px] disabled:opacity-50 disabled:cursor-not-allowed`
             : `bg-[#111827] border rounded-lg px-2.5 py-1 text-[11px] font-medium outline-none transition cursor-pointer inline-flex items-center justify-between gap-2 min-w-[220px] max-w-[330px] disabled:opacity-50 disabled:cursor-not-allowed ${
                 open || isCustomActive
                   ? 'border-cyan-500 text-white'
@@ -147,11 +147,11 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
       >
         <span className="truncate">{summaryLabel}</span>
         <ChevronDown
-          className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+          className={`${isHeader ? 'w-4 h-4' : 'w-3.5 h-3.5'} shrink-0 transition-transform ${
             isHeader
               ? open
-                ? 'rotate-180 text-emerald-300'
-                : 'text-emerald-400/80'
+                ? 'rotate-180 text-emerald-200'
+                : 'text-emerald-300'
               : open
                 ? 'rotate-180 text-cyan-400'
                 : 'text-gray-400'
@@ -161,7 +161,9 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
 
       {open && (
         <div
-          className={`absolute top-full mt-2 z-50 w-80 max-w-[90vw] bg-[#0f1623] border border-gray-700 rounded-xl shadow-2xl p-2 space-y-2 text-[11px] ${
+          className={`absolute top-full mt-2.5 z-50 ${
+            isHeader ? 'w-96 max-w-[92vw] text-xs p-2.5' : 'w-80 max-w-[90vw] text-[11px] p-2'
+          } bg-[#0f1623] border border-gray-700 rounded-xl shadow-2xl space-y-2 ${
             align === 'right' ? 'left-0 sm:left-auto sm:right-0' : 'left-0'
           }`}
         >

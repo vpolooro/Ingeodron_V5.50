@@ -139,9 +139,9 @@ function InlineDensityCell({ value, stockpileName, onCommit }: InlineDensityCell
             e.currentTarget.blur();
           }
         }}
-        className="w-16 bg-[#0b0f17] border border-amber-500/35 hover:border-amber-400/80 focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 rounded-md px-1.5 py-1 text-right font-mono text-amber-300 font-semibold text-xs outline-none transition"
+        className="w-[72px] bg-[#0b0f17] border border-amber-500/35 hover:border-amber-400/80 focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 rounded-md px-1.5 py-1 text-right font-mono text-amber-300 font-semibold text-sm outline-none transition"
       />
-      <span className="text-[10px] font-mono text-amber-400/80">t/m³</span>
+      <span className="text-xs font-mono text-amber-400/80">t/m³</span>
     </div>
   );
 }
@@ -622,6 +622,7 @@ export default function App() {
       }
 
       let serverDeliverables: Deliverable[] = [];
+      let serverDeliverablesOk = false;
       try {
         const resp = await fetch('/api/deliverables', {
           headers: getAuthHeaders(),
@@ -630,6 +631,7 @@ export default function App() {
           const payload = await resp.json();
           if (Array.isArray(payload?.deliverables)) {
             serverDeliverables = payload.deliverables;
+            serverDeliverablesOk = true;
           }
         }
       } catch {
@@ -662,8 +664,7 @@ export default function App() {
         // Fallback silently if DXF overlay endpoint is unavailable
       }
 
-      const serverIds = new Set(serverDeliverables.map((d) => d.id));
-      const dData = [...serverDeliverables, ...localDeliverables.filter((d) => !serverIds.has(d.id))];
+      const dData = serverDeliverablesOk ? serverDeliverables : localDeliverables;
 
       const serverPhotos = await fetchServerStockpilePhotos();
       const photoMap = new Map(serverPhotos.map((p) => [p.stockpileId, p]));
@@ -2637,8 +2638,8 @@ export default function App() {
           <div className="h-6 w-[1px] bg-gray-700 mx-1 hidden xl:block" />
 
           {/* Active Client & Quarry display card */}
-          <div className="flex items-center gap-2.5 bg-[#0b0f17]/90 border border-gray-700/80 rounded-xl px-3 py-1.5 shadow-inner min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-blue-600/20 border border-blue-500/40 flex items-center justify-center overflow-hidden shrink-0">
+          <div className="flex items-center gap-2.5 bg-[#0b0f17]/90 border border-gray-700/80 rounded-xl px-3 py-1.5 shadow-inner min-w-0 w-[332.042px] h-[62.3333px]">
+            <div className="w-[44px] h-[44px] rounded-lg bg-blue-600/20 border border-blue-500/40 flex items-center justify-center overflow-hidden shrink-0">
               {activeClient?.logoUrl ? (
                 <img
                   src={activeClient.logoUrl}
@@ -2646,14 +2647,14 @@ export default function App() {
                   className="w-full h-full object-contain bg-white/95 p-0.5"
                 />
               ) : activeClient ? (
-                <Building className="w-4 h-4 text-blue-400" />
+                <Building className="w-[35px] h-[35px] text-blue-400" />
               ) : (
-                <Layers className="w-4 h-4 text-blue-400" />
+                <Layers className="w-[35px] h-[35px] text-blue-400" />
               )}
             </div>
             <div className="flex flex-col min-w-0">
               <span
-                className="text-[10px] sm:text-[11px] text-amber-300 uppercase tracking-wide font-bold leading-tight whitespace-normal sm:whitespace-nowrap"
+                className="text-[14px] text-amber-300 uppercase tracking-wide font-bold leading-tight whitespace-normal sm:whitespace-nowrap"
                 title={activeClient?.name}
               >
                 {activeClient ? activeClient.name : isAllQuarries ? 'Vista Multi-Explotación' : 'Explotación Activa'}
@@ -2667,8 +2668,8 @@ export default function App() {
           </div>
         </div>
 
-        {/* Center Selectors (full-width grid on mobile/tablet, inline on desktop) */}
-        <div className="order-3 lg:order-2 w-full lg:w-auto grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-center gap-2 min-h-[36px] lg:h-[36px]">
+        {/* Center Selectors (full-width grid on mobile/tablet, spacious prominent cards on desktop) */}
+        <div className="order-3 xl:order-2 w-full xl:w-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:flex xl:flex-wrap items-stretch gap-2.5 sm:gap-3">
           {/* Admin-only Client Switcher to inspect any client's data */}
           {authenticatedRole === 'admin' && (() => {
             const switcherClient =
@@ -2676,138 +2677,156 @@ export default function App() {
                 ? null
                 : clients.find((c) => c.id === adminSelectedClientId) || null;
             return (
-              <div className="flex items-center bg-[#0b0f17] border border-amber-500/40 hover:border-amber-400 rounded-lg px-2.5 py-1.5 text-xs transition min-w-0 h-[33px]">
-                {switcherClient?.logoUrl ? (
-                  <img
-                    src={switcherClient.logoUrl}
-                    alt={switcherClient.name}
-                    className="w-4 h-4 rounded object-contain bg-white/95 p-0.5 mr-2 shrink-0"
-                  />
-                ) : (
-                  <Building className="w-3.5 h-3.5 text-amber-400 mr-2 shrink-0" />
-                )}
-                <span className="text-gray-400 mr-1.5 shrink-0">Cliente:</span>
-                <select
-                  value={adminSelectedClientId}
-                  onChange={(e) => {
-                    const val = e.target.value === 'all' ? 'all' : parseInt(e.target.value, 10);
-                    handleAdminClientChange(val);
-                  }}
-                  className="bg-transparent text-amber-300 font-semibold focus:outline-none cursor-pointer flex-1 min-w-0 sm:min-w-[210px] lg:max-w-none"
-                  title="Seleccionar cliente para visualizar exclusivamente sus explotaciones y datos"
-                >
-                  <option value="all" className="bg-[#111827] text-white">
-                    Todos los clientes ({clients.length})
-                  </option>
-                  {clients.map((c) => (
-                    <option key={c.id} value={c.id} className="bg-[#111827] text-white">
-                      {c.name}
+              <div className="flex items-center gap-2.5 bg-[#0b0f17] border-2 border-amber-500/55 hover:border-amber-400 focus-within:border-amber-400 focus-within:ring-2 focus-within:ring-amber-500/25 rounded-xl px-3.5 py-2 shadow-md transition w-[346px] min-h-[52px]">
+                <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-500/40 flex items-center justify-center overflow-hidden shrink-0">
+                  {switcherClient?.logoUrl ? (
+                    <img
+                      src={switcherClient.logoUrl}
+                      alt={switcherClient.name}
+                      className="w-full h-full object-contain bg-white/95 p-0.5"
+                    />
+                  ) : (
+                    <Building className="w-[18px] h-[18px] text-amber-400" />
+                  )}
+                </div>
+                <div className="flex flex-col min-w-0 flex-1">
+                  <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-amber-400 leading-none mb-1">
+                    Cliente
+                  </span>
+                  <select
+                    value={adminSelectedClientId}
+                    onChange={(e) => {
+                      const val = e.target.value === 'all' ? 'all' : parseInt(e.target.value, 10);
+                      handleAdminClientChange(val);
+                    }}
+                    className="bg-transparent text-amber-200 font-bold text-sm sm:text-[15px] leading-tight focus:outline-none cursor-pointer w-[300px] truncate"
+                    title="Seleccionar cliente para visualizar exclusivamente sus explotaciones y datos"
+                  >
+                    <option value="all" className="bg-[#111827] text-white">
+                      Todos los clientes ({clients.length})
                     </option>
-                  ))}
-                </select>
+                    {clients.map((c) => (
+                      <option key={c.id} value={c.id} className="bg-[#111827] text-white">
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             );
           })()}
 
           {/* Quarry Selector (One or All; strictly single-quarry in 3D Viewer) */}
-          <div className="flex items-center bg-[#0b0f17] border border-gray-700 rounded-lg px-2.5 py-1.5 text-xs min-w-0">
-            <Layers className="w-3.5 h-3.5 text-blue-400 mr-2 shrink-0" />
-            <span className="text-gray-400 mr-1.5 shrink-0">Explotación:</span>
-            <select
-              value={
-                activeTab === 'tab-viewer3d'
-                  ? viewer3DQuarry?.id || ''
-                  : isAllQuarries
-                  ? 'all'
-                  : activeQuarry?.id || ''
-              }
-              disabled={visibleQuarries.length === 0}
-              onChange={(e) =>
-                handleQuarryChange(e.target.value === 'all' ? 'all' : parseInt(e.target.value, 10))
-              }
-              className="bg-transparent text-white font-medium focus:outline-none cursor-pointer flex-1 min-w-0 lg:max-w-[180px] truncate disabled:opacity-50"
-              title={
-                activeTab === 'tab-viewer3d'
-                  ? 'En el Visor 3D solo se visualiza una explotación a la vez'
-                  : 'Seleccionar una explotación o todas las asignadas'
-              }
-            >
-              {visibleQuarries.length === 0 ? (
-                <option value="" className="bg-[#111827] text-gray-400">
-                  Sin explotaciones asignadas
-                </option>
-              ) : (
-                <>
-                  {activeTab !== 'tab-viewer3d' && (
-                    <option value="all" className="bg-[#111827] text-white">
-                      Todas las explotaciones ({visibleQuarries.length})
-                    </option>
-                  )}
-                  {visibleQuarries.map((q) => (
-                    <option key={q.id} value={q.id} className="bg-[#111827] text-white">
-                      {q.name}
-                    </option>
-                  ))}
-                </>
-              )}
-            </select>
+          <div className="flex items-center gap-2.5 bg-[#0b0f17] border-2 border-blue-500/55 hover:border-blue-400 focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500/25 rounded-xl px-3.5 py-2 shadow-md transition min-w-0 min-h-[52px]">
+            <div className="w-8 h-8 rounded-lg bg-blue-500/15 border border-blue-500/40 flex items-center justify-center shrink-0">
+              <Layers className="w-[18px] h-[18px] text-blue-400" />
+            </div>
+            <div className="flex flex-col min-w-0 flex-1">
+              <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-blue-400 leading-none mb-1">
+                Explotación
+              </span>
+              <select
+                value={
+                  activeTab === 'tab-viewer3d'
+                    ? viewer3DQuarry?.id || ''
+                    : isAllQuarries
+                    ? 'all'
+                    : activeQuarry?.id || ''
+                }
+                disabled={visibleQuarries.length === 0}
+                onChange={(e) =>
+                  handleQuarryChange(e.target.value === 'all' ? 'all' : parseInt(e.target.value, 10))
+                }
+                className="bg-transparent text-white font-bold text-sm sm:text-[15px] leading-tight focus:outline-none cursor-pointer w-full min-w-0 sm:min-w-[180px] xl:max-w-[240px] truncate disabled:opacity-50"
+                title={
+                  activeTab === 'tab-viewer3d'
+                    ? 'En el Visor 3D solo se visualiza una explotación a la vez'
+                    : 'Seleccionar una explotación o todas las asignadas'
+                }
+              >
+                {visibleQuarries.length === 0 ? (
+                  <option value="" className="bg-[#111827] text-gray-400">
+                    Sin explotaciones asignadas
+                  </option>
+                ) : (
+                  <>
+                    {activeTab !== 'tab-viewer3d' && (
+                      <option value="all" className="bg-[#111827] text-white">
+                        Todas las explotaciones ({visibleQuarries.length})
+                      </option>
+                    )}
+                    {visibleQuarries.map((q) => (
+                      <option key={q.id} value={q.id} className="bg-[#111827] text-white">
+                        {q.name}
+                      </option>
+                    ))}
+                  </>
+                )}
+              </select>
+            </div>
           </div>
 
           {/* Active Flight Display & Global Selector (One, Several or All; strictly single-flight in 3D Viewer) */}
-          <div className={`flex items-center bg-[#0b0f17] border border-gray-700 hover:border-emerald-500/50 rounded-lg px-2.5 py-1.5 text-xs transition min-w-0 ${authenticatedRole === 'admin' ? 'sm:col-span-2 lg:col-span-1' : ''}`}>
-            <Plane className="w-3.5 h-3.5 text-emerald-400 mr-2 shrink-0" />
-            <span className="text-gray-400 mr-1.5 shrink-0">Vuelo:</span>
-            {activeTab === 'tab-viewer3d' ? (
-              <select
-                value={viewer3DFlight?.id || ''}
-                disabled={viewer3DSurveys.length === 0}
-                onChange={(e) => handleActivateFlight(parseInt(e.target.value, 10))}
-                className="bg-transparent text-emerald-400 font-bold focus:outline-none cursor-pointer flex-1 min-w-0 lg:max-w-[200px] truncate disabled:opacity-50"
-                title="En el Visor 3D solo se puede seleccionar un vuelo de la explotación activa"
-              >
-                {headerSortedViewer3DSurveys.length === 0 ? (
-                  <option value="" className="bg-[#111827] text-gray-400">
-                    Sin vuelos registrados
-                  </option>
-                ) : (
-                  headerSortedViewer3DSurveys.map((f) => (
-                    <option key={f.id} value={f.id} className="bg-[#111827] text-white">
-                      {f.flightCode} ({formatDateEu(f.surveyDate)})
+          <div className={`flex items-center gap-2.5 bg-[#0b0f17] border-2 border-emerald-500/55 hover:border-emerald-400 focus-within:border-emerald-400 focus-within:ring-2 focus-within:ring-emerald-500/25 rounded-xl px-3.5 py-2 shadow-md transition min-w-0 min-h-[52px] ${authenticatedRole === 'admin' ? 'sm:col-span-2 lg:col-span-1' : ''}`}>
+            <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center shrink-0">
+              <Plane className="w-[18px] h-[18px] text-emerald-400" />
+            </div>
+            <div className="flex flex-col min-w-0 flex-1">
+              <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-emerald-400 leading-none mb-1">
+                Vuelo
+              </span>
+              {activeTab === 'tab-viewer3d' ? (
+                <select
+                  value={viewer3DFlight?.id || ''}
+                  disabled={viewer3DSurveys.length === 0}
+                  onChange={(e) => handleActivateFlight(parseInt(e.target.value, 10))}
+                  className="bg-transparent text-emerald-300 font-bold text-sm sm:text-[15px] leading-tight focus:outline-none cursor-pointer w-full min-w-0 sm:min-w-[190px] xl:max-w-[260px] truncate disabled:opacity-50"
+                  title="En el Visor 3D solo se puede seleccionar un vuelo de la explotación activa"
+                >
+                  {headerSortedViewer3DSurveys.length === 0 ? (
+                    <option value="" className="bg-[#111827] text-gray-400">
+                      Sin vuelos registrados
                     </option>
-                  ))
-                )}
-              </select>
-            ) : (
-              <MultiFlightSelect
-                flights={headerSortedSurveys}
-                zones={currentQuarryZones}
-                mode={isAllFlights ? 'all' : 'custom_flights'}
-                customModeValue="custom_flights"
-                selectedFlightIds={headerFlightSelectionIds}
-                showStatusIndicator={isAdminView}
-                variant="header"
-                align="right"
-                disabled={currentSurveys.length === 0}
-                emptyLabel="Sin vuelos registrados"
-                title="Seleccionar un vuelo, varios vuelos o todos los vuelos"
-                presets={[
-                  {
-                    value: 'all',
-                    label: `Todos los vuelos (${currentSurveys.length})`,
-                  },
-                ]}
-                onSelectPreset={(preset) => {
-                  if (preset === 'all') {
-                    handleActivateFlight('all');
-                  }
-                }}
-                onToggleFlight={handleToggleHeaderFlight}
-                onSelectSingle={(flightId) => handleActivateFlight(flightId)}
-                onClear={handleResetHeaderFlightToFirst}
-                clearLabel="Limpiar"
-                clearTitle="Limpiar selección y seleccionar el primer vuelo del listado"
-              />
-            )}
+                  ) : (
+                    headerSortedViewer3DSurveys.map((f) => (
+                      <option key={f.id} value={f.id} className="bg-[#111827] text-white">
+                        {f.flightCode} ({formatDateEu(f.surveyDate)})
+                      </option>
+                    ))
+                  )}
+                </select>
+              ) : (
+                <MultiFlightSelect
+                  flights={headerSortedSurveys}
+                  zones={currentQuarryZones}
+                  mode={isAllFlights ? 'all' : 'custom_flights'}
+                  customModeValue="custom_flights"
+                  selectedFlightIds={headerFlightSelectionIds}
+                  showStatusIndicator={isAdminView}
+                  variant="header"
+                  align="right"
+                  disabled={currentSurveys.length === 0}
+                  emptyLabel="Sin vuelos registrados"
+                  title="Seleccionar un vuelo, varios vuelos o todos los vuelos"
+                  presets={[
+                    {
+                      value: 'all',
+                      label: `Todos los vuelos (${currentSurveys.length})`,
+                    },
+                  ]}
+                  onSelectPreset={(preset) => {
+                    if (preset === 'all') {
+                      handleActivateFlight('all');
+                    }
+                  }}
+                  onToggleFlight={handleToggleHeaderFlight}
+                  onSelectSingle={(flightId) => handleActivateFlight(flightId)}
+                  onClear={handleResetHeaderFlightToFirst}
+                  clearLabel="Limpiar"
+                  clearTitle="Limpiar selección y seleccionar el primer vuelo del listado"
+                />
+              )}
+            </div>
           </div>
         </div>
 
@@ -3421,9 +3440,9 @@ export default function App() {
 
                 {/* DESKTOP/TABLET TABLE (>= md) */}
                 <div className="hidden md:block overflow-x-auto">
-                  <table className="w-full min-w-[920px] text-left text-xs border-collapse">
+                  <table className="w-full min-w-[920px] text-left text-sm border-collapse">
                     <thead>
-                      <tr className="border-b border-gray-800 text-gray-400 uppercase font-semibold text-[10px]">
+                      <tr className="border-b border-gray-800 text-gray-400 uppercase font-semibold text-xs">
                         <SortableTh
                           label="Código"
                           sortKey="flightCode"
@@ -3511,7 +3530,7 @@ export default function App() {
                                     <Plane className="w-3.5 h-3.5" />
                                   </div>
                                   <span
-                                    className={`code-font text-[11px] font-semibold ${rowIdx === 1 ? 'text-[#74d4ff]' : 'text-sky-300'
+                                    className={`code-font text-[13px] font-semibold ${rowIdx === 1 ? 'text-[#74d4ff]' : 'text-sky-300'
                                       }`}
                                   >
                                     {flight.flightCode}
@@ -3520,16 +3539,16 @@ export default function App() {
                               </td>
                               <td className="p-3 font-semibold text-white">
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <span className="text-white text-xs font-bold">
+                                  <span className="text-white text-sm font-bold">
                                     {flight.notes || `Misión ${flight.flightCode}`}
                                   </span>
                                   {isAdminView && isActiveFlightSession && (
-                                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-mono border border-emerald-500/40 flex items-center gap-1">
-                                      <CheckCircle className="w-3 h-3" /> ACTIVO PARA TRABAJAR
+                                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-xs font-mono border border-emerald-500/40 flex items-center gap-1">
+                                      <CheckCircle className="w-3.5 h-3.5" /> ACTIVO PARA TRABAJAR
                                     </span>
                                   )}
                                 </div>
-                                <span className="text-[10px] font-mono text-gray-400 block mt-0.5">
+                                <span className="text-xs font-mono text-gray-400 block mt-0.5">
                                   {flight.droneModel}
                                 </span>
                               </td>
@@ -3543,23 +3562,23 @@ export default function App() {
                                 <div className="space-y-1.5">
                                   <div className="flex flex-wrap items-center gap-1">
                                     {isAllQuarries && linkedQuarry && (
-                                      <span className="inline-block px-2 py-0.5 rounded bg-blue-500/15 border border-blue-500/30 text-blue-300 text-[10px] font-semibold">
+                                      <span className="inline-block px-2 py-0.5 rounded bg-blue-500/15 border border-blue-500/30 text-blue-300 text-xs font-semibold">
                                         {linkedQuarry.name}
                                       </span>
                                     )}
-                                    <span className="inline-block px-2 py-0.5 rounded bg-[#0b0f17] border border-gray-700 text-cyan-300 text-[11px] font-medium">
+                                    <span className="inline-block px-2 py-0.5 rounded bg-[#0b0f17] border border-gray-700 text-cyan-300 text-xs font-medium">
                                       {linkedZone ? linkedZone.name : `Zona #${flight.zoneId}`}
                                     </span>
                                   </div>
                                   <div className="flex flex-wrap items-center gap-1">
-                                    <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-mono text-[10px] font-bold">
+                                    <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-mono text-xs font-bold">
                                       {flightStockpiles.length} acopio{flightStockpiles.length === 1 ? '' : 's'}
                                     </span>
                                     {currentUserRole === 'admin' && (
                                       <button
                                         type="button"
                                         onClick={() => handleOpenAddStockpile(flight.id)}
-                                        className="px-1.5 py-0.5 rounded bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/40 text-[10px] font-semibold transition cursor-pointer"
+                                        className="px-1.5 py-0.5 rounded bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/40 text-xs font-semibold transition cursor-pointer"
                                         title={`Añadir acopio al vuelo ${flight.flightCode}`}
                                       >
                                         + Acopio
@@ -3610,7 +3629,7 @@ export default function App() {
                                       <select
                                         value={currentStatus}
                                         onChange={(e) => handleUpdateFlightStatus(flight.id, e.target.value as SurveyStatus)}
-                                        className="bg-[#0b0f17] text-[10px] text-gray-300 border border-gray-700 rounded px-1.5 py-0.5 focus:outline-none hover:border-gray-500 cursor-pointer"
+                                        className="bg-[#0b0f17] text-xs text-gray-300 border border-gray-700 rounded px-1.5 py-0.5 focus:outline-none hover:border-gray-500 cursor-pointer"
                                         title="Cambiar estado del vuelo (Admin)"
                                       >
                                         <option value="active">Cambiar a Activo</option>
@@ -3622,7 +3641,7 @@ export default function App() {
                                 </td>
                               )}
 
-                              <td className="p-3 font-mono text-[11px]">
+                              <td className="p-3 font-mono text-[13px]">
                                 <div>
                                   <span className="text-gray-400">Rell:</span>{' '}
                                   <span className="text-emerald-400 font-bold">+{formatEsNumber(flight.fillVolumeM3)} m³</span>
@@ -3632,9 +3651,9 @@ export default function App() {
                                   <span className="text-red-400 font-bold">-{formatEsNumber(flight.cutVolumeM3)} m³</span>
                                 </div>
                               </td>
-                              <td className="p-3 text-blue-400 font-mono text-[11px]">
+                              <td className="p-3 text-blue-400 font-mono text-[13px]">
                                 <div>GSD: {formatEsNumber(flight.groundResolutionCm || 1.8, { minDecimals: 1, maxDecimals: 2 })} cm/px</div>
-                                <div className="text-emerald-400 text-[10px]">RTK Fijo (Centimétrico)</div>
+                                <div className="text-emerald-400 text-xs">RTK Fijo (Centimétrico)</div>
                               </td>
                               <td className="p-3 text-right">
                                 <div className="flex items-center justify-end gap-1.5">
@@ -3642,7 +3661,7 @@ export default function App() {
                                     <button
                                       type="button"
                                       onClick={() => handleActivateFlight(flight.id)}
-                                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold shadow flex items-center gap-1.5 transition cursor-pointer ${isActiveFlightSession
+                                      className={`px-3 py-1.5 rounded-lg text-[13px] font-semibold shadow flex items-center gap-1.5 transition cursor-pointer ${isActiveFlightSession
                                         ? 'bg-emerald-600 text-white cursor-default ring-1 ring-emerald-400'
                                         : 'bg-blue-600 hover:bg-blue-500 text-white'
                                         }`}
@@ -3664,7 +3683,7 @@ export default function App() {
                                   <button
                                     type="button"
                                     onClick={() => handleActivateFlight(flight.id, 'tab-dashboard')}
-                                    className="px-2.5 py-1.5 bg-gray-800 hover:bg-gray-700 text-amber-400 rounded-lg text-xs font-medium border border-gray-700 transition cursor-pointer"
+                                    className="px-2.5 py-1.5 bg-gray-800 hover:bg-gray-700 text-amber-400 rounded-lg text-[13px] font-medium border border-gray-700 transition cursor-pointer"
                                     title="Ver cubicación y tablas en Volúmenes de Acopios"
                                   >
                                     Cubicación
@@ -3674,7 +3693,7 @@ export default function App() {
                                       <button
                                         type="button"
                                         onClick={() => handleOpenEditFlight(flight)}
-                                        className="px-2 py-1.5 bg-gray-800 hover:bg-gray-700 text-sky-300 rounded-lg border border-gray-700 text-xs transition cursor-pointer inline-flex items-center gap-1"
+                                        className="px-2 py-1.5 bg-gray-800 hover:bg-gray-700 text-sky-300 rounded-lg border border-gray-700 text-[13px] transition cursor-pointer inline-flex items-center gap-1"
                                         title="Editar vuelo completo (Admin)"
                                         aria-label={`Editar vuelo ${flight.flightCode}`}
                                       >
@@ -3683,7 +3702,7 @@ export default function App() {
                                       <button
                                         type="button"
                                         onClick={() => handleDeleteFlight(flight)}
-                                        className="px-2 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-lg border border-red-500/30 text-xs transition cursor-pointer"
+                                        className="px-2 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-lg border border-red-500/30 text-[13px] transition cursor-pointer"
                                         title="Borrar vuelo completo (Admin)"
                                         aria-label={`Borrar vuelo ${flight.flightCode}`}
                                       >
@@ -4282,9 +4301,9 @@ export default function App() {
 
                             {/* DESKTOP/TABLET TABLE (>= md) */}
                             <div className="hidden md:block overflow-x-auto">
-                              <table className="w-full min-w-[880px] text-left text-xs border-collapse">
+                              <table className="w-full min-w-[880px] text-left text-sm border-collapse">
                                 <thead>
-                                  <tr className="border-b border-gray-800 text-gray-400 uppercase font-semibold text-[10px]">
+                                  <tr className="border-b border-gray-800 text-gray-400 uppercase font-semibold text-xs">
                                     <SortableTh
                                       label="Código"
                                       sortKey="code"
@@ -4376,7 +4395,7 @@ export default function App() {
                                       return (
                                         <tr key={st.id} className="hover:bg-gray-800/50 transition">
                                           <td className="p-3">
-                                            <span className="code-font text-[11px] font-semibold text-indigo-300 whitespace-nowrap">
+                                            <span className="code-font text-[13px] font-semibold text-indigo-300 whitespace-nowrap">
                                               {st.code}
                                             </span>
                                           </td>
@@ -4389,7 +4408,7 @@ export default function App() {
                                                 <div className="font-mono text-sky-300 font-semibold">
                                                   {survey.flightCode}
                                                 </div>
-                                                <div className="text-[10px] text-gray-400 font-mono">
+                                                <div className="text-xs text-gray-400 font-mono">
                                                   {formatDateEu(survey.surveyDate)}
                                                 </div>
                                               </div>
@@ -4401,7 +4420,7 @@ export default function App() {
                                             {zone ? (
                                               <div>
                                                 <div className="text-cyan-300 font-medium">{zone.name}</div>
-                                                <div className="text-[10px] text-gray-400">
+                                                <div className="text-xs text-gray-400">
                                                   {linkedQuarry?.name || zone.code}
                                                 </div>
                                               </div>
@@ -4430,7 +4449,7 @@ export default function App() {
                                                 onCommit={(nextDensity) => handleQuickUpdateStockpileDensity(st, nextDensity)}
                                               />
                                             ) : (
-                                              <span className="font-mono text-amber-300 font-semibold text-xs">
+                                              <span className="font-mono text-amber-300 font-semibold text-sm">
                                                 {formatEsNumber(st.densityTonM3 || 1.68, 2)} t/m³
                                               </span>
                                             )}
@@ -4445,10 +4464,10 @@ export default function App() {
                                             <div className="text-blue-400 font-bold">
                                               {formatEsNumber(st.netVolumeM3)} m³
                                             </div>
-                                            <div className="text-[11px] text-cyan-300 font-bold">
+                                            <div className="text-[13px] text-cyan-300 font-bold">
                                               {formatEsNumber(st.tonnageEst, 1)} t
                                             </div>
-                                            <div className="text-[10px] text-purple-300">
+                                            <div className="text-xs text-purple-300">
                                               {formatEsNumber(areaVal)} m²
                                             </div>
                                           </td>
@@ -4469,12 +4488,12 @@ export default function App() {
                                                 </button>
                                               ) : (
                                                 currentUserRole !== 'admin' && (
-                                                  <span className="text-[11px] text-gray-500">Sin foto</span>
+                                                  <span className="text-xs text-gray-500">Sin foto</span>
                                                 )
                                               )}
                                               {currentUserRole === 'admin' && (
                                                 <label
-                                                  className={`px-2 py-1 bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/40 rounded text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer ${
+                                                  className={`px-2 py-1 bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/40 rounded text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer ${
                                                     uploadingStockpilePhotoId === st.id ? 'opacity-60 pointer-events-none' : ''
                                                   }`}
                                                   title={st.photoUrl ? 'Sustituir fotografía del acopio' : 'Subir fotografía del acopio'}
@@ -4507,7 +4526,7 @@ export default function App() {
                                                 <button
                                                   type="button"
                                                   onClick={() => handleOpenEditStockpile(st)}
-                                                  className="px-2 py-1 bg-gray-800 hover:bg-gray-700 text-blue-400 rounded text-[11px] font-medium transition inline-flex items-center gap-1 cursor-pointer"
+                                                  className="px-2 py-1 bg-gray-800 hover:bg-gray-700 text-blue-400 rounded text-[13px] font-medium transition inline-flex items-center gap-1 cursor-pointer"
                                                   title="Editar acopio, vuelo, densidad, superficie y cubicación"
                                                 >
                                                   <Edit className="w-3.5 h-3.5" />
@@ -4516,7 +4535,7 @@ export default function App() {
                                                 <button
                                                   type="button"
                                                   onClick={() => handleDeleteStockpile(st)}
-                                                  className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded text-xs transition cursor-pointer"
+                                                  className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded text-[13px] transition cursor-pointer"
                                                   title="Borrar Acopio"
                                                 >
                                                   <Trash2 className="w-3.5 h-3.5" />
@@ -4531,7 +4550,7 @@ export default function App() {
                                 </tbody>
                                 <tfoot className="bg-[#0b0f17]/90 font-bold border-t border-gray-700">
                                   <tr>
-                                    <td colSpan={6} className="p-3 text-right text-gray-300 uppercase text-[10px]">
+                                    <td colSpan={6} className="p-3 text-right text-gray-300 uppercase text-xs">
                                       Totales Filtrados ({rows.length} acopios):
                                     </td>
                                     <td className="p-3 text-right font-mono text-emerald-400 whitespace-nowrap">
@@ -4544,10 +4563,10 @@ export default function App() {
                                       <div className="text-blue-400">
                                         {formatEsNumber(sumFill - sumCut)} m³
                                       </div>
-                                      <div className="text-[11px] text-cyan-300">
+                                      <div className="text-[13px] text-cyan-300">
                                         {formatEsNumber(sumTon, 1)} t
                                       </div>
-                                      <div className="text-[10px] text-purple-300">
+                                      <div className="text-xs text-purple-300">
                                         {formatEsNumber(sumArea)} m²
                                       </div>
                                     </td>

@@ -13,6 +13,7 @@ import {
   groupPdfTextItemsIntoLines,
   parse3DsurveyMeasurementsLines,
 } from './src/utils/pdfMeasurementsParser.ts';
+import { ensureExampleAssetsSeeded } from './src/utils/exampleAssetsSeed.ts';
 import type { FlightDxfOverlay, Stockpile } from './src/types.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -940,6 +941,18 @@ const DANGEROUS_EXTENSIONS = new Set([
 ]);
 
 ensureStorageDirectories();
+ensureExampleAssetsSeeded({
+  storageDir: STORAGE_DIR,
+  deliverablesIndexPath: DELIVERABLES_INDEX_PATH,
+  flightDxfIndexPath: FLIGHT_DXF_INDEX_PATH,
+  readDeliverablesIndex,
+  writeDeliverablesIndex,
+  readFlightDxfIndex,
+  writeFlightDxfIndex,
+  ensureClientDirectoryOnDisk,
+  ensureFlightSubDirectory,
+  formatFileSize,
+});
 
 const upload = multer({
   storage: multer.diskStorage({

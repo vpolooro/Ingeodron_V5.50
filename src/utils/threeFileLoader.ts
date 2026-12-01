@@ -1077,7 +1077,41 @@ export async function load3DAssetFromUrl(
       }
     }
 
-    const obj = loader.parse(text);
+    let objTextToParse = text;
+    const firstVertMatch = text.match(/^\s*v\s+([^\s]+)\s+([^\s]+)\s+([^\s]+)/m);
+    if (firstVertMatch) {
+      const vx0 = parseFloat(firstVertMatch[1]);
+      const vy0 = parseFloat(firstVertMatch[2]);
+      const vz0 = parseFloat(firstVertMatch[3]);
+      if (
+        Number.isFinite(vx0) &&
+        Number.isFinite(vy0) &&
+        Number.isFinite(vz0) &&
+        (Math.abs(vx0) > 5000 || Math.abs(vy0) > 5000 || Math.abs(vz0) > 5000)
+      ) {
+        sourceOrigin.set(vx0, vy0, vz0);
+        const rawLines = text.split(/\r?\n/);
+        for (let i = 0; i < rawLines.length; i++) {
+          const line = rawLines[i];
+          const trimmed = line.trimStart();
+          if (trimmed.startsWith('v ')) {
+            const parts = trimmed.split(/\s+/);
+            if (parts.length >= 4) {
+              const x = parseFloat(parts[1]);
+              const y = parseFloat(parts[2]);
+              const z = parseFloat(parts[3]);
+              if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+                const rest = parts.length > 4 ? ` ${parts.slice(4).join(' ')}` : '';
+                rawLines[i] = `v ${(x - vx0).toFixed(4)} ${(y - vy0).toFixed(4)} ${(z - vz0).toFixed(4)}${rest}`;
+              }
+            }
+          }
+        }
+        objTextToParse = rawLines.join('\n');
+      }
+    }
+
+    const obj = loader.parse(objTextToParse);
     contentHolder.add(obj);
   } else if (ext === '.stl') {
     const { buffer, loadedBytes, totalBytes } = await readResponseBufferWithProgress(
