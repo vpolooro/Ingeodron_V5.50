@@ -611,12 +611,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
 
   const syncServerUsers = async () => {
     try {
-      const users = localDataStore.getUsers();
-      await fetch('/api/auth/sync-users', {
-        method: 'POST',
-        headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ users }),
-      });
+      await localDataStore.syncToServer();
     } catch {
       // Non-blocking offline
     }
@@ -624,12 +619,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
 
   const syncServerClients = async () => {
     try {
-      const clients = localDataStore.getClients();
-      await fetch('/api/auth/sync-clients', {
-        method: 'POST',
-        headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ clients }),
-      });
+      await localDataStore.syncToServer();
     } catch {
       // Non-blocking offline
     }
@@ -791,7 +781,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       displayName: u.displayName || '',
       username: u.username || '',
       email: u.email,
-      password: u.password || '',
+      password: '',
       role: u.role,
       clientId: u.clientId || clients[0]?.id || 1,
       active: u.active !== false,
@@ -803,13 +793,14 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
     e.preventDefault();
     const cleanEmail = userForm.email.trim();
     const cleanUsername = userForm.username.trim() || cleanEmail.split('@')[0];
+    const cleanPassword = userForm.password.trim();
 
     if (userForm.id === 'new') {
       const created = localDataStore.createUser({
         displayName: userForm.displayName.trim() || cleanUsername,
         username: cleanUsername,
         email: cleanEmail,
-        password: userForm.password.trim() || 'ingeodron2026',
+        password: cleanPassword || 'ingeodron2026',
         role: userForm.role,
         clientId: userForm.role === 'admin' ? undefined : userForm.clientId,
         active: userForm.active,
@@ -821,7 +812,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         displayName: userForm.displayName.trim() || cleanUsername,
         username: cleanUsername,
         email: cleanEmail,
-        password: userForm.password.trim(),
+        ...(cleanPassword ? { password: cleanPassword } : {}),
         role: userForm.role,
         clientId: userForm.role === 'admin' ? undefined : userForm.clientId,
         active: userForm.active,
@@ -2684,10 +2675,14 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                 <div className="relative">
                   <input
                     type={showUserPass ? 'text' : 'password'}
-                    required
+                    required={userForm.id === 'new'}
                     value={userForm.password}
                     onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
-                    placeholder="Mínimo 4 caracteres"
+                    placeholder={
+                      userForm.id === 'new'
+                        ? 'Mínimo 4 caracteres'
+                        : 'Dejar en blanco para mantener la actual'
+                    }
                     className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 pr-9 text-white font-mono"
                   />
                   <button

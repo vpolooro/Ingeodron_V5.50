@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Lock,
   Mail,
@@ -30,8 +30,57 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
   const [errorMessage, setErrorMessage] = useState<string>('');
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Load active admin and client accounts (every account must enter its password manually)
+  interface ServerDirectoryAccount {
+    id: string;
+    isAdmin: boolean;
+    clientId?: number;
+    title: string;
+    subtitle?: string;
+    loginIdentifier: string;
+    logoUrl?: string;
+  }
+
+  const [serverAccounts, setServerAccounts] = useState<ServerDirectoryAccount[] | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/auth/login-directory')
+      .then(async (resp) => {
+        if (!resp.ok) return null;
+        const payload = await resp.json();
+        return Array.isArray(payload?.accounts) ? (payload.accounts as ServerDirectoryAccount[]) : null;
+      })
+      .then((accounts) => {
+        if (!cancelled && accounts) {
+          setServerAccounts(accounts);
+        }
+      })
+      .catch(() => {
+        // Keep local fallback when backend is unreachable
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Load active admin and client accounts from server directory (every account must enter its password manually)
   const quickAccounts = useMemo(() => {
+    if (serverAccounts) {
+      return serverAccounts.map((acc) => ({
+        id: acc.id,
+        isAdmin: acc.isAdmin,
+        title: acc.title,
+        subtitle: acc.isAdmin ? acc.subtitle || 'Acceso global a clientes, usuarios y explotaciones' : '',
+        email: acc.loginIdentifier,
+        logoUrl: !acc.isAdmin ? acc.logoUrl : undefined,
+        accentClass: acc.isAdmin
+          ? 'text-amber-400 bg-amber-500/10 border-amber-500/30'
+          : acc.clientId === 2
+          ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30'
+          : 'text-blue-400 bg-blue-500/10 border-blue-500/30',
+      }));
+    }
+
     const users = localDataStore.getUsers().filter((u) => u.active !== false);
     const clients = localDataStore.getClients();
 
@@ -60,7 +109,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
           : 'text-blue-400 bg-blue-500/10 border-blue-500/30',
       };
     });
-  }, []);
+  }, [serverAccounts]);
 
   const submitCredentials = async (userInput: string, passInput: string) => {
     if (!userInput.trim()) {

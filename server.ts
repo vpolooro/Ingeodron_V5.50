@@ -14,7 +14,14 @@ import {
   parse3DsurveyMeasurementsLines,
 } from './src/utils/pdfMeasurementsParser.ts';
 import { ensureExampleAssetsSeeded } from './src/utils/exampleAssetsSeed.ts';
-import type { FlightDxfOverlay, Stockpile } from './src/types.ts';
+import {
+  INITIAL_CLIENTS,
+  INITIAL_QUARRIES,
+  INITIAL_SURVEYS,
+  INITIAL_STOCKPILES,
+  INITIAL_ZONES,
+} from './src/utils/initialPortalData.ts';
+import type { FlightDxfOverlay, Quarry, Stockpile, Survey, Zone } from './src/types.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const SESSION_SECRET =
@@ -33,6 +40,16 @@ const FLIGHT_DXF_INDEX_PATH = path.join(STORAGE_DIR, 'flight-dxf-overlays.json')
 const USERS_FILE_PATH = path.join(FILES_ROOT_DIR, 'users.json');
 const CLIENTS_FILE_PATH = path.join(FILES_ROOT_DIR, 'clients.json');
 const MATERIALS_FILE_PATH = path.join(FILES_ROOT_DIR, 'materials.json');
+const PORTAL_DATA_PATH = path.join(FILES_ROOT_DIR, 'portal-data.json');
+
+interface ServerPortalData {
+  seededFromDefaults?: boolean;
+  updatedAt: string;
+  quarries: Quarry[];
+  zones: Zone[];
+  surveys: Survey[];
+  stockpiles: Stockpile[];
+}
 
 interface StoredUser {
   id: number;
@@ -57,6 +74,7 @@ interface StoredClient {
   contactEmail?: string;
   phone?: string;
   notes?: string;
+  logoUrl?: string;
   viewer3dEnabled?: boolean;
   createdAt?: string;
 }
@@ -398,40 +416,12 @@ const DEFAULT_USERS: StoredUser[] = [
   },
 ];
 
-const DEFAULT_CLIENTS: StoredClient[] = [
-  {
-    id: 1,
-    code: 'C101',
-    name: 'Áridos y Canteras del Sur S.A.',
-    cif: 'B-91823746',
-    contactName: 'Carlos M. Morales (Jefe de Explotación)',
-    contactEmail: 'cmorales@aridosdelsur.es',
-    viewer3dEnabled: true,
-  },
-  {
-    id: 2,
-    code: 'C110',
-    name: 'Hormigones y Gravas Madrid S.L.',
-    cif: 'B-28941029',
-    contactName: 'Elena Ramos (Directora Técnica)',
-    contactEmail: 'eramos@gravasmadrid.es',
-    viewer3dEnabled: false,
-  },
-  {
-    id: 3,
-    code: 'C120',
-    name: 'Minería y Áridos del Levante S.A.',
-    cif: 'A-03194821',
-    contactName: 'Francisco Vidal',
-    contactEmail: 'f.vidal@mineriaridos.es',
-    viewer3dEnabled: false,
-  },
-];
+const DEFAULT_CLIENTS: StoredClient[] = INITIAL_CLIENTS.map((c) => ({ ...c }));
 
 function readUsers(): StoredUser[] {
   ensureStorageDirectories();
   if (!fs.existsSync(USERS_FILE_PATH)) {
-    writeUsers(DEFAULT_USERS);
+    writeUsers(DEFAULT_USERS, { skipExistingLookup: true });
     return DEFAULT_USERS;
   }
   try {
@@ -443,17 +433,30 @@ function readUsers(): StoredUser[] {
   }
 }
 
-function writeUsers(users: StoredUser[]): void {
+function writeUsers(users: StoredUser[], options?: { skipExistingLookup?: boolean }): void {
   ensureStorageDirectories();
+  const existingUsers =
+    !options?.skipExistingLookup && fs.existsSync(USERS_FILE_PATH) ? readUsers() : [];
+
   const sanitized = users.map((u) => {
-    if (u.password && !u.passwordHash) {
-      return {
-        ...u,
-        passwordHash: hashPassword(u.password),
-        password: undefined,
-      };
+    const existing = existingUsers.find(
+      (ex) =>
+        ex.id === u.id ||
+        (u.uid && ex.uid === u.uid) ||
+        ex.email.toLowerCase() === String(u.email || '').toLowerCase()
+    );
+
+    const newPlainPassword = typeof u.password === 'string' ? u.password.trim() : '';
+    let nextHash = u.passwordHash || existing?.passwordHash;
+    if (newPlainPassword) {
+      nextHash = hashPassword(newPlainPassword);
     }
-    return u;
+
+    const { password: _omitted, passwordHash: _oldHash, ...rest } = u;
+    return {
+      ...rest,
+      ...(nextHash ? { passwordHash: nextHash } : {}),
+    };
   });
   fs.writeFileSync(USERS_FILE_PATH, JSON.stringify(sanitized, null, 2), 'utf-8');
 }
@@ -476,6 +479,54 @@ function readClients(): StoredClient[] {
 function writeClients(clients: StoredClient[]): void {
   ensureStorageDirectories();
   fs.writeFileSync(CLIENTS_FILE_PATH, JSON.stringify(clients, null, 2), 'utf-8');
+}
+
+function createDefaultPortalData(): ServerPortalData {
+  return {
+    seededFromDefaults: true,
+    updatedAt: new Date().toISOString(),
+    quarries: INITIAL_QUARRIES.map((q) => ({ ...q })),
+    zones: INITIAL_ZONES.map((z) => ({ ...z })),
+    surveys: INITIAL_SURVEYS.map((s) => ({ ...s })),
+    stockpiles: INITIAL_STOCKPILES.map((st) => ({ ...st })),
+  };
+}
+
+function readPortalData(): ServerPortalData {
+  ensureStorageDirectories();
+  if (!fs.existsSync(PORTAL_DATA_PATH)) {
+    const initial = createDefaultPortalData();
+    fs.writeFileSync(PORTAL_DATA_PATH, JSON.stringify(initial, null, 2), 'utf-8');
+    return initial;
+  }
+  try {
+    const raw = fs.readFileSync(PORTAL_DATA_PATH, 'utf-8');
+    const parsed = JSON.parse(raw) as Partial<ServerPortalData>;
+    return {
+      seededFromDefaults: Boolean(parsed?.seededFromDefaults),
+      updatedAt: parsed?.updatedAt || new Date().toISOString(),
+      quarries: Array.isArray(parsed?.quarries) ? parsed.quarries : INITIAL_QUARRIES,
+      zones: Array.isArray(parsed?.zones) ? parsed.zones : INITIAL_ZONES,
+      surveys: Array.isArray(parsed?.surveys) ? parsed.surveys : INITIAL_SURVEYS,
+      stockpiles: Array.isArray(parsed?.stockpiles) ? parsed.stockpiles : INITIAL_STOCKPILES,
+    };
+  } catch {
+    return createDefaultPortalData();
+  }
+}
+
+function writePortalData(data: Omit<ServerPortalData, 'updatedAt' | 'seededFromDefaults'>): ServerPortalData {
+  ensureStorageDirectories();
+  const payload: ServerPortalData = {
+    seededFromDefaults: false,
+    updatedAt: new Date().toISOString(),
+    quarries: Array.isArray(data.quarries) ? data.quarries : [],
+    zones: Array.isArray(data.zones) ? data.zones : [],
+    surveys: Array.isArray(data.surveys) ? data.surveys : [],
+    stockpiles: Array.isArray(data.stockpiles) ? data.stockpiles : [],
+  };
+  fs.writeFileSync(PORTAL_DATA_PATH, JSON.stringify(payload, null, 2), 'utf-8');
+  return payload;
 }
 
 // ----------------------------------------------------------------------------
@@ -1095,6 +1146,40 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, user });
   });
 
+  // Public account directory for LoginPage (active account display names & logos only; never passwords/hashes)
+  app.get('/api/auth/login-directory', (_req: Request, res: Response) => {
+    try {
+      const users = readUsers().filter((u) => u.active !== false);
+      const clients = readClients();
+
+      const sorted = [...users].sort((a, b) => {
+        if (a.role === 'admin' && b.role !== 'admin') return -1;
+        if (a.role !== 'admin' && b.role === 'admin') return 1;
+        return a.id - b.id;
+      });
+
+      const accounts = sorted.map((u) => {
+        const isAdmin = u.role === 'admin';
+        const client = u.clientId ? clients.find((c) => c.id === u.clientId) : undefined;
+        return {
+          id: `user-${u.id}`,
+          isAdmin,
+          clientId: isAdmin ? undefined : u.clientId,
+          title: isAdmin
+            ? u.displayName || 'Administración Técnica INGEODRON'
+            : client?.name || u.displayName || u.username || 'Cliente',
+          subtitle: isAdmin ? 'Acceso global a clientes, usuarios y explotaciones' : '',
+          loginIdentifier: u.email || u.username || '',
+          logoUrl: !isAdmin ? client?.logoUrl : undefined,
+        };
+      });
+
+      res.json({ ok: true, accounts });
+    } catch {
+      res.status(500).json({ error: 'No se pudo cargar el directorio de cuentas.' });
+    }
+  });
+
   // Admin user list sync
   app.post('/api/auth/sync-users', requireAuth, requireAdmin, (req: Request, res: Response) => {
     const bodyUsers = req.body?.users;
@@ -1115,6 +1200,142 @@ async function startServer(): Promise<void> {
       return;
     }
     res.status(400).json({ error: 'Formato de lista de clientes inválido.' });
+  });
+
+  // Full portal data read (strictly scoped by authenticated role & clientId)
+  app.get('/api/portal-data', requireAuth, (req: Request, res: Response) => {
+    try {
+      const authUser = (req as unknown as { authUser: AuthTokenPayload }).authUser;
+      const allClients = readClients();
+      const allUsers = readUsers().map((u) => {
+        const { password: _p, passwordHash: _h, ...safeUser } = u;
+        return safeUser;
+      });
+      const portalData = readPortalData();
+
+      if (authUser.role === 'admin') {
+        res.json({
+          ok: true,
+          isInitialDefaultSeed: Boolean(portalData.seededFromDefaults),
+          updatedAt: portalData.updatedAt,
+          clients: allClients,
+          users: allUsers,
+          quarries: portalData.quarries,
+          zones: portalData.zones,
+          surveys: portalData.surveys,
+          stockpiles: portalData.stockpiles,
+        });
+        return;
+      }
+
+      const scopedClientId = authUser.clientId;
+      const scopedClients = scopedClientId
+        ? allClients.filter((c) => c.id === scopedClientId)
+        : [];
+      const scopedUsers = allUsers.filter(
+        (u) => u.id === authUser.userId || (scopedClientId && u.clientId === scopedClientId)
+      );
+      const scopedQuarries = scopedClientId
+        ? portalData.quarries.filter((q) => q.clientId === scopedClientId)
+        : [];
+      const quarryIds = new Set(scopedQuarries.map((q) => q.id));
+      const scopedZones = portalData.zones.filter((z) => quarryIds.has(z.quarryId));
+      const zoneIds = new Set(scopedZones.map((z) => z.id));
+      const scopedSurveys = portalData.surveys.filter((s) => zoneIds.has(s.zoneId));
+      const surveyIds = new Set(scopedSurveys.map((s) => s.id));
+      const scopedStockpiles = portalData.stockpiles.filter((st) => surveyIds.has(st.surveyId));
+
+      res.json({
+        ok: true,
+        isInitialDefaultSeed: false,
+        updatedAt: portalData.updatedAt,
+        clients: scopedClients,
+        users: scopedUsers,
+        quarries: scopedQuarries,
+        zones: scopedZones,
+        surveys: scopedSurveys,
+        stockpiles: scopedStockpiles,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'No se pudieron leer los datos del servidor.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  // Admin portal data sync (persists clients, users, quarries, zones, surveys & stockpiles to server JSON)
+  app.post('/api/portal-data/sync', requireAuth, requireAdmin, (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        clients?: StoredClient[];
+        users?: StoredUser[];
+        quarries?: Quarry[];
+        zones?: Zone[];
+        surveys?: Survey[];
+        stockpiles?: Stockpile[];
+      };
+
+      if (body.clients !== undefined) {
+        if (!Array.isArray(body.clients)) {
+          res.status(400).json({ error: 'Formato de clientes inválido.' });
+          return;
+        }
+        writeClients(body.clients);
+        for (const c of body.clients) {
+          try {
+            ensureClientDirectoryOnDisk(c.code, c.name);
+          } catch {
+            // Non-blocking directory creation
+          }
+        }
+      }
+
+      if (body.users !== undefined) {
+        if (!Array.isArray(body.users)) {
+          res.status(400).json({ error: 'Formato de usuarios inválido.' });
+          return;
+        }
+        writeUsers(body.users);
+      }
+
+      const currentPortal = readPortalData();
+      const hasEntityUpdates =
+        body.quarries !== undefined ||
+        body.zones !== undefined ||
+        body.surveys !== undefined ||
+        body.stockpiles !== undefined;
+
+      if (
+        (body.quarries !== undefined && !Array.isArray(body.quarries)) ||
+        (body.zones !== undefined && !Array.isArray(body.zones)) ||
+        (body.surveys !== undefined && !Array.isArray(body.surveys)) ||
+        (body.stockpiles !== undefined && !Array.isArray(body.stockpiles))
+      ) {
+        res.status(400).json({ error: 'Formato de datos de explotaciones o vuelos inválido.' });
+        return;
+      }
+
+      const saved = hasEntityUpdates
+        ? writePortalData({
+            quarries: body.quarries ?? currentPortal.quarries,
+            zones: body.zones ?? currentPortal.zones,
+            surveys: body.surveys ?? currentPortal.surveys,
+            stockpiles: body.stockpiles ?? currentPortal.stockpiles,
+          })
+        : writePortalData({
+            quarries: currentPortal.quarries,
+            zones: currentPortal.zones,
+            surveys: currentPortal.surveys,
+            stockpiles: currentPortal.stockpiles,
+          });
+
+      res.json({
+        ok: true,
+        updatedAt: saved.updatedAt,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'No se pudieron guardar los datos en el servidor.';
+      res.status(500).json({ error: msg });
+    }
   });
 
   // Materials & Densities catalog (shared between admin & clients)

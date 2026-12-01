@@ -540,9 +540,46 @@ export default function App() {
     }
   };
 
-  // Load all initial data from client-side store (Zero API, 100% JavaScript / HTML / CSS)
+  // Load authoritative portal data from the server (with local cache fallback)
   const fetchData = async (preferredClientId?: number | null, preferredRole?: 'admin' | 'client') => {
+    const isAdminSession = (preferredRole ?? authenticatedRole) === 'admin';
+    const effectiveClientId = preferredClientId !== undefined ? preferredClientId : loggedClientId;
+
     try {
+      if (isAdminSession) {
+        await localDataStore.flushPendingSync();
+      }
+
+      // Prevent hydration writes from echoing back to /api/portal-data/sync
+      localDataStore.setAdminServerSyncEnabled(false);
+
+      try {
+        const portalResp = await fetch('/api/portal-data', {
+          headers: getAuthHeaders(),
+        });
+        if (portalResp.status === 401) {
+          handleLogout();
+          return;
+        }
+        if (portalResp.ok) {
+          const portalPayload = await portalResp.json();
+          if (
+            isAdminSession &&
+            portalPayload?.isInitialDefaultSeed &&
+            localDataStore.hasLocalSeedableData()
+          ) {
+            // One-time migration of existing admin browser data to server JSON storage
+            await localDataStore.syncToServer();
+          } else {
+            localDataStore.hydrateFromServer(portalPayload);
+          }
+        }
+      } catch {
+        // Fallback to cached localDataStore when backend is temporarily unreachable
+      } finally {
+        localDataStore.setAdminServerSyncEnabled(isAdminSession);
+      }
+
       const cData = localDataStore.getClients();
       const uData = localDataStore.getUsers();
       const qData = localDataStore.getQuarries();
@@ -550,9 +587,6 @@ export default function App() {
       const sData = localDataStore.getSurveys();
       const stData = localDataStore.getStockpiles();
       const localDeliverables = localDataStore.getDeliverables();
-
-      const isAdminSession = (preferredRole ?? authenticatedRole) === 'admin';
-      const effectiveClientId = preferredClientId !== undefined ? preferredClientId : loggedClientId;
 
       // Ensure all Linux-safe client directories exist on disk (<CODE>-<Name>) - Admin only
       if (isAdminSession) {
@@ -786,6 +820,8 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    localDataStore.setAdminServerSyncEnabled(false);
+    localDataStore.clearCachedData();
     try {
       fetch('/api/auth/logout', {
         method: 'POST',
