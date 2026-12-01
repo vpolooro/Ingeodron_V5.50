@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import {
   Lock,
   Mail,
@@ -28,32 +28,30 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
   const [rememberSession, setRememberSession] = useState<boolean>(true);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string>('');
+  const passwordInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Load live accounts from localDataStore so any admin-edited or created user appears immediately
+  // Load active admin and client accounts (every account must enter its password manually)
   const quickAccounts = useMemo(() => {
     const users = localDataStore.getUsers().filter((u) => u.active !== false);
     const clients = localDataStore.getClients();
-    const quarries = localDataStore.getQuarries();
 
-    return users.slice(0, 5).map((u) => {
-      const client = u.clientId ? clients.find((c) => c.id === u.clientId) : undefined;
-      const clientQuarries = client
-        ? quarries.filter((q) => q.clientId === client.id).map((q) => q.name)
-        : [];
+    const sorted = [...users].sort((a, b) => {
+      if (a.role === 'admin' && b.role !== 'admin') return -1;
+      if (a.role !== 'admin' && b.role === 'admin') return 1;
+      return 0;
+    });
+
+    return sorted.map((u) => {
       const isAdmin = u.role === 'admin';
+      const client = u.clientId ? clients.find((c) => c.id === u.clientId) : undefined;
       return {
         id: `user-${u.id}`,
         isAdmin,
         title: isAdmin
           ? u.displayName || 'Administración Técnica INGEODRON'
           : client?.name || u.displayName || u.email,
-        subtitle: isAdmin
-          ? 'Acceso global a clientes, usuarios y explotaciones'
-          : clientQuarries.length > 0
-          ? clientQuarries.join(' · ')
-          : client?.contactName || 'Portal de Cliente',
+        subtitle: isAdmin ? 'Acceso global a clientes, usuarios y explotaciones' : '',
         email: u.email,
-        pass: u.password || '',
         logoUrl: !isAdmin ? client?.logoUrl : undefined,
         accentClass: isAdmin
           ? 'text-amber-400 bg-amber-500/10 border-amber-500/30'
@@ -136,13 +134,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
     submitCredentials(username, password);
   };
 
-  const handleSelectAccount = (email: string, pass: string, autoLogin = false) => {
+  const handleSelectAccount = (email: string) => {
     setUsername(email);
-    setPassword(pass);
+    setPassword('');
     setErrorMessage('');
-    if (autoLogin) {
-      submitCredentials(email, pass);
-    }
+    requestAnimationFrame(() => {
+      passwordInputRef.current?.focus();
+    });
   };
 
   return (
@@ -259,7 +257,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
                         setUsername(e.target.value);
                         if (errorMessage) setErrorMessage('');
                       }}
-                      placeholder="ej: cmorales@aridosdelsur.es"
+                      placeholder="usuario@empresa.es"
                       className="w-full bg-[#0b0f17] border border-gray-700 focus:border-blue-500 rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-white placeholder-gray-500 outline-none transition"
                     />
                   </div>
@@ -274,6 +272,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
                       <Lock className="w-4 h-4" />
                     </div>
                     <input
+                      ref={passwordInputRef}
                       id="login-password"
                       type={showPassword ? 'text' : 'password'}
                       autoComplete="current-password"
@@ -323,58 +322,75 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
                 </button>
               </form>
 
-              {/* Dynamic Quick Access Client & Admin Profiles */}
-              <div className="pt-4 border-t border-gray-800 space-y-2.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-gray-300">Cuentas registradas ({quickAccounts.length})</span>
-                  <span className="text-[11px] text-gray-500">Haz clic para rellenar o entrar</span>
-                </div>
+              {/* Account Directory (All users including Admin must enter password) */}
+              {quickAccounts.length > 0 && (
+                <div className="pt-4 border-t border-gray-800 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs gap-2">
+                    <span className="font-semibold text-gray-300">
+                      Cuentas registradas ({quickAccounts.length})
+                    </span>
+                    <span className="text-[11px] text-gray-500">
+                      Selecciona una cuenta e introduce su contraseña
+                    </span>
+                  </div>
 
-                <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1">
-                  {quickAccounts.map((acc) => (
-                    <div
-                      key={acc.id}
-                      onClick={() => handleSelectAccount(acc.email, acc.pass, false)}
-                      className="p-3 bg-[#0b0f17] hover:bg-gray-800/60 border border-gray-800 hover:border-gray-700 rounded-xl cursor-pointer transition flex items-center justify-between gap-3"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className={`w-9 h-9 rounded-lg border shrink-0 flex items-center justify-center overflow-hidden ${acc.accentClass}`}>
-                          {acc.isAdmin ? (
-                            <ShieldCheck className="w-4 h-4" />
-                          ) : acc.logoUrl ? (
-                            <img
-                              src={acc.logoUrl}
-                              alt={acc.title}
-                              className="w-full h-full object-contain bg-white/95 p-0.5"
-                            />
-                          ) : (
-                            <Building2 className="w-4 h-4" />
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-white truncate">{acc.title}</div>
-                          <div className="text-[11px] text-gray-400 truncate">{acc.subtitle}</div>
-                          <div className="code-font text-[10px] text-gray-400 truncate mt-0.5 flex items-center gap-1.5">
-                            <span>{acc.email}</span>
-                            <span className="text-gray-600">•</span>
-                            <span className="text-gray-400 font-sans text-[9px] bg-gray-800/80 px-1.5 py-0.5 rounded border border-gray-700">Acceso demo</span>
+                  <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1">
+                    {quickAccounts.map((acc) => (
+                      <div
+                        key={acc.id}
+                        onClick={() => handleSelectAccount(acc.email)}
+                        className="p-3 bg-[#0b0f17] hover:bg-gray-800/60 border border-gray-800 hover:border-gray-700 rounded-xl cursor-pointer transition flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className={`w-9 h-9 rounded-lg border shrink-0 flex items-center justify-center overflow-hidden ${acc.accentClass}`}>
+                            {acc.isAdmin ? (
+                              <ShieldCheck className="w-4 h-4" />
+                            ) : acc.logoUrl ? (
+                              <img
+                                src={acc.logoUrl}
+                                alt={acc.title}
+                                className="w-full h-full object-contain bg-white/95 p-0.5"
+                              />
+                            ) : (
+                              <Building2 className="w-4 h-4" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-white truncate">{acc.title}</div>
+                            {acc.isAdmin && acc.subtitle && (
+                              <div className="text-[11px] text-gray-400 truncate">{acc.subtitle}</div>
+                            )}
                           </div>
                         </div>
-                      </div>
 
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleSelectAccount(acc.email, acc.pass, true);
-                        }}
-                        className="px-3 py-1.5 bg-gray-800 hover:bg-blue-600 text-gray-200 hover:text-white border border-gray-700 hover:border-blue-500 rounded-lg text-xs font-semibold transition shrink-0 cursor-pointer"
-                      >
-                        Entrar
-                      </button>
-                    </div>
-                  ))}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSelectAccount(acc.email);
+                          }}
+                          className="px-3 py-1.5 bg-gray-800 hover:bg-blue-600 text-gray-200 hover:text-white border border-gray-700 hover:border-blue-500 rounded-lg text-xs font-semibold transition shrink-0 cursor-pointer"
+                        >
+                          Seleccionar
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
+              )}
+
+              <div className="pt-3 border-t border-gray-800/80 flex items-start gap-2.5 text-xs text-gray-400">
+                <Mail className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
+                <p className="leading-relaxed">
+                  Para cambiar las credenciales de acceso, los clientes deben ponerse en contacto con{' '}
+                  <a
+                    href="mailto:admin@ingeodron.es?subject=Solicitud%20de%20cambio%20de%20credenciales"
+                    className="text-blue-400 hover:text-blue-300 font-semibold underline underline-offset-2 transition"
+                  >
+                    admin@ingeodron.es
+                  </a>
+                  .
+                </p>
               </div>
             </div>
           </div>
