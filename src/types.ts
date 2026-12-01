@@ -22,6 +22,7 @@ export interface Client {
   notes?: string;
   logoUrl?: string;
   viewer3dEnabled?: boolean;
+  trialNoticeEnabled?: boolean;
   createdAt?: string;
 }
 

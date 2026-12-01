@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Box,
@@ -16,9 +16,16 @@ import {
   Upload,
   Waves,
 } from 'lucide-react';
-import { Quarry3DViewer, type External3DSource } from './Quarry3DViewer.tsx';
-import { Quarry2DOrthophotoViewer } from './Quarry2DOrthophotoViewer.tsx';
+import type { External3DSource } from './Quarry3DViewer.tsx';
+import { AppErrorBoundary } from './AppErrorBoundary.tsx';
 import { buildQuarryTerrainData } from '../utils/quarryTerrainModel.ts';
+
+const Quarry3DViewer = lazy(() =>
+  import('./Quarry3DViewer.tsx').then((m) => ({ default: m.Quarry3DViewer }))
+);
+const Quarry2DOrthophotoViewer = lazy(() =>
+  import('./Quarry2DOrthophotoViewer.tsx').then((m) => ({ default: m.Quarry2DOrthophotoViewer }))
+);
 import {
   cadTransformToPlanBounds,
   isSupported3DFileName,
@@ -961,41 +968,54 @@ export const PhotogrammetryWorkspace: React.FC<PhotogrammetryWorkspaceProps> = (
       {/* Active Viewer (strictly single quarry uploaded models) */}
       {viewerMode === '3d' ? (
         hasAny3DSource ? (
-          <Quarry3DViewer
-            key={quarry?.id ?? 'single-quarry'}
-            quarry={quarry}
-            activeFlight={activeFlight}
-            terrain={terrain}
-            external3DSource={activeExternal3DSource}
-            customOrthoCanvas={loadedOrthophoto?.canvas ?? null}
-            orthoPlanBounds={loadedOrthophoto?.geoBounds ?? null}
-            orthoNaturalSize={
-              loadedOrthophoto
-                ? {
-                    width: loadedOrthophoto.naturalWidth,
-                    height: loadedOrthophoto.naturalHeight,
-                  }
-                : null
-            }
-            orthoLoading={orthoLoading}
-            orthoError={orthoError}
-            orthoFileName={activeOrthoTarget?.fileName ?? null}
-            onRetryOrtho={() => setOrthoReloadTick((t) => t + 1)}
-            onModelBoundsChange={setLoaded3DCadTransform}
-            dxfOverlay={dxfOverlay}
-            dxfStockpiles={scopedStockpiles}
-            showDxfOverlay={showDxfOverlay}
-            onToggleDxfOverlay={() => setShowDxfOverlay((v) => !v)}
-            dxfOpacity={dxfOpacity}
-            onChangeDxfOpacity={setDxfOpacity}
-            contourDxf={loadedContourDxf}
-            contourDxfLoading={contourDxfLoading}
-            contourDxfProgress={contourDxfProgress}
-            contourDxfFileName={activeContourDxfTarget?.fileName ?? null}
-            showDxfContours={showDxfContours}
-            onToggleDxfContours={() => setShowDxfContours((v) => !v)}
-            contourDxfError={contourDxfError}
-          />
+          <AppErrorBoundary compact title="Error en el Visor 3D">
+            <Suspense
+              fallback={
+                <div className="glass-panel border border-gray-800 rounded-2xl flex-1 min-h-[480px] flex items-center justify-center p-6 bg-[#090d16]">
+                  <div className="text-center space-y-2.5">
+                    <Loader2 className="w-8 h-8 text-cyan-400 animate-spin mx-auto" />
+                    <p className="text-xs font-semibold text-gray-300">Cargando motor 3D WebGL...</p>
+                  </div>
+                </div>
+              }
+            >
+              <Quarry3DViewer
+                key={quarry?.id ?? 'single-quarry'}
+                quarry={quarry}
+                activeFlight={activeFlight}
+                terrain={terrain}
+                external3DSource={activeExternal3DSource}
+                customOrthoCanvas={loadedOrthophoto?.canvas ?? null}
+                orthoPlanBounds={loadedOrthophoto?.geoBounds ?? null}
+                orthoNaturalSize={
+                  loadedOrthophoto
+                    ? {
+                        width: loadedOrthophoto.naturalWidth,
+                        height: loadedOrthophoto.naturalHeight,
+                      }
+                    : null
+                }
+                orthoLoading={orthoLoading}
+                orthoError={orthoError}
+                orthoFileName={activeOrthoTarget?.fileName ?? null}
+                onRetryOrtho={() => setOrthoReloadTick((t) => t + 1)}
+                onModelBoundsChange={setLoaded3DCadTransform}
+                dxfOverlay={dxfOverlay}
+                dxfStockpiles={scopedStockpiles}
+                showDxfOverlay={showDxfOverlay}
+                onToggleDxfOverlay={() => setShowDxfOverlay((v) => !v)}
+                dxfOpacity={dxfOpacity}
+                onChangeDxfOpacity={setDxfOpacity}
+                contourDxf={loadedContourDxf}
+                contourDxfLoading={contourDxfLoading}
+                contourDxfProgress={contourDxfProgress}
+                contourDxfFileName={activeContourDxfTarget?.fileName ?? null}
+                showDxfContours={showDxfContours}
+                onToggleDxfContours={() => setShowDxfContours((v) => !v)}
+                contourDxfError={contourDxfError}
+              />
+            </Suspense>
+          </AppErrorBoundary>
         ) : (
           <div className="glass-panel border border-gray-800 rounded-2xl flex-1 min-h-[540px] flex items-center justify-center p-6 bg-[#090d16]">
             <div className="max-w-md w-full text-center space-y-4 bg-[#0f1623] border border-gray-800 rounded-2xl p-6 sm:p-8 shadow-xl">
@@ -1106,32 +1126,45 @@ export const PhotogrammetryWorkspace: React.FC<PhotogrammetryWorkspaceProps> = (
           </div>
         </div>
       ) : (
-        <Quarry2DOrthophotoViewer
-          key={quarry?.id ?? 'single-quarry'}
-          quarry={quarry}
-          activeFlight={activeFlight}
-          terrain={terrain}
-          customOrthoCanvas={loadedOrthophoto?.canvas ?? null}
-          orthoNaturalSize={
-            loadedOrthophoto
-              ? {
-                  width: loadedOrthophoto.naturalWidth,
-                  height: loadedOrthophoto.naturalHeight,
-                }
-              : null
-          }
-          planBounds={resolved2DPlanBounds}
-          dxfOverlay={dxfOverlay}
-          dxfStockpiles={scopedStockpiles}
-          showDxfOverlay={showDxfOverlay}
-          onToggleDxfOverlay={() => setShowDxfOverlay((v) => !v)}
-          dxfOpacity={dxfOpacity}
-          onChangeDxfOpacity={setDxfOpacity}
-          contourDxf={loadedContourDxf}
-          showDxfContours={showDxfContours}
-          onToggleDxfContours={() => setShowDxfContours((v) => !v)}
-          contourDxfError={contourDxfError}
-        />
+        <AppErrorBoundary compact title="Error en el Visor 2D">
+          <Suspense
+            fallback={
+              <div className="glass-panel border border-gray-800 rounded-2xl flex-1 min-h-[480px] flex items-center justify-center p-6 bg-[#090d16]">
+                <div className="text-center space-y-2.5">
+                  <Loader2 className="w-8 h-8 text-cyan-400 animate-spin mx-auto" />
+                  <p className="text-xs font-semibold text-gray-300">Cargando visor plano 2D...</p>
+                </div>
+              </div>
+            }
+          >
+            <Quarry2DOrthophotoViewer
+              key={quarry?.id ?? 'single-quarry'}
+              quarry={quarry}
+              activeFlight={activeFlight}
+              terrain={terrain}
+              customOrthoCanvas={loadedOrthophoto?.canvas ?? null}
+              orthoNaturalSize={
+                loadedOrthophoto
+                  ? {
+                      width: loadedOrthophoto.naturalWidth,
+                      height: loadedOrthophoto.naturalHeight,
+                    }
+                  : null
+              }
+              planBounds={resolved2DPlanBounds}
+              dxfOverlay={dxfOverlay}
+              dxfStockpiles={scopedStockpiles}
+              showDxfOverlay={showDxfOverlay}
+              onToggleDxfOverlay={() => setShowDxfOverlay((v) => !v)}
+              dxfOpacity={dxfOpacity}
+              onChangeDxfOpacity={setDxfOpacity}
+              contourDxf={loadedContourDxf}
+              showDxfContours={showDxfContours}
+              onToggleDxfContours={() => setShowDxfContours((v) => !v)}
+              contourDxfError={contourDxfError}
+            />
+          </Suspense>
+        </AppErrorBoundary>
       )}
     </section>
   );

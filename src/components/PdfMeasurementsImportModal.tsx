@@ -690,10 +690,10 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
 
               <div className="border border-gray-800 rounded-xl overflow-hidden bg-[#0b0f17]">
                 <div className="max-h-[40vh] overflow-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead className="sticky top-0 bg-[#0f172a] text-xs uppercase text-gray-400 border-b border-gray-800 z-10">
+                  <table className="w-full text-left border-collapse text-xs md:text-[13px]">
+                    <thead className="sticky top-0 bg-[#253657] text-[11px] md:text-xs uppercase font-bold tracking-wider text-white border-b-2 border-blue-400/70 z-10">
                       <tr>
-                        <th className="p-2 text-center w-8">
+                        <th className="p-1.5 md:p-2 text-center w-8">
                           <input
                             type="checkbox"
                             checked={allSelected}
@@ -704,20 +704,20 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
                             title="Seleccionar / deseleccionar todos"
                           />
                         </th>
-                        <th className="p-2">Acción</th>
-                        <th className="p-2">Código</th>
-                        <th className="p-2">Acopio</th>
-                        <th className="p-2">Material</th>
-                        <th className="p-2 text-right">Densidad</th>
-                        <th className="p-2 text-right">Relleno (m³)</th>
-                        <th className="p-2 text-right">Desmonte (m³)</th>
-                        <th className="p-2 text-right">Neto (m³)</th>
-                        <th className="p-2 text-right">Superficie (m²)</th>
-                        <th className="p-2 text-right">Cota Base (m)</th>
-                        <th className="p-2 text-right">Tonelaje (t)</th>
+                        <th className="p-1.5 md:p-2">Acción</th>
+                        <th className="hidden md:table-cell p-2">Código</th>
+                        <th className="p-1.5 md:p-2">Acopio</th>
+                        <th className="hidden md:table-cell p-2">Material</th>
+                        <th className="hidden md:table-cell p-2 text-right">Densidad</th>
+                        <th className="hidden lg:table-cell p-2 text-right">Relleno (m³)</th>
+                        <th className="hidden lg:table-cell p-2 text-right">Desmonte (m³)</th>
+                        <th className="p-1.5 md:p-2 text-right">Neto (m³)</th>
+                        <th className="hidden lg:table-cell p-2 text-right">Superficie (m²)</th>
+                        <th className="hidden lg:table-cell p-2 text-right">Cota Base (m)</th>
+                        <th className="p-1.5 md:p-2 text-right">Ton. (t)</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-gray-800/70 text-[13px]">
+                    <tbody className="divide-y divide-gray-800/70">
                       {rows.map((row, idx) => {
                         const matchedCat = catalog.find(
                           (m) =>
@@ -729,10 +729,10 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
                           <tr
                             key={row.index}
                             className={`transition ${
-                              row.selected ? 'hover:bg-slate-800/40' : 'opacity-45 bg-slate-950/60'
+                              row.selected ? 'odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a]' : 'opacity-45 bg-slate-950/60'
                             }`}
                           >
-                            <td className="p-2 text-center">
+                            <td className="p-1.5 md:p-2 text-center">
                               <input
                                 type="checkbox"
                                 checked={row.selected}
@@ -744,18 +744,18 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
                                 className="cursor-pointer"
                               />
                             </td>
-                            <td className="p-2 whitespace-nowrap">
+                            <td className="p-1.5 md:p-2 whitespace-nowrap">
                               {row.existingStockpile ? (
-                                <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                                  Actualizar
+                                <span className="px-1.5 md:px-2 py-0.5 rounded-full text-[10px] md:text-xs font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                  Act.
                                 </span>
                               ) : (
-                                <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                <span className="px-1.5 md:px-2 py-0.5 rounded-full text-[10px] md:text-xs font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                                   Crear
                                 </span>
                               )}
                             </td>
-                            <td className="p-1.5">
+                            <td className="hidden md:table-cell p-1.5">
                               <input
                                 type="text"
                                 value={row.code}
@@ -776,10 +776,13 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
                                     prev.map((it, i) => (i === idx ? { ...it, name: e.target.value } : it))
                                   )
                                 }
-                                className="w-28 bg-[#111827] border border-gray-700 rounded px-1.5 py-1 text-white font-semibold text-[13px]"
+                                className="w-24 sm:w-28 bg-[#111827] border border-gray-700 rounded px-1.5 py-1 text-white font-semibold text-xs md:text-[13px]"
                               />
+                              <div className="md:hidden text-[10px] text-gray-400 mt-0.5 truncate max-w-[110px]">
+                                {row.code} · {row.material}
+                              </div>
                             </td>
-                            <td className="p-1.5">
+                            <td className="hidden md:table-cell p-1.5">
                               <select
                                 value={matchedCat?.id || '__custom__'}
                                 onChange={(e) => handleRowMaterialChange(idx, e.target.value)}
@@ -793,7 +796,7 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
                                 ))}
                               </select>
                             </td>
-                            <td className="p-1.5 text-right">
+                            <td className="hidden md:table-cell p-1.5 text-right">
                               <input
                                 type="number"
                                 step="0.01"
@@ -808,22 +811,22 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
                                 className="w-16 text-right bg-[#111827] border border-gray-700 rounded px-1.5 py-1 text-amber-300 font-mono text-[13px]"
                               />
                             </td>
-                            <td className="p-2 text-right font-mono text-emerald-400 whitespace-nowrap">
+                            <td className="hidden lg:table-cell p-2 text-right font-mono text-emerald-400 whitespace-nowrap">
                               {formatEsNumber(row.fillVolumeM3, 2)}
                             </td>
-                            <td className="p-2 text-right font-mono text-rose-400 whitespace-nowrap">
+                            <td className="hidden lg:table-cell p-2 text-right font-mono text-rose-400 whitespace-nowrap">
                               {formatEsNumber(row.cutVolumeM3, 2)}
                             </td>
-                            <td className="p-2 text-right font-mono font-bold text-white whitespace-nowrap">
+                            <td className="p-1.5 md:p-2 text-right font-mono font-bold text-white whitespace-nowrap">
                               {formatEsNumber(row.netVolumeM3, 2)}
                             </td>
-                            <td className="p-2 text-right font-mono text-indigo-300 whitespace-nowrap">
+                            <td className="hidden lg:table-cell p-2 text-right font-mono text-indigo-300 whitespace-nowrap">
                               {formatEsNumber(row.area2dM2, 2)}
                             </td>
-                            <td className="p-2 text-right font-mono text-gray-300 whitespace-nowrap">
+                            <td className="hidden lg:table-cell p-2 text-right font-mono text-gray-300 whitespace-nowrap">
                               {row.baseElevationM !== undefined ? formatEsNumber(row.baseElevationM, 2) : '—'}
                             </td>
-                            <td className="p-2 text-right font-mono font-semibold text-amber-300 whitespace-nowrap">
+                            <td className="p-1.5 md:p-2 text-right font-mono font-semibold text-amber-300 whitespace-nowrap">
                               {formatEsNumber(rowTonnage, 1)}
                             </td>
                           </tr>

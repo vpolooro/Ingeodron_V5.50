@@ -76,6 +76,7 @@ interface StoredClient {
   notes?: string;
   logoUrl?: string;
   viewer3dEnabled?: boolean;
+  trialNoticeEnabled?: boolean;
   createdAt?: string;
 }
 
@@ -3256,12 +3257,24 @@ async function startServer(): Promise<void> {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        maxAge: '7d',
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+          }
+        },
+      })
+    );
     app.get('*', (req: Request, res: Response, next) => {
       if (req.path.startsWith('/api/') || req.path.startsWith('/files/')) {
         next();
         return;
       }
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

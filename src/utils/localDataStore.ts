@@ -275,6 +275,7 @@ class LocalDataStore {
       notes: data.notes || '',
       logoUrl: data.logoUrl,
       viewer3dEnabled: data.viewer3dEnabled ?? false,
+      trialNoticeEnabled: data.trialNoticeEnabled ?? false,
       createdAt: new Date().toISOString(),
     };
     clients.push(client);

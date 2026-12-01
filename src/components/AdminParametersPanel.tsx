@@ -540,7 +540,7 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
-                  <tr className="bg-[#0b0f17]/90 border-b border-gray-800 text-xs uppercase tracking-wider text-gray-400">
+                  <tr className="bg-[#253657] border-y border-slate-500/70 border-b-2 border-b-blue-400/70 text-xs uppercase font-bold tracking-wider text-white">
                     <th className="p-3 font-semibold">Categoría</th>
                     <th className="p-3 font-semibold">Material / Granulometría</th>
                     <th className="p-3 font-semibold">Nombre en Desplegable Cliente</th>
@@ -553,7 +553,7 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
                 </thead>
                 <tbody className="divide-y divide-gray-800/80">
                   {filteredMaterials.map((item) => (
-                    <tr key={item.id} className="hover:bg-gray-800/35 transition">
+                    <tr key={item.id} className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition">
                       <td className="p-3 whitespace-nowrap">
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-blue-500/10 border border-blue-500/30 text-blue-300 text-xs font-medium">
                           <span

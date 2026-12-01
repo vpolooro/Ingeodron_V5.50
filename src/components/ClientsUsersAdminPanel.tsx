@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import {
   Users,
   UserPlus,
@@ -27,6 +27,7 @@ import {
   Download,
   Camera,
   Sliders,
+  Clock,
 } from 'lucide-react';
 import { AppUser, Client, Quarry, Zone, Survey, Stockpile, SurveyStatus } from '../types.ts';
 import { localDataStore } from '../utils/localDataStore.ts';
@@ -50,7 +51,10 @@ import {
 } from '../utils/stockpilePhotoUtils.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { MaterialDensitySelector } from './MaterialDensitySelector.tsx';
-import { CsvImportModal } from './CsvImportModal.tsx';
+
+const CsvImportModal = lazy(() =>
+  import('./CsvImportModal.tsx').then((m) => ({ default: m.CsvImportModal }))
+);
 import {
   cleanupClientStorage,
   cleanupQuarryStorage,
@@ -139,6 +143,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
     notes: '',
     logoUrl: '',
     viewer3dEnabled: false,
+    trialNoticeEnabled: false,
     // Optional initial quarry + user when creating a new client
     createQuarryAndUser: true,
     quarryName: '',
@@ -383,6 +388,8 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         return users.filter((u) => u.clientId === c.id).length;
       case 'viewer3dEnabled':
         return c.viewer3dEnabled ? 1 : 0;
+      case 'trialNoticeEnabled':
+        return c.trialNoticeEnabled ? 1 : 0;
       default:
         return '';
     }
@@ -561,6 +568,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       notes: '',
       logoUrl: '',
       viewer3dEnabled: false,
+      trialNoticeEnabled: false,
       createQuarryAndUser: true,
       quarryName: '',
       quarryLocation: 'España',
@@ -582,6 +590,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       notes: c.notes || '',
       logoUrl: c.logoUrl || '',
       viewer3dEnabled: Boolean(c.viewer3dEnabled),
+      trialNoticeEnabled: Boolean(c.trialNoticeEnabled),
       createQuarryAndUser: false,
       quarryName: '',
       quarryLocation: '',
@@ -598,6 +607,22 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       nextVal ? 'Visor 3D Activado' : 'Visor 3D Desactivado',
       `${c.name}: ${nextVal ? 'el cliente ya tiene acceso al Visor 3D y Planos 2D.' : 'visor fotogramétrico deshabilitado para este cliente.'}`
     );
+    await syncServerClients();
+    await onRefreshData();
+  };
+
+  const handleToggleClientTrialNotice = async (c: Client) => {
+    const nextVal = !Boolean(c.trialNoticeEnabled);
+    localDataStore.updateClient(c.id, { trialNoticeEnabled: nextVal });
+    onNotify(
+      nextVal ? 'Aviso de Prueba Activado' : 'Aviso de Prueba Desactivado',
+      `${c.name}: ${
+        nextVal
+          ? 'verá el aviso de versión de prueba (1 mes) al iniciar sesión.'
+          : 'aviso de versión de prueba desactivado.'
+      }`
+    );
+    await syncServerClients();
     await onRefreshData();
   };
 
@@ -652,6 +677,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         notes: clientForm.notes.trim(),
         logoUrl: clientForm.logoUrl || undefined,
         viewer3dEnabled: clientForm.viewer3dEnabled,
+        trialNoticeEnabled: clientForm.trialNoticeEnabled,
       });
 
       await ensureServerClientFolder(createdClient.code, createdClient.name);
@@ -709,6 +735,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         notes: clientForm.notes.trim(),
         logoUrl: clientForm.logoUrl || undefined,
         viewer3dEnabled: clientForm.viewer3dEnabled,
+        trialNoticeEnabled: clientForm.trialNoticeEnabled,
       });
       if (updated) {
         await ensureServerClientFolder(updated.code, updated.name);
@@ -1581,24 +1608,25 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         {/* SUBTAB 1: CLIENTS */}
         {subTab === 'clients' && (
           <div className="overflow-x-auto -mx-1 px-1">
-            <table className="w-full min-w-[820px] text-left text-sm border-collapse">
+            <table className="w-full md:min-w-[820px] text-left text-xs md:text-sm border-collapse">
               <thead>
-                <tr className="border-b border-gray-800 text-gray-400 uppercase font-semibold text-xs">
-                  <SortableTh label="Código" sortKey="code" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} className="p-3" />
-                  <SortableTh label="Razón Social" sortKey="name" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} className="p-3" />
-                  <SortableTh label="NIF / CIF" sortKey="cif" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} className="p-3" />
-                  <SortableTh label="Responsable / Contacto" sortKey="contactName" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} className="p-3" />
-                  <SortableTh label="Email & Teléfono" sortKey="contactEmail" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} className="p-3" />
-                  <SortableTh label="Explotaciones" sortKey="quarriesCount" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} align="center" className="p-3" />
-                  <SortableTh label="Usuarios" sortKey="usersCount" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} align="center" className="p-3" />
-                  <SortableTh label="Visor 3D" sortKey="viewer3dEnabled" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} align="center" className="p-3" />
-                  <th className="p-3 text-right">Acciones</th>
+                <tr className="bg-[#253657] border-y border-slate-500/70 border-b-2 border-b-blue-400/70 text-white uppercase font-bold tracking-wider text-[11px] md:text-xs">
+                  <SortableTh label="Código" sortKey="code" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} className="hidden md:table-cell p-2.5 lg:p-3" />
+                  <SortableTh label="Razón Social" sortKey="name" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} className="px-2 py-2.5 md:p-2.5 lg:p-3" />
+                  <SortableTh label="NIF / CIF" sortKey="cif" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} className="hidden md:table-cell p-2.5 lg:p-3" />
+                  <SortableTh label="Responsable / Contacto" sortKey="contactName" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} className="hidden md:table-cell p-2.5 lg:p-3" />
+                  <SortableTh label="Email & Teléfono" sortKey="contactEmail" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} className="hidden md:table-cell p-2.5 lg:p-3" />
+                  <SortableTh label="Explotaciones" sortKey="quarriesCount" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} align="center" className="hidden sm:table-cell px-2 py-2.5 md:p-2.5 lg:p-3" />
+                  <SortableTh label="Usuarios" sortKey="usersCount" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} align="center" className="hidden md:table-cell p-2.5 lg:p-3" />
+                  <SortableTh label="Visor 3D" sortKey="viewer3dEnabled" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} align="center" className="hidden md:table-cell p-2.5 lg:p-3" />
+                  <SortableTh label="Aviso Prueba" sortKey="trialNoticeEnabled" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} align="center" className="hidden md:table-cell p-2.5 lg:p-3" />
+                  <th className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">Acciones</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-800/60">
                 {sortedClients.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="p-8 text-center text-gray-400">
+                    <td colSpan={10} className="p-8 text-center text-gray-400">
                       No se encontraron clientes con ese criterio.
                     </td>
                   </tr>
@@ -1608,16 +1636,16 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                     const clientUsers = users.filter((u) => u.clientId === c.id);
                     const linuxFolder = buildClientFolderName(c.code, c.name, c.id);
                     return (
-                      <tr key={c.id} className="hover:bg-gray-800/40 transition">
-                        <td className="p-3 whitespace-nowrap">
+                      <tr key={c.id} className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition">
+                        <td className="hidden md:table-cell p-2.5 lg:p-3 whitespace-nowrap">
                           <span className="code-font text-[13px] font-semibold text-cyan-400">
                             {c.code || `C${100 + c.id}`}
                           </span>
                         </td>
-                        <td className="p-3">
-                          <div className="flex items-center gap-3">
+                        <td className="px-2 py-2.5 md:p-2.5 lg:p-3">
+                          <div className="flex items-center gap-2 md:gap-3">
                             <label
-                              className="w-10 h-10 rounded-xl bg-[#0b0f17] border border-gray-700 hover:border-blue-500 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer relative group transition"
+                              className="w-8 h-8 md:w-10 md:h-10 rounded-xl bg-[#0b0f17] border border-gray-700 hover:border-blue-500 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer relative group transition"
                               title="Haz clic para subir o cambiar el logo de este cliente"
                             >
                               {c.logoUrl ? (
@@ -1644,24 +1672,32 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                               />
                             </label>
                             <div className="min-w-0">
-                              <div className="font-semibold text-white">{c.name}</div>
+                              <div className="font-semibold text-white truncate max-w-[175px] sm:max-w-none">{c.name}</div>
+                              <div className="sm:hidden flex flex-wrap items-center gap-1.5 text-[10px] text-gray-400 mt-0.5">
+                                <span className="font-mono text-cyan-400">{c.code || `C${100 + c.id}`}</span>
+                                <span>· {clientQuarries.length} expl.</span>
+                                <span>· {clientUsers.length} usr.</span>
+                                {c.trialNoticeEnabled && (
+                                  <span className="text-amber-300 font-semibold">· Prueba 1 mes</span>
+                                )}
+                              </div>
                               <div
-                                className="text-xs font-mono text-emerald-400/90 truncate max-w-[230px]"
+                                className="hidden md:block text-xs font-mono text-emerald-400/90 truncate max-w-[230px]"
                                 title={`Carpeta en servidor: storage/${linuxFolder}`}
                               >
                                 📁 storage/{linuxFolder}
                               </div>
                               {c.notes && (
-                                <div className="text-xs text-gray-500 truncate max-w-[210px]" title={c.notes}>
+                                <div className="hidden md:block text-xs text-gray-500 truncate max-w-[210px]" title={c.notes}>
                                   {c.notes}
                                 </div>
                               )}
                             </div>
                           </div>
                         </td>
-                        <td className="p-3 font-mono text-cyan-300">{c.cif}</td>
-                        <td className="p-3 text-gray-200">{c.contactName}</td>
-                        <td className="p-3">
+                        <td className="hidden md:table-cell p-2.5 lg:p-3 font-mono text-cyan-300">{c.cif}</td>
+                        <td className="hidden md:table-cell p-2.5 lg:p-3 text-gray-200">{c.contactName}</td>
+                        <td className="hidden md:table-cell p-2.5 lg:p-3">
                           <div className="flex items-center gap-1.5 text-blue-400">
                             <Mail className="w-3.5 h-3.5 shrink-0" />
                             <span>{c.contactEmail}</span>
@@ -1673,7 +1709,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                             </div>
                           )}
                         </td>
-                        <td className="p-3">
+                        <td className="hidden sm:table-cell px-2 py-2.5 md:p-2.5 lg:p-3">
                           <div className="flex flex-wrap items-center justify-center gap-1.5 max-w-[240px] mx-auto">
                             <span className="px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30 font-mono text-xs font-bold">
                               {clientQuarries.length}
@@ -1684,7 +1720,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                                 type="button"
                                 onClick={() => openEditQuarry(cq)}
                                 title={`Explotación exclusiva de ${c.name} (clic para editar)`}
-                                className="px-2 py-0.5 rounded bg-[#0b0f17] hover:bg-gray-800 text-gray-300 border border-gray-700 text-xs truncate max-w-[155px] transition cursor-pointer"
+                                className="hidden md:inline-block px-2 py-0.5 rounded bg-[#0b0f17] hover:bg-gray-800 text-gray-300 border border-gray-700 text-xs truncate max-w-[155px] transition cursor-pointer"
                               >
                                 {cq.name}
                               </button>
@@ -1695,16 +1731,16 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                               title={`Añadir nueva explotación a ${c.name}`}
                               className="px-2 py-0.5 rounded bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-semibold inline-flex items-center gap-0.5 transition cursor-pointer"
                             >
-                              <Plus className="w-3 h-3" /> Añadir
+                              <Plus className="w-3 h-3" /> <span className="hidden md:inline">Añadir</span>
                             </button>
                           </div>
                         </td>
-                        <td className="p-3 text-center">
+                        <td className="hidden md:table-cell p-2.5 lg:p-3 text-center">
                           <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 font-mono text-xs">
                             {clientUsers.length}
                           </span>
                         </td>
-                        <td className="p-3 text-center">
+                        <td className="hidden md:table-cell p-2.5 lg:p-3 text-center">
                           <button
                             type="button"
                             onClick={() => handleToggleClientViewer3d(c)}
@@ -1722,19 +1758,37 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                             <span>{c.viewer3dEnabled ? 'Activado' : 'Inactivo'}</span>
                           </button>
                         </td>
-                        <td className="p-3 text-right">
-                          <div className="inline-flex items-center gap-1.5">
+                        <td className="hidden md:table-cell p-2.5 lg:p-3 text-center">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleClientTrialNotice(c)}
+                            title={
+                              c.trialNoticeEnabled
+                                ? 'Aviso de versión de prueba (1 mes) activo al iniciar sesión (clic para desactivar)'
+                                : 'Aviso de versión de prueba desactivado (clic para activar)'
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-xs font-semibold border inline-flex items-center gap-1.5 transition cursor-pointer ${c.trialNoticeEnabled
+                              ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 hover:bg-amber-500/30'
+                              : 'bg-gray-800/80 text-gray-400 border-gray-700 hover:text-white'
+                              }`}
+                          >
+                            <Clock className="w-3.5 h-3.5" />
+                            <span>{c.trialNoticeEnabled ? 'Activado' : 'Inactivo'}</span>
+                          </button>
+                        </td>
+                        <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">
+                          <div className="inline-flex items-center gap-1 md:gap-1.5">
                             <button
                               type="button"
                               onClick={() => openEditClient(c)}
-                              className="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-blue-400 border border-gray-700 rounded text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                              className="p-1.5 sm:px-2.5 sm:py-1 bg-gray-800 hover:bg-gray-700 text-blue-400 border border-gray-700 rounded text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
                             >
-                              <Edit className="w-3.5 h-3.5" /> Editar
+                              <Edit className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Editar</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => handleDeleteClient(c)}
-                              className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-[13px] transition cursor-pointer"
+                              className="p-1.5 sm:px-2 sm:py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-[13px] transition cursor-pointer"
                               title="Eliminar Cliente"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1753,16 +1807,16 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         {/* SUBTAB 2: PORTAL USERS */}
         {subTab === 'users' && (
           <div className="overflow-x-auto -mx-1 px-1">
-            <table className="w-full min-w-[700px] text-left text-sm border-collapse">
+            <table className="w-full md:min-w-[700px] text-left text-xs md:text-sm border-collapse">
               <thead>
-                <tr className="border-b border-gray-800 text-gray-400 uppercase font-semibold text-xs">
-                  <SortableTh label="Nombre / Usuario" sortKey="displayName" sortState={tableSorts.users} onSort={(k) => handleTableSort('users', k)} className="p-3" />
-                  <SortableTh label="Email de Acceso" sortKey="email" sortState={tableSorts.users} onSort={(k) => handleTableSort('users', k)} className="p-3" />
-                  <SortableTh label="Contraseña" sortKey="password" sortState={tableSorts.users} onSort={(k) => handleTableSort('users', k)} className="p-3" />
-                  <SortableTh label="Rol" sortKey="role" sortState={tableSorts.users} onSort={(k) => handleTableSort('users', k)} className="p-3" />
-                  <SortableTh label="Empresa Asignada" sortKey="company" sortState={tableSorts.users} onSort={(k) => handleTableSort('users', k)} className="p-3" />
-                  <SortableTh label="Estado" sortKey="active" sortState={tableSorts.users} onSort={(k) => handleTableSort('users', k)} align="center" className="p-3" />
-                  <th className="p-3 text-right">Acciones</th>
+                <tr className="bg-[#253657] border-y border-slate-500/70 border-b-2 border-b-blue-400/70 text-white uppercase font-bold tracking-wider text-[11px] md:text-xs">
+                  <SortableTh label="Nombre / Usuario" sortKey="displayName" sortState={tableSorts.users} onSort={(k) => handleTableSort('users', k)} className="px-2 py-2.5 md:p-2.5 lg:p-3" />
+                  <SortableTh label="Email de Acceso" sortKey="email" sortState={tableSorts.users} onSort={(k) => handleTableSort('users', k)} className="hidden md:table-cell p-2.5 lg:p-3" />
+                  <SortableTh label="Contraseña" sortKey="password" sortState={tableSorts.users} onSort={(k) => handleTableSort('users', k)} className="hidden md:table-cell p-2.5 lg:p-3" />
+                  <SortableTh label="Rol" sortKey="role" sortState={tableSorts.users} onSort={(k) => handleTableSort('users', k)} className="px-2 py-2.5 md:p-2.5 lg:p-3" />
+                  <SortableTh label="Empresa Asignada" sortKey="company" sortState={tableSorts.users} onSort={(k) => handleTableSort('users', k)} className="hidden md:table-cell p-2.5 lg:p-3" />
+                  <SortableTh label="Estado" sortKey="active" sortState={tableSorts.users} onSort={(k) => handleTableSort('users', k)} align="center" className="hidden sm:table-cell px-2 py-2.5 md:p-2.5 lg:p-3" />
+                  <th className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">Acciones</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-800/60">
@@ -1777,25 +1831,26 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                     const linkedClient = u.clientId ? clients.find((c) => c.id === u.clientId) : null;
                     const isActive = u.active !== false;
                     return (
-                      <tr key={u.id} className="hover:bg-gray-800/40 transition">
-                        <td className="p-3">
-                          <div className="font-semibold text-white">{u.displayName || u.username}</div>
-                          <div className="code-font text-xs text-gray-400">@{u.username || u.email.split('@')[0]}</div>
+                      <tr key={u.id} className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition">
+                        <td className="px-2 py-2.5 md:p-2.5 lg:p-3 max-w-[175px] sm:max-w-none">
+                          <div className="font-semibold text-white truncate">{u.displayName || u.username}</div>
+                          <div className="code-font text-[11px] md:text-xs text-gray-400 truncate">@{u.username || u.email.split('@')[0]}</div>
+                          <div className="md:hidden text-[10px] font-mono text-cyan-300 truncate mt-0.5">{u.email}</div>
                         </td>
-                        <td className="p-3 font-mono text-cyan-300">{u.email}</td>
-                        <td className="p-3 font-mono text-gray-400">{u.password ? '••••••••' : '—'}</td>
-                        <td className="p-3">
+                        <td className="hidden md:table-cell p-2.5 lg:p-3 font-mono text-cyan-300">{u.email}</td>
+                        <td className="hidden md:table-cell p-2.5 lg:p-3 font-mono text-gray-400">{u.password ? '••••••••' : '—'}</td>
+                        <td className="px-2 py-2.5 md:p-2.5 lg:p-3">
                           {u.role === 'admin' ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 text-xs font-semibold">
-                              <ShieldCheck className="w-3.5 h-3.5" /> Admin
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[11px] md:text-xs font-semibold">
+                              <ShieldCheck className="w-3 h-3 md:w-3.5 md:h-3.5" /> Admin
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30 text-xs font-semibold">
-                              <Building2 className="w-3.5 h-3.5" /> Cliente
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30 text-[11px] md:text-xs font-semibold">
+                              <Building2 className="w-3 h-3 md:w-3.5 md:h-3.5" /> Cliente
                             </span>
                           )}
                         </td>
-                        <td className="p-3 text-gray-300">
+                        <td className="hidden md:table-cell p-2.5 lg:p-3 text-gray-300">
                           {u.role === 'admin' ? (
                             <span className="text-gray-400">Todas las explotaciones</span>
                           ) : linkedClient ? (
@@ -1815,7 +1870,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                             <span className="text-amber-400">Sin asignar</span>
                           )}
                         </td>
-                        <td className="p-3 text-center">
+                        <td className="hidden sm:table-cell px-2 py-2.5 md:p-2.5 lg:p-3 text-center">
                           <span
                             className={`px-2 py-0.5 rounded text-xs font-semibold border ${isActive
                               ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
@@ -1825,19 +1880,19 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                             {isActive ? 'Activo' : 'Suspendido'}
                           </span>
                         </td>
-                        <td className="p-3 text-right">
-                          <div className="inline-flex items-center gap-1.5">
+                        <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">
+                          <div className="inline-flex items-center gap-1 md:gap-1.5">
                             <button
                               type="button"
                               onClick={() => openEditUser(u)}
-                              className="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-blue-400 border border-gray-700 rounded text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                              className="p-1.5 sm:px-2.5 sm:py-1 bg-gray-800 hover:bg-gray-700 text-blue-400 border border-gray-700 rounded text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
                             >
-                              <Edit className="w-3.5 h-3.5" /> Editar
+                              <Edit className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Editar</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => handleDeleteUser(u)}
-                              className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-[13px] transition cursor-pointer"
+                              className="p-1.5 sm:px-2 sm:py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-[13px] transition cursor-pointer"
                               title="Eliminar Usuario"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1856,15 +1911,26 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         {/* SUBTAB 3: QUARRIES */}
         {subTab === 'quarries' && (
           <div className="overflow-x-auto -mx-1 px-1">
-            <table className="w-full min-w-[760px] text-left text-sm border-collapse">
+            <table className="w-full md:min-w-[760px] text-left text-xs md:text-sm border-collapse">
               <thead>
-                <tr className="border-b border-gray-800 text-gray-400 uppercase font-semibold text-xs">
-                  <SortableTh label="Código" sortKey="code" sortState={tableSorts.quarries} onSort={(k) => handleTableSort('quarries', k)} className="p-3" />
-                  <SortableTh label="Explotación" sortKey="name" sortState={tableSorts.quarries} onSort={(k) => handleTableSort('quarries', k)} className="p-3" />
-                  <SortableTh label="Cliente Propietario Único" sortKey="clientName" sortState={tableSorts.quarries} onSort={(k) => handleTableSort('quarries', k)} className="p-3" />
-                  <SortableTh label="Ubicación" sortKey="location" sortState={tableSorts.quarries} onSort={(k) => handleTableSort('quarries', k)} className="p-3" />
-                  <SortableTh label="Zonas" sortKey="zonesCount" sortState={tableSorts.quarries} onSort={(k) => handleTableSort('quarries', k)} align="center" className="p-3" />
-                  <th className="p-3 text-right">Acciones</th>
+                <tr className="bg-[#253657] border-y border-slate-500/70 border-b-2 border-b-blue-400/70 text-white uppercase font-bold tracking-wider text-[11px] md:text-xs">
+                  <SortableTh label="Código" sortKey="code" sortState={tableSorts.quarries} onSort={(k) => handleTableSort('quarries', k)} className="hidden md:table-cell p-2.5 lg:p-3" />
+                  <SortableTh label="Explotación" sortKey="name" sortState={tableSorts.quarries} onSort={(k) => handleTableSort('quarries', k)} className="px-2 py-2.5 md:p-2.5 lg:p-3" />
+                  <SortableTh
+                    label={
+                      <>
+                        <span className="md:hidden">Cliente</span>
+                        <span className="hidden md:inline">Cliente Propietario Único</span>
+                      </>
+                    }
+                    sortKey="clientName"
+                    sortState={tableSorts.quarries}
+                    onSort={(k) => handleTableSort('quarries', k)}
+                    className="px-2 py-2.5 md:p-2.5 lg:p-3"
+                  />
+                  <SortableTh label="Ubicación" sortKey="location" sortState={tableSorts.quarries} onSort={(k) => handleTableSort('quarries', k)} className="hidden md:table-cell p-2.5 lg:p-3" />
+                  <SortableTh label="Zonas" sortKey="zonesCount" sortState={tableSorts.quarries} onSort={(k) => handleTableSort('quarries', k)} align="center" className="hidden sm:table-cell px-2 py-2.5 md:p-2.5 lg:p-3" />
+                  <th className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">Acciones</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-800/60">
@@ -1879,47 +1945,50 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                     const client = clients.find((c) => c.id === item.clientId);
                     const qZones = zones.filter((z) => z.quarryId === item.id);
                     return (
-                      <tr key={item.id} className="hover:bg-gray-800/40 transition">
-                        <td className="p-3 whitespace-nowrap">
+                      <tr key={item.id} className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition">
+                        <td className="hidden md:table-cell p-2.5 lg:p-3 whitespace-nowrap">
                           <span className="code-font text-[13px] font-semibold text-cyan-400">
                             {item.code}
                           </span>
                         </td>
-                        <td className="p-3 font-semibold text-white">
-                          {item.name}
+                        <td className="px-2 py-2.5 md:p-2.5 lg:p-3 font-semibold text-white">
+                          <div className="truncate max-w-[140px] sm:max-w-none">{item.name}</div>
+                          <div className="md:hidden text-[10px] font-mono text-cyan-400 mt-0.5">
+                            {item.code} · {qZones.length} zona{qZones.length === 1 ? '' : 's'}
+                          </div>
                         </td>
-                        <td className="p-3 text-gray-300">{client?.name || 'Sin cliente'}</td>
-                        <td className="p-3 text-gray-400">
+                        <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-gray-300 truncate max-w-[110px] sm:max-w-none">{client?.name || 'Sin cliente'}</td>
+                        <td className="hidden md:table-cell p-2.5 lg:p-3 text-gray-400">
                           <span className="inline-flex items-center gap-1">
                             <MapPin className="w-3.5 h-3.5 text-blue-400" />
                             {item.location}
                           </span>
                         </td>
-                        <td className="p-3 text-center">
+                        <td className="hidden sm:table-cell px-2 py-2.5 md:p-2.5 lg:p-3 text-center">
                           <span className="px-2 py-0.5 rounded bg-blue-500/10 text-blue-400 text-xs font-mono">
                             {qZones.length}
                           </span>
                         </td>
-                        <td className="p-3 text-right">
-                          <div className="inline-flex items-center gap-1.5">
+                        <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">
+                          <div className="inline-flex items-center gap-1 md:gap-1.5">
                             <button
                               type="button"
                               onClick={() => onSelectQuarry(item)}
-                              className="px-2.5 py-1 bg-blue-600/20 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-500/40 rounded text-[13px] font-medium transition cursor-pointer"
+                              className="px-2 py-1 md:px-2.5 md:py-1 bg-blue-600/20 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-500/40 rounded text-[11px] md:text-[13px] font-medium transition cursor-pointer"
                             >
                               Abrir
                             </button>
                             <button
                               type="button"
                               onClick={() => openEditQuarry(item)}
-                              className="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-blue-400 border border-gray-700 rounded text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                              className="p-1.5 sm:px-2.5 sm:py-1 bg-gray-800 hover:bg-gray-700 text-blue-400 border border-gray-700 rounded text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
                             >
-                              <Edit className="w-3.5 h-3.5" /> Editar
+                              <Edit className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Editar</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => handleDeleteQuarry(item)}
-                              className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-[13px] transition cursor-pointer"
+                              className="hidden sm:inline-flex p-1.5 sm:px-2 sm:py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-[13px] transition cursor-pointer"
                               title="Eliminar Explotación"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -1938,14 +2007,25 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         {/* SUBTAB 4: ZONES */}
         {subTab === 'zones' && (
           <div className="overflow-x-auto -mx-1 px-1">
-            <table className="w-full min-w-[740px] text-left text-sm border-collapse">
+            <table className="w-full md:min-w-[680px] text-left text-xs md:text-sm border-collapse">
               <thead>
-                <tr className="border-b border-gray-800 text-gray-400 uppercase font-semibold text-xs">
-                  <SortableTh label="Código" sortKey="code" sortState={tableSorts.zones} onSort={(k) => handleTableSort('zones', k)} className="p-3" />
-                  <SortableTh label="Zona" sortKey="name" sortState={tableSorts.zones} onSort={(k) => handleTableSort('zones', k)} className="p-3" />
-                  <SortableTh label="Explotación / Cliente" sortKey="quarryName" sortState={tableSorts.zones} onSort={(k) => handleTableSort('zones', k)} className="p-3" />
-                  <SortableTh label="Vuelos" sortKey="surveysCount" sortState={tableSorts.zones} onSort={(k) => handleTableSort('zones', k)} align="center" className="p-3" />
-                  <th className="p-3 text-right">Acciones</th>
+                <tr className="bg-[#253657] border-y border-slate-500/70 border-b-2 border-b-blue-400/70 text-white uppercase font-bold tracking-wider text-[11px] md:text-xs">
+                  <SortableTh label="Código" sortKey="code" sortState={tableSorts.zones} onSort={(k) => handleTableSort('zones', k)} className="hidden md:table-cell p-2.5 lg:p-3" />
+                  <SortableTh label="Zona" sortKey="name" sortState={tableSorts.zones} onSort={(k) => handleTableSort('zones', k)} className="px-2 py-2.5 md:p-2.5 lg:p-3" />
+                  <SortableTh
+                    label={
+                      <>
+                        <span className="md:hidden">Explotación</span>
+                        <span className="hidden md:inline">Explotación / Cliente</span>
+                      </>
+                    }
+                    sortKey="quarryName"
+                    sortState={tableSorts.zones}
+                    onSort={(k) => handleTableSort('zones', k)}
+                    className="px-2 py-2.5 md:p-2.5 lg:p-3"
+                  />
+                  <SortableTh label="Vuelos" sortKey="surveysCount" sortState={tableSorts.zones} onSort={(k) => handleTableSort('zones', k)} align="center" className="hidden sm:table-cell px-2 py-2.5 md:p-2.5 lg:p-3" />
+                  <th className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">Acciones</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-800/60">
@@ -1963,41 +2043,44 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                       : null;
                     const zSurveysCount = surveys.filter((s) => s.zoneId === z.id).length;
                     return (
-                      <tr key={z.id} className="hover:bg-gray-800/40 transition">
-                        <td className="p-3 whitespace-nowrap">
+                      <tr key={z.id} className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition">
+                        <td className="hidden md:table-cell p-2.5 lg:p-3 whitespace-nowrap">
                           <span className="code-font text-[13px] font-semibold text-cyan-400">
                             {z.code}
                           </span>
                         </td>
-                        <td className="p-3 font-semibold text-white">
-                          {z.name}
+                        <td className="px-2 py-2.5 md:p-2.5 lg:p-3 font-semibold text-white">
+                          <div className="truncate max-w-[130px] sm:max-w-none">{z.name}</div>
+                          <div className="md:hidden text-[10px] font-mono text-cyan-400 mt-0.5">
+                            {z.code} · {zSurveysCount} vuelo{zSurveysCount === 1 ? '' : 's'}
+                          </div>
                         </td>
-                        <td className="p-3">
-                          <div className="text-gray-200 font-medium">
+                        <td className="px-2 py-2.5 md:p-2.5 lg:p-3">
+                          <div className="text-gray-200 font-medium truncate max-w-[130px] sm:max-w-none">
                             {linkedQuarry?.name || `Explotación #${z.quarryId}`}
                           </div>
-                          <div className="text-xs text-gray-400">
+                          <div className="hidden md:block text-xs text-gray-400">
                             {linkedClient?.name || 'Sin cliente'}
                           </div>
                         </td>
-                        <td className="p-3 text-center">
+                        <td className="hidden sm:table-cell px-2 py-2.5 md:p-2.5 lg:p-3 text-center">
                           <span className="px-2 py-0.5 rounded bg-sky-500/10 text-sky-400 text-xs font-mono">
                             {zSurveysCount}
                           </span>
                         </td>
-                        <td className="p-3 text-right">
-                          <div className="inline-flex items-center gap-1.5">
+                        <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">
+                          <div className="inline-flex items-center gap-1 md:gap-1.5">
                             <button
                               type="button"
                               onClick={() => openEditZone(z)}
-                              className="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-cyan-300 border border-gray-700 rounded text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                              className="p-1.5 sm:px-2.5 sm:py-1 bg-gray-800 hover:bg-gray-700 text-cyan-300 border border-gray-700 rounded text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
                             >
-                              <Edit className="w-3.5 h-3.5" /> Editar
+                              <Edit className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Editar</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => handleDeleteZone(z)}
-                              className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-[13px] transition cursor-pointer"
+                              className="p-1.5 sm:px-2 sm:py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-[13px] transition cursor-pointer"
                               title="Eliminar Zona"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -2045,23 +2128,41 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                 </button>
               </div>
             </div>
+            {(() => {
+              const distinctAdminFlightZoneIds = new Set(sortedFlights.map((s) => s.zoneId));
+              const showAdminFlightsZoneCol =
+                headerScopedZones.length > 1 || distinctAdminFlightZoneIds.size > 1;
+              return (
             <div className="overflow-x-auto -mx-1 px-1">
-              <table className="w-full min-w-[820px] text-left text-sm border-collapse">
+              <table className="w-full md:min-w-[820px] text-left text-xs md:text-sm border-collapse">
                 <thead>
-                  <tr className="border-b border-gray-800 text-gray-400 uppercase font-semibold text-xs">
-                    <SortableTh label="Código" sortKey="flightCode" sortState={tableSorts.flights} onSort={(k) => handleTableSort('flights', k)} className="p-3" />
-                    <SortableTh label="Misión" sortKey="mission" sortState={tableSorts.flights} onSort={(k) => handleTableSort('flights', k)} className="p-3" />
-                    <SortableTh label="Fecha" sortKey="surveyDate" sortState={tableSorts.flights} onSort={(k) => handleTableSort('flights', k)} className="p-3" />
-                    <SortableTh label="Zona / Explotación" sortKey="zoneName" sortState={tableSorts.flights} onSort={(k) => handleTableSort('flights', k)} className="p-3" />
-                    <SortableTh label="Acopios" sortKey="stockpilesCount" sortState={tableSorts.flights} onSort={(k) => handleTableSort('flights', k)} align="center" className="p-3" />
-                    <SortableTh label="Estado" sortKey="status" sortState={tableSorts.flights} onSort={(k) => handleTableSort('flights', k)} align="center" className="p-3" />
-                    <th className="p-3 text-right">Acciones</th>
+                  <tr className="bg-[#253657] border-y border-slate-500/70 border-b-2 border-b-blue-400/70 text-white uppercase font-bold tracking-wider text-[11px] md:text-xs">
+                    <SortableTh label="Código" sortKey="flightCode" sortState={tableSorts.flights} onSort={(k) => handleTableSort('flights', k)} className="hidden md:table-cell p-2.5 lg:p-3" />
+                    <SortableTh
+                      label={
+                        <>
+                          <span className="md:hidden">Vuelo / Misión</span>
+                          <span className="hidden md:inline">Misión</span>
+                        </>
+                      }
+                      sortKey="mission"
+                      sortState={tableSorts.flights}
+                      onSort={(k) => handleTableSort('flights', k)}
+                      className="px-2 py-2.5 md:p-2.5 lg:p-3"
+                    />
+                    <SortableTh label="Fecha" sortKey="surveyDate" sortState={tableSorts.flights} onSort={(k) => handleTableSort('flights', k)} className="hidden md:table-cell p-2.5 lg:p-3" />
+                    {showAdminFlightsZoneCol && (
+                      <SortableTh label="Zona / Explotación" sortKey="zoneName" sortState={tableSorts.flights} onSort={(k) => handleTableSort('flights', k)} className="hidden md:table-cell p-2.5 lg:p-3" />
+                    )}
+                    <SortableTh label="Acopios" sortKey="stockpilesCount" sortState={tableSorts.flights} onSort={(k) => handleTableSort('flights', k)} align="center" className="px-2 py-2.5 md:p-2.5 lg:p-3" />
+                    <SortableTh label="Estado" sortKey="status" sortState={tableSorts.flights} onSort={(k) => handleTableSort('flights', k)} align="center" className="hidden sm:table-cell px-2 py-2.5 md:p-2.5 lg:p-3" />
+                    <th className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-800/60">
                   {sortedFlights.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="p-6 text-center text-gray-400">
+                      <td colSpan={showAdminFlightsZoneCol ? 7 : 6} className="p-6 text-center text-gray-400">
                         No hay vuelos que coincidan con la búsqueda.
                       </td>
                     </tr>
@@ -2074,51 +2175,61 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                       const childStockpiles = stockpiles.filter((st) => st.surveyId === s.id);
                       const st = s.status || 'archived';
                       return (
-                        <tr key={s.id} className="hover:bg-gray-800/40 transition">
-                          <td className="p-3 whitespace-nowrap">
+                        <tr key={s.id} className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition">
+                          <td className="hidden md:table-cell p-2.5 lg:p-3 whitespace-nowrap">
                             <span className="code-font text-[13px] font-semibold text-sky-300">
                               {s.flightCode}
                             </span>
                           </td>
-                          <td className="p-3">
-                            <div className="font-semibold text-white max-w-[230px] truncate" title={s.notes || `Misión ${s.flightCode}`}>
+                          <td className="px-2 py-2.5 md:p-2.5 lg:p-3 max-w-[165px] sm:max-w-none">
+                            <div className="md:hidden text-[11px] font-mono text-sky-300 truncate">
+                              {s.flightCode} · {formatDateEu(s.surveyDate)}
+                            </div>
+                            <div className="font-semibold text-white max-w-[165px] sm:max-w-[230px] truncate" title={s.notes || `Misión ${s.flightCode}`}>
                               {s.notes || `Misión ${s.flightCode}`}
                             </div>
-                            <div className="text-xs text-gray-400 font-mono">
+                            {showAdminFlightsZoneCol && (
+                              <div className="md:hidden text-[10px] text-cyan-300 truncate">
+                                {linkedZone?.name || `Zona #${s.zoneId}`}
+                              </div>
+                            )}
+                            <div className="hidden md:block text-xs text-gray-400 font-mono">
                               {s.droneModel}
                             </div>
                           </td>
-                          <td className="p-3 text-gray-300 font-mono">
+                          <td className="hidden md:table-cell p-2.5 lg:p-3 text-gray-300 font-mono">
                             <span className="inline-flex items-center gap-1">
                               <Calendar className="w-3.5 h-3.5 text-sky-400" />
                               {formatDateEu(s.surveyDate)}
                             </span>
                           </td>
-                          <td className="p-3">
-                            <div className="text-cyan-300 font-medium">
-                              {linkedZone?.name || `Zona #${s.zoneId}`}
-                            </div>
-                            <div className="text-xs text-gray-400">
-                              {linkedQuarry?.name || ''}
-                            </div>
-                          </td>
-                          <td className="p-3 text-center">
+                          {showAdminFlightsZoneCol && (
+                            <td className="hidden md:table-cell p-2.5 lg:p-3">
+                              <div className="text-cyan-300 font-medium">
+                                {linkedZone?.name || `Zona #${s.zoneId}`}
+                              </div>
+                              <div className="text-xs text-gray-400">
+                                {linkedQuarry?.name || ''}
+                              </div>
+                            </td>
+                          )}
+                          <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-center">
                             <div className="inline-flex flex-col items-center gap-1">
-                              <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-mono text-xs font-bold">
-                                {childStockpiles.length} acopio{childStockpiles.length === 1 ? '' : 's'}
+                              <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-mono text-[11px] md:text-xs font-bold whitespace-nowrap">
+                                {childStockpiles.length} <span className="hidden md:inline">acopio{childStockpiles.length === 1 ? '' : 's'}</span>
                               </span>
                               <button
                                 type="button"
                                 onClick={() => openCreateStockpile(s.id)}
-                                className="text-xs text-indigo-400 hover:text-indigo-300 underline cursor-pointer"
+                                className="hidden md:inline text-xs text-indigo-400 hover:text-indigo-300 underline cursor-pointer"
                               >
                                 + Añadir acopio
                               </button>
                             </div>
                           </td>
-                          <td className="p-3 text-center">
+                          <td className="hidden sm:table-cell px-2 py-2.5 md:p-2.5 lg:p-3 text-center">
                             <span
-                              className={`px-2 py-0.5 rounded text-xs font-bold uppercase border ${st === 'active'
+                              className={`px-2 py-0.5 rounded text-[11px] md:text-xs font-bold uppercase border ${st === 'active'
                                 ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
                                 : st === 'pending'
                                   ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
@@ -2128,19 +2239,19 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                               {st === 'active' ? 'Activo' : st === 'pending' ? 'Pendiente' : 'Archivado'}
                             </span>
                           </td>
-                          <td className="p-3 text-right">
-                            <div className="inline-flex items-center gap-1.5">
+                          <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">
+                            <div className="inline-flex items-center gap-1 md:gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => openEditFlight(s)}
-                                className="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-sky-300 border border-gray-700 rounded text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                                className="p-1.5 sm:px-2.5 sm:py-1 bg-gray-800 hover:bg-gray-700 text-sky-300 border border-gray-700 rounded text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
                               >
-                                <Edit className="w-3.5 h-3.5" /> Editar
+                                <Edit className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Editar</span>
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleDeleteFlight(s)}
-                                className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-[13px] transition cursor-pointer"
+                                className="p-1.5 sm:px-2 sm:py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-[13px] transition cursor-pointer"
                                 title="Eliminar Vuelo"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -2154,6 +2265,8 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                 </tbody>
               </table>
             </div>
+              );
+            })()}
           </div>
         )}
 
@@ -2209,27 +2322,39 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
               </span>
             </div>
 
+            {(() => {
+              const distinctAdminStockpileZoneIds = new Set(
+                sortedStockpiles
+                  .map((st) => surveys.find((s) => s.id === st.surveyId)?.zoneId)
+                  .filter((id): id is number => typeof id === 'number')
+              );
+              const showAdminStockpilesZoneCol =
+                distinctAdminStockpileZoneIds.size > 1 ||
+                (headerScopedSurveys.length > 1 && headerScopedZones.length > 1);
+              return (
             <div className="overflow-x-auto -mx-1 px-1">
-              <table className="w-full min-w-[920px] text-left text-sm border-collapse">
+              <table className="w-full md:min-w-[920px] text-left text-xs md:text-sm border-collapse">
                 <thead>
-                  <tr className="border-b border-gray-800 text-gray-400 uppercase font-semibold text-xs">
-                    <SortableTh label="Código" sortKey="code" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} className="p-3" />
-                    <SortableTh label="Acopio" sortKey="name" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} className="p-3" />
-                    <SortableTh label="Vuelo Vinculado" sortKey="flight" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} className="p-3" />
-                    <SortableTh label="Zona / Explotación" sortKey="zone" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} className="p-3" />
-                    <SortableTh label="Material" sortKey="material" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} className="p-3" />
-                    <SortableTh label="Densidad" sortKey="density" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} align="right" className="p-3 text-amber-300" />
-                    <SortableTh label="Relleno" sortKey="fill" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} align="right" className="p-3 text-emerald-400" />
-                    <SortableTh label="Desmonte" sortKey="cut" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} align="right" className="p-3 text-red-400" />
-                    <SortableTh label="Neto / Tonelaje" sortKey="net" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} align="right" className="p-3" />
-                    <th className="p-3 text-center">Foto</th>
-                    <th className="p-3 text-right">Acciones</th>
+                  <tr className="bg-[#253657] border-y border-slate-500/70 border-b-2 border-b-blue-400/70 text-white uppercase font-bold tracking-wider text-[11px] md:text-xs">
+                    <SortableTh label="Código" sortKey="code" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} className="hidden md:table-cell p-2.5 md:p-3" />
+                    <SortableTh label="Acopio" sortKey="name" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} className="p-2 md:p-3" />
+                    <SortableTh label="Vuelo Vinculado" sortKey="flight" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} className="hidden md:table-cell p-2.5 md:p-3" />
+                    {showAdminStockpilesZoneCol && (
+                      <SortableTh label="Zona / Explotación" sortKey="zone" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} className="hidden md:table-cell p-2.5 md:p-3" />
+                    )}
+                    <SortableTh label="Material" sortKey="material" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} className="hidden md:table-cell p-2.5 md:p-3" />
+                    <SortableTh label="Densidad" sortKey="density" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} align="right" className="hidden md:table-cell p-2.5 md:p-3 text-amber-300" />
+                    <SortableTh label="Relleno" sortKey="fill" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} align="right" className="hidden md:table-cell p-2.5 md:p-3 text-emerald-400" />
+                    <SortableTh label="Desmonte" sortKey="cut" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} align="right" className="hidden md:table-cell p-2.5 md:p-3 text-red-400" />
+                    <SortableTh label="Neto / Ton." sortKey="net" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} align="right" className="p-2 md:p-3" />
+                    <th className="hidden md:table-cell p-2.5 md:p-3 text-center">Foto</th>
+                    <th className="p-2 md:p-3 text-right">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-800/60">
                   {sortedStockpiles.length === 0 ? (
                     <tr>
-                      <td colSpan={11} className="p-6 text-center text-gray-400">
+                      <td colSpan={showAdminStockpilesZoneCol ? 11 : 10} className="p-6 text-center text-gray-400">
                         No hay acopios que coincidan con la búsqueda.
                       </td>
                     </tr>
@@ -2239,16 +2364,29 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                       const linkedZone = linkedSurvey ? zones.find((z) => z.id === linkedSurvey.zoneId) : null;
                       const linkedQuarry = linkedZone ? quarries.find((item) => item.id === linkedZone.quarryId) : null;
                       return (
-                        <tr key={st.id} className="hover:bg-gray-800/40 transition">
-                          <td className="p-3">
+                        <tr key={st.id} className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition">
+                          <td className="hidden md:table-cell p-2.5 md:p-3">
                             <span className="code-font text-[13px] font-semibold text-indigo-300 whitespace-nowrap">
                               {st.code}
                             </span>
                           </td>
-                          <td className="p-3">
-                            <div className="font-semibold text-white">{st.name}</div>
+                          <td className="p-2 md:p-3">
+                            <div className="font-semibold text-white leading-tight">{st.name}</div>
+                            <div className="md:hidden mt-1 flex flex-wrap items-center gap-1 text-[10px]">
+                              <span className="font-mono text-indigo-300 bg-indigo-500/10 border border-indigo-500/20 px-1.5 py-0.5 rounded">
+                                {st.code}
+                              </span>
+                              {showAdminStockpilesZoneCol && (
+                                <span className="text-cyan-300 bg-cyan-500/10 border border-cyan-500/20 px-1.5 py-0.5 rounded">
+                                  {linkedZone?.name || 'Zona'}
+                                </span>
+                              )}
+                              <span className="text-blue-300 bg-blue-500/10 border border-blue-500/20 px-1.5 py-0.5 rounded">
+                                {st.material} · {formatEsNumber(st.densityTonM3 || 1.68, 2)} t/m³
+                              </span>
+                            </div>
                           </td>
-                          <td className="p-3">
+                          <td className="hidden md:table-cell p-2.5 md:p-3">
                             <div className="font-mono text-sky-300 font-semibold">
                               {linkedSurvey?.flightCode || `Vuelo #${st.surveyId}`}
                             </div>
@@ -2256,11 +2394,13 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                               {linkedSurvey?.surveyDate ? formatDateEu(linkedSurvey.surveyDate) : ''}
                             </div>
                           </td>
-                          <td className="p-3">
-                            <div className="text-cyan-300 font-medium">{linkedZone?.name || 'Zona'}</div>
-                            <div className="text-xs text-gray-400">{linkedQuarry?.name || ''}</div>
-                          </td>
-                          <td className="p-3">
+                          {showAdminStockpilesZoneCol && (
+                            <td className="hidden md:table-cell p-2.5 md:p-3">
+                              <div className="text-cyan-300 font-medium">{linkedZone?.name || 'Zona'}</div>
+                              <div className="text-xs text-gray-400">{linkedQuarry?.name || ''}</div>
+                            </td>
+                          )}
+                          <td className="hidden md:table-cell p-2.5 md:p-3">
                             <button
                               type="button"
                               onClick={() => openEditStockpile(st)}
@@ -2273,25 +2413,25 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                               </span>
                             </button>
                           </td>
-                          <td className="p-3 text-right whitespace-nowrap">
+                          <td className="hidden md:table-cell p-2.5 md:p-3 text-right whitespace-nowrap">
                             <div className="font-mono text-[13px] font-semibold text-amber-400">
                               {formatEsNumber(st.densityTonM3 || 1.68, 2)} t/m³
                             </div>
                           </td>
-                          <td className="p-3 text-right font-mono text-[13px] text-emerald-400 whitespace-nowrap">
+                          <td className="hidden md:table-cell p-2.5 md:p-3 text-right font-mono text-[13px] text-emerald-400 whitespace-nowrap">
                             +{formatEsNumber(st.fillVolumeM3)} m³
                           </td>
-                          <td className="p-3 text-right font-mono text-[13px] text-red-400 whitespace-nowrap">
+                          <td className="hidden md:table-cell p-2.5 md:p-3 text-right font-mono text-[13px] text-red-400 whitespace-nowrap">
                             -{formatEsNumber(st.cutVolumeM3)} m³
                           </td>
-                          <td className="p-3 text-right font-mono whitespace-nowrap">
+                          <td className="p-2 md:p-3 text-right font-mono whitespace-nowrap">
                             <div className="text-blue-400 font-bold">{formatEsNumber(st.netVolumeM3)} m³</div>
-                            <div className="text-xs text-cyan-300">{formatEsNumber(st.tonnageEst)} t</div>
-                            <div className="text-xs text-purple-300">
+                            <div className="text-[11px] md:text-xs text-cyan-300">{formatEsNumber(st.tonnageEst)} t</div>
+                            <div className="hidden md:block text-xs text-purple-300">
                               {formatEsNumber(st.areaM2 ?? Math.round(Math.max(Math.abs(st.fillVolumeM3), Math.abs(st.cutVolumeM3)) / 6.2))} m²
                             </div>
                           </td>
-                          <td className="p-3 text-center">
+                          <td className="hidden md:table-cell p-2.5 md:p-3 text-center">
                             <div className="inline-flex items-center justify-center gap-1.5">
                               {st.photoUrl && (
                                 <>
@@ -2340,19 +2480,20 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                               </label>
                             </div>
                           </td>
-                          <td className="p-3 text-right">
-                            <div className="inline-flex items-center gap-1.5">
+                          <td className="p-2 md:p-3 text-right">
+                            <div className="inline-flex items-center gap-1">
                               <button
                                 type="button"
                                 onClick={() => openEditStockpile(st)}
-                                className="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-indigo-300 border border-gray-700 rounded text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                                className="px-2 md:px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-indigo-300 border border-gray-700 rounded text-xs md:text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                                title="Editar acopio"
                               >
-                                <Edit className="w-3.5 h-3.5" /> Editar
+                                <Edit className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Editar</span>
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleDeleteStockpile(st)}
-                                className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-[13px] transition cursor-pointer"
+                                className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-xs md:text-[13px] transition cursor-pointer"
                                 title="Eliminar Acopio"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -2366,6 +2507,8 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                 </tbody>
               </table>
             </div>
+              );
+            })()}
           </div>
         )}
       </div>
@@ -2540,6 +2683,27 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                       className="rounded border-gray-700 bg-[#111827] text-cyan-500 w-4 h-4"
                     />
                     <span>{clientForm.viewer3dEnabled ? 'Activado' : 'Desactivado'}</span>
+                  </label>
+                </div>
+                <div className="sm:col-span-2 bg-[#0b0f17]/80 border border-amber-500/30 rounded-xl p-3 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5" /> Aviso de Versión de Prueba al Iniciar Sesión (1 mes)
+                    </div>
+                    <div className="text-[11px] text-gray-400 mt-0.5">
+                      Muestra un aviso al cliente al iniciar sesión informando de que es una versión de prueba por 1 mes y que contacte con <span className="text-amber-300 font-medium">admin@ingeodron.es</span> para ampliarla.
+                    </div>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-white cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={clientForm.trialNoticeEnabled}
+                      onChange={(e) =>
+                        setClientForm({ ...clientForm, trialNoticeEnabled: e.target.checked })
+                      }
+                      className="rounded border-gray-700 bg-[#111827] text-amber-500 w-4 h-4"
+                    />
+                    <span>{clientForm.trialNoticeEnabled ? 'Activado' : 'Desactivado'}</span>
                   </label>
                 </div>
               </div>
@@ -3499,21 +3663,25 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         onCancel={() => setConfirmDialog((prev) => ({ ...prev, open: false }))}
       />
 
-      <CsvImportModal
-        open={showCsvImportModal}
-        initialMode={csvImportMode}
-        clients={clients}
-        quarries={quarries}
-        zones={zones}
-        surveys={surveys}
-        stockpiles={stockpiles}
-        defaultClientId={effectiveHeaderClient?.id ?? 'auto'}
-        onClose={() => setShowCsvImportModal(false)}
-        onSuccess={async (title, message) => {
-          await onRefreshData();
-          onNotify(title, message);
-        }}
-      />
+      {showCsvImportModal && (
+        <Suspense fallback={null}>
+          <CsvImportModal
+            open={showCsvImportModal}
+            initialMode={csvImportMode}
+            clients={clients}
+            quarries={quarries}
+            zones={zones}
+            surveys={surveys}
+            stockpiles={stockpiles}
+            defaultClientId={effectiveHeaderClient?.id ?? 'auto'}
+            onClose={() => setShowCsvImportModal(false)}
+            onSuccess={async (title, message) => {
+              await onRefreshData();
+              onNotify(title, message);
+            }}
+          />
+        </Suspense>
+      )}
     </section>
   );
 };

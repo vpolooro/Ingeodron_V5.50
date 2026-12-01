@@ -4327,8 +4327,8 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
       </div>
 
       {/* TOP-RIGHT OVERLAY: Quick Engineering Actions, Hypsometry & Transverse Profile */}
-      <div className="absolute top-3 right-3 z-20 flex flex-col items-end gap-2 max-w-[780px] pointer-events-none">
-        <div className="pointer-events-auto min-w-[488px] w-max flex flex-wrap items-center justify-end gap-1.5 bg-transparent border-0 shadow-none rounded-xl px-2 py-1.5">
+      <div className="absolute top-3 right-3 z-20 flex flex-col items-end gap-2 max-w-[calc(100%-1.5rem)] sm:max-w-[780px] pointer-events-none">
+        <div className="pointer-events-auto w-auto max-w-full sm:min-w-[488px] sm:w-max flex flex-wrap items-center justify-end gap-1.5 bg-transparent border-0 shadow-none rounded-xl px-2 py-1.5">
           <button
             type="button"
             onClick={() => {

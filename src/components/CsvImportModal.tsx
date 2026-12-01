@@ -530,17 +530,17 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
 
             <div className="overflow-x-auto max-h-64 border border-gray-800 rounded-xl">
               {mode === 'flights' ? (
-                <table className="w-full min-w-[780px] text-left text-[13px] border-collapse">
-                  <thead className="bg-[#0b0f17] sticky top-0 z-10 border-b border-gray-800 text-gray-400 uppercase text-xs">
+                <table className="w-full md:min-w-[780px] text-left text-xs md:text-[13px] border-collapse">
+                  <thead className="bg-[#253657] sticky top-0 z-10 border-b-2 border-blue-400/70 text-white uppercase font-bold tracking-wider text-[11px] md:text-xs">
                     <tr>
-                      <SortableTh label="Fila" sortKey="rowNumber" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="p-2.5" />
-                      <SortableTh label="Acción" sortKey="action" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="p-2.5" />
-                      <SortableTh label="Cliente" sortKey="client" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="p-2.5" />
-                      <SortableTh label="Zona" sortKey="zone" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="p-2.5" />
-                      <SortableTh label="Código Vuelo" sortKey="flightCode" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="p-2.5" />
-                      <SortableTh label="Misión" sortKey="missionName" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="p-2.5" />
-                      <SortableTh label="Fecha" sortKey="surveyDate" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="p-2.5" />
-                      <SortableTh label="Estado / Detalle" sortKey="status" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="p-2.5" />
+                      <SortableTh label="Fila" sortKey="rowNumber" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="hidden md:table-cell p-2.5" />
+                      <SortableTh label="Acción" sortKey="action" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="p-2 md:p-2.5" />
+                      <SortableTh label="Cliente" sortKey="client" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="hidden md:table-cell p-2.5" />
+                      <SortableTh label="Zona" sortKey="zone" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="hidden md:table-cell p-2.5" />
+                      <SortableTh label="Código Vuelo" sortKey="flightCode" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="hidden sm:table-cell p-2 md:p-2.5" />
+                      <SortableTh label="Misión" sortKey="missionName" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="p-2 md:p-2.5" />
+                      <SortableTh label="Fecha" sortKey="surveyDate" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="hidden sm:table-cell p-2 md:p-2.5" />
+                      <SortableTh label="Estado / Detalle" sortKey="status" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="hidden md:table-cell p-2.5" />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-800/60">
@@ -554,36 +554,42 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                       sortedFlightRows.map((row) => (
                         <tr
                           key={`fp-${row.rowNumber}`}
-                          className={row.action === 'error' ? 'bg-red-950/20' : 'hover:bg-gray-800/40'}
+                          className={row.action === 'error' ? 'bg-red-950/25' : 'odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a]'}
                         >
-                          <td className="p-2.5 font-mono text-gray-400">#{row.rowNumber}</td>
-                          <td className="p-2.5">
+                          <td className="hidden md:table-cell p-2.5 font-mono text-gray-400">#{row.rowNumber}</td>
+                          <td className="p-2 md:p-2.5">
                             {row.action === 'create' ? (
-                              <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">
+                              <span className="px-1.5 md:px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">
                                 Crear
                               </span>
                             ) : row.action === 'update' ? (
-                              <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold">
+                              <span className="px-1.5 md:px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold">
                                 Actualizar
                               </span>
                             ) : (
-                              <span className="px-2 py-0.5 rounded bg-red-500/15 text-red-300 border border-red-500/30 font-semibold">
+                              <span className="px-1.5 md:px-2 py-0.5 rounded bg-red-500/15 text-red-300 border border-red-500/30 font-semibold">
                                 Error
                               </span>
                             )}
                           </td>
-                          <td className="p-2.5 text-gray-200">
+                          <td className="hidden md:table-cell p-2.5 text-gray-200">
                             {row.client ? `${row.client.code} · ${row.client.name}` : '—'}
                           </td>
-                          <td className="p-2.5 text-cyan-300">
+                          <td className="hidden md:table-cell p-2.5 text-cyan-300">
                             {row.zone ? `${row.zone.code} · ${row.zone.name}` : '—'}
                           </td>
-                          <td className="p-2.5 font-mono text-sky-300 font-semibold">
+                          <td className="hidden sm:table-cell p-2 md:p-2.5 font-mono text-sky-300 font-semibold">
                             {row.flightCode || '—'}
                           </td>
-                          <td className="p-2.5 text-white max-w-[200px] truncate">{row.missionName}</td>
-                          <td className="p-2.5 font-mono text-gray-300">{formatDateEu(row.surveyDate)}</td>
-                          <td className="p-2.5">
+                          <td className="p-2 md:p-2.5 text-white">
+                            <div className="max-w-[200px] truncate">{row.missionName}</div>
+                            <div className="md:hidden text-[10px] text-gray-400 mt-0.5">
+                              {row.flightCode || '—'} · {formatDateEu(row.surveyDate)}
+                              {row.error ? <span className="text-red-300 ml-1">({row.error})</span> : null}
+                            </div>
+                          </td>
+                          <td className="hidden sm:table-cell p-2 md:p-2.5 font-mono text-gray-300">{formatDateEu(row.surveyDate)}</td>
+                          <td className="hidden md:table-cell p-2.5">
                             {row.error ? (
                               <span className="text-red-300">{row.error}</span>
                             ) : (
@@ -598,18 +604,18 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                   </tbody>
                 </table>
               ) : (
-                <table className="w-full min-w-[840px] text-left text-[13px] border-collapse">
-                  <thead className="bg-[#0b0f17] sticky top-0 z-10 border-b border-gray-800 text-gray-400 uppercase text-xs">
+                <table className="w-full md:min-w-[840px] text-left text-xs md:text-[13px] border-collapse">
+                  <thead className="bg-[#253657] sticky top-0 z-10 border-b-2 border-blue-400/70 text-white uppercase font-bold tracking-wider text-[11px] md:text-xs">
                     <tr>
-                      <SortableTh label="Fila" sortKey="rowNumber" sortState={stockpilesSort} onSort={(k) => setStockpilesSort((p) => toggleSortState(p, k))} className="p-2.5" />
-                      <SortableTh label="Acción" sortKey="action" sortState={stockpilesSort} onSort={(k) => setStockpilesSort((p) => toggleSortState(p, k))} className="p-2.5" />
-                      <SortableTh label="Cliente" sortKey="client" sortState={stockpilesSort} onSort={(k) => setStockpilesSort((p) => toggleSortState(p, k))} className="p-2.5" />
-                      <SortableTh label="Vuelo" sortKey="flight" sortState={stockpilesSort} onSort={(k) => setStockpilesSort((p) => toggleSortState(p, k))} className="p-2.5" />
-                      <SortableTh label="Código" sortKey="code" sortState={stockpilesSort} onSort={(k) => setStockpilesSort((p) => toggleSortState(p, k))} className="p-2.5" />
-                      <SortableTh label="Acopio & Material" sortKey="name" sortState={stockpilesSort} onSort={(k) => setStockpilesSort((p) => toggleSortState(p, k))} className="p-2.5" />
-                      <SortableTh label="Relleno / Desmonte" sortKey="fill" sortState={stockpilesSort} onSort={(k) => setStockpilesSort((p) => toggleSortState(p, k))} align="right" className="p-2.5" />
-                      <SortableTh label="Neto / Tonelaje" sortKey="net" sortState={stockpilesSort} onSort={(k) => setStockpilesSort((p) => toggleSortState(p, k))} align="right" className="p-2.5" />
-                      <SortableTh label="Detalle" sortKey="detail" sortState={stockpilesSort} onSort={(k) => setStockpilesSort((p) => toggleSortState(p, k))} className="p-2.5" />
+                      <SortableTh label="Fila" sortKey="rowNumber" sortState={stockpilesSort} onSort={(k) => setStockpilesSort((p) => toggleSortState(p, k))} className="hidden md:table-cell p-2.5" />
+                      <SortableTh label="Acción" sortKey="action" sortState={stockpilesSort} onSort={(k) => setStockpilesSort((p) => toggleSortState(p, k))} className="p-2 md:p-2.5" />
+                      <SortableTh label="Cliente" sortKey="client" sortState={stockpilesSort} onSort={(k) => setStockpilesSort((p) => toggleSortState(p, k))} className="hidden md:table-cell p-2.5" />
+                      <SortableTh label="Vuelo" sortKey="flight" sortState={stockpilesSort} onSort={(k) => setStockpilesSort((p) => toggleSortState(p, k))} className="hidden md:table-cell p-2.5" />
+                      <SortableTh label="Código" sortKey="code" sortState={stockpilesSort} onSort={(k) => setStockpilesSort((p) => toggleSortState(p, k))} className="hidden sm:table-cell p-2 md:p-2.5" />
+                      <SortableTh label="Acopio & Material" sortKey="name" sortState={stockpilesSort} onSort={(k) => setStockpilesSort((p) => toggleSortState(p, k))} className="p-2 md:p-2.5" />
+                      <SortableTh label="Relleno / Desmonte" sortKey="fill" sortState={stockpilesSort} onSort={(k) => setStockpilesSort((p) => toggleSortState(p, k))} align="right" className="hidden md:table-cell p-2.5" />
+                      <SortableTh label="Neto / Tonelaje" sortKey="net" sortState={stockpilesSort} onSort={(k) => setStockpilesSort((p) => toggleSortState(p, k))} align="right" className="p-2 md:p-2.5" />
+                      <SortableTh label="Detalle" sortKey="detail" sortState={stockpilesSort} onSort={(k) => setStockpilesSort((p) => toggleSortState(p, k))} className="hidden md:table-cell p-2.5" />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-800/60">
@@ -623,48 +629,49 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                       sortedStockpileRows.map((row) => (
                         <tr
                           key={`sp-${row.rowNumber}`}
-                          className={row.action === 'error' ? 'bg-red-950/20' : 'hover:bg-gray-800/40'}
+                          className={row.action === 'error' ? 'bg-red-950/25' : 'odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a]'}
                         >
-                          <td className="p-2.5 font-mono text-gray-400">#{row.rowNumber}</td>
-                          <td className="p-2.5">
+                          <td className="hidden md:table-cell p-2.5 font-mono text-gray-400">#{row.rowNumber}</td>
+                          <td className="p-2 md:p-2.5">
                             {row.action === 'create' ? (
-                              <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">
+                              <span className="px-1.5 md:px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">
                                 Crear
                               </span>
                             ) : row.action === 'update' ? (
-                              <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold">
+                              <span className="px-1.5 md:px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold">
                                 Actualizar
                               </span>
                             ) : (
-                              <span className="px-2 py-0.5 rounded bg-red-500/15 text-red-300 border border-red-500/30 font-semibold">
+                              <span className="px-1.5 md:px-2 py-0.5 rounded bg-red-500/15 text-red-300 border border-red-500/30 font-semibold">
                                 Error
                               </span>
                             )}
                           </td>
-                          <td className="p-2.5 text-gray-200">
+                          <td className="hidden md:table-cell p-2.5 text-gray-200">
                             {row.client ? `${row.client.code} · ${row.client.name}` : '—'}
                           </td>
-                          <td className="p-2.5 font-mono text-sky-300">
+                          <td className="hidden md:table-cell p-2.5 font-mono text-sky-300">
                             {row.survey ? row.survey.flightCode : '—'}
                           </td>
-                          <td className="p-2.5 font-mono text-indigo-300 font-semibold">
+                          <td className="hidden sm:table-cell p-2 md:p-2.5 font-mono text-indigo-300 font-semibold">
                             {row.code || '—'}
                           </td>
-                          <td className="p-2.5">
+                          <td className="p-2 md:p-2.5">
                             <div className="text-white font-medium">{row.name || '—'}</div>
-                            <div className="text-xs text-gray-400">
+                            <div className="text-[11px] md:text-xs text-gray-400">
                               {row.material} · {formatEsNumber(row.densityTonM3, 2)} t/m³
                             </div>
+                            {row.error ? <div className="md:hidden text-[10px] text-red-300 mt-0.5">{row.error}</div> : null}
                           </td>
-                          <td className="p-2.5 text-right font-mono whitespace-nowrap">
+                          <td className="hidden md:table-cell p-2.5 text-right font-mono whitespace-nowrap">
                             <div className="text-emerald-400">+{formatEsNumber(row.fillVolumeM3)} m³</div>
                             <div className="text-red-400">-{formatEsNumber(row.cutVolumeM3)} m³</div>
                           </td>
-                          <td className="p-2.5 text-right font-mono whitespace-nowrap">
+                          <td className="p-2 md:p-2.5 text-right font-mono whitespace-nowrap">
                             <div className="text-blue-400 font-bold">{formatEsNumber(row.netVolumeM3)} m³</div>
                             <div className="text-cyan-300">{formatEsNumber(row.tonnageEst)} t</div>
                           </td>
-                          <td className="p-2.5">
+                          <td className="hidden md:table-cell p-2.5">
                             {row.error ? (
                               <span className="text-red-300">{row.error}</span>
                             ) : (
