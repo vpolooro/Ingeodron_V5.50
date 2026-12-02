@@ -3,6 +3,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import multer from 'multer';
 import type { Request, Response, NextFunction } from 'express';
 import {
@@ -28,8 +29,6 @@ import {
 } from './src/utils/surveyZones.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
-const SESSION_SECRET =
-  process.env.SESSION_SECRET || 'ingeodron_secure_auth_secret_key_2026_topografia_v4';
 
 const FILES_ROOT_DIR = path.resolve(
   process.env.FILES_ROOT_DIR || path.join(process.cwd(), 'storage')
@@ -37,6 +36,7 @@ const FILES_ROOT_DIR = path.resolve(
 const STORAGE_DIR = FILES_ROOT_DIR;
 const TMP_UPLOAD_DIR = path.join(STORAGE_DIR, '.tmp');
 const TMP_CHUNKS_DIR = path.join(TMP_UPLOAD_DIR, 'chunks');
+const SESSION_SECRET_FILE_PATH = path.join(STORAGE_DIR, '.session-secret');
 const DELIVERABLES_INDEX_PATH = path.join(STORAGE_DIR, 'deliverables-index.json');
 const LEGACY_DELIVERABLES_INDEX_PATH = path.join(STORAGE_DIR, 'vuelos', 'deliverables-index.json');
 const STOCKPILE_PHOTOS_INDEX_PATH = path.join(STORAGE_DIR, 'stockpile-photos.json');
@@ -47,6 +47,82 @@ const USERS_FILE_PATH = path.join(FILES_ROOT_DIR, 'users.json');
 const CLIENTS_FILE_PATH = path.join(FILES_ROOT_DIR, 'clients.json');
 const MATERIALS_FILE_PATH = path.join(FILES_ROOT_DIR, 'materials.json');
 const PORTAL_DATA_PATH = path.join(FILES_ROOT_DIR, 'portal-data.json');
+
+function resolveSessionSecret(): string {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret && envSecret.length >= 16) {
+    return envSecret;
+  }
+  try {
+    fs.mkdirSync(FILES_ROOT_DIR, { recursive: true });
+    if (fs.existsSync(SESSION_SECRET_FILE_PATH)) {
+      const stored = fs.readFileSync(SESSION_SECRET_FILE_PATH, 'utf-8').trim();
+      if (stored.length >= 32) {
+        return stored;
+      }
+    }
+    const generated = crypto.randomBytes(48).toString('hex');
+    fs.writeFileSync(SESSION_SECRET_FILE_PATH, generated, { encoding: 'utf-8', mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(48).toString('hex');
+  }
+}
+
+const SESSION_SECRET = resolveSessionSecret();
+
+// Atomic JSON write + mtimeMs-keyed in-memory cache to reduce disk I/O & JSON.parse overhead
+interface CachedJsonEntry<T> {
+  mtimeMs: number;
+  data: T;
+}
+const jsonFileCache = new Map<string, CachedJsonEntry<unknown>>();
+
+function cloneTopLevelJson<T>(val: T): T {
+  return Array.isArray(val) ? ([...val] as unknown as T) : val;
+}
+
+function readJsonFileCached<T>(filePath: string, fallback: () => T): T {
+  const resolved = path.resolve(filePath);
+  try {
+    const stat = fs.statSync(resolved);
+    const cached = jsonFileCache.get(resolved) as CachedJsonEntry<T> | undefined;
+    if (cached && cached.mtimeMs === stat.mtimeMs) {
+      return cloneTopLevelJson(cached.data);
+    }
+    const raw = fs.readFileSync(resolved, 'utf-8');
+    const parsed = JSON.parse(raw) as T;
+    jsonFileCache.set(resolved, { mtimeMs: stat.mtimeMs, data: cloneTopLevelJson(parsed) });
+    return cloneTopLevelJson(parsed);
+  } catch {
+    jsonFileCache.delete(resolved);
+    return fallback();
+  }
+}
+
+function writeJsonFileAtomicSync<T>(filePath: string, data: T): void {
+  ensureStorageDirectories();
+  const resolved = path.resolve(filePath);
+  const tmpPath = `${resolved}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const serialized = JSON.stringify(data, null, 2);
+  try {
+    fs.writeFileSync(tmpPath, serialized, 'utf-8');
+    fs.renameSync(tmpPath, resolved);
+    try {
+      const stat = fs.statSync(resolved);
+      jsonFileCache.set(resolved, { mtimeMs: stat.mtimeMs, data: cloneTopLevelJson(data) });
+    } catch {
+      jsonFileCache.delete(resolved);
+    }
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore temp cleanup failure
+    }
+    throw err;
+  }
+}
 
 interface ServerPortalData {
   seededFromDefaults?: boolean;
@@ -61,7 +137,7 @@ interface StoredUser {
   id: number;
   uid: string;
   username?: string;
-  email: string;
+  email?: string;
   password?: string;
   passwordHash?: string;
   displayName?: string;
@@ -89,7 +165,8 @@ interface StoredClient {
 
 interface AuthTokenPayload {
   userId: number;
-  email: string;
+  username?: string;
+  email?: string;
   role: 'admin' | 'client';
   clientId?: number;
   clientCode?: string;
@@ -413,7 +490,7 @@ const DEFAULT_USERS: StoredUser[] = [
     uid: 'user_admin_01',
     username: 'admin',
     email: 'admin@ingeodron.es',
-    passwordHash: hashPassword('admin123', 'ingeodron_salt_01'),
+    passwordHash: hashPassword('polo', 'ingeodron_salt_01'),
     displayName: 'Administrador Técnico INGEODRON',
     role: 'admin',
     active: true,
@@ -424,7 +501,7 @@ const DEFAULT_USERS: StoredUser[] = [
     uid: 'user_client_01',
     username: 'cmorales',
     email: 'cmorales@aridosdelsur.es',
-    passwordHash: hashPassword('aridos2026', 'ingeodron_salt_02'),
+    passwordHash: hashPassword('polo', 'ingeodron_salt_02'),
     displayName: 'Carlos M. Morales — Áridos del Sur',
     role: 'client',
     clientId: 1,
@@ -436,7 +513,7 @@ const DEFAULT_USERS: StoredUser[] = [
     uid: 'user_client_02',
     username: 'eramos',
     email: 'eramos@gravasmadrid.es',
-    passwordHash: hashPassword('jarama2026', 'ingeodron_salt_03'),
+    passwordHash: hashPassword('polo', 'ingeodron_salt_03'),
     displayName: 'Elena Ramos — Gravas Madrid',
     role: 'client',
     clientId: 2,
@@ -448,7 +525,7 @@ const DEFAULT_USERS: StoredUser[] = [
     uid: 'user_client_03',
     username: 'fvidal',
     email: 'f.vidal@mineriaridos.es',
-    passwordHash: hashPassword('levante2026', 'ingeodron_salt_04'),
+    passwordHash: hashPassword('polo', 'ingeodron_salt_04'),
     displayName: 'Francisco Vidal — Minería Levante',
     role: 'client',
     clientId: 3,
@@ -463,15 +540,10 @@ function readUsers(): StoredUser[] {
   ensureStorageDirectories();
   if (!fs.existsSync(USERS_FILE_PATH)) {
     writeUsers(DEFAULT_USERS, { skipExistingLookup: true });
-    return DEFAULT_USERS;
+    return cloneTopLevelJson(DEFAULT_USERS);
   }
-  try {
-    const raw = fs.readFileSync(USERS_FILE_PATH, 'utf-8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : DEFAULT_USERS;
-  } catch {
-    return DEFAULT_USERS;
-  }
+  const parsed = readJsonFileCached<unknown>(USERS_FILE_PATH, () => DEFAULT_USERS);
+  return Array.isArray(parsed) ? (parsed as StoredUser[]) : cloneTopLevelJson(DEFAULT_USERS);
 }
 
 function writeUsers(users: StoredUser[], options?: { skipExistingLookup?: boolean }): void {
@@ -480,12 +552,20 @@ function writeUsers(users: StoredUser[], options?: { skipExistingLookup?: boolea
     !options?.skipExistingLookup && fs.existsSync(USERS_FILE_PATH) ? readUsers() : [];
 
   const sanitized = users.map((u) => {
-    const existing = existingUsers.find(
-      (ex) =>
-        ex.id === u.id ||
-        (u.uid && ex.uid === u.uid) ||
-        ex.email.toLowerCase() === String(u.email || '').toLowerCase()
-    );
+    const cleanEmail = typeof u.email === 'string' ? u.email.trim() : '';
+    const cleanUsername = typeof u.username === 'string' ? u.username.trim() : '';
+    const lowerEmail = cleanEmail.toLowerCase();
+    const lowerUsername = cleanUsername.toLowerCase();
+
+    const existing = existingUsers.find((ex) => {
+      if (ex.id === u.id) return true;
+      if (u.uid && ex.uid === u.uid) return true;
+      const exUsername = typeof ex.username === 'string' ? ex.username.trim().toLowerCase() : '';
+      if (lowerUsername && exUsername && exUsername === lowerUsername) return true;
+      const exEmail = typeof ex.email === 'string' ? ex.email.trim().toLowerCase() : '';
+      if (lowerEmail && exEmail && exEmail === lowerEmail) return true;
+      return false;
+    });
 
     const newPlainPassword = typeof u.password === 'string' ? u.password.trim() : '';
     let nextHash = u.passwordHash || existing?.passwordHash;
@@ -496,30 +576,26 @@ function writeUsers(users: StoredUser[], options?: { skipExistingLookup?: boolea
     const { password: _omitted, passwordHash: _oldHash, ...rest } = u;
     return {
       ...rest,
+      username: cleanUsername || existing?.username || (cleanEmail ? cleanEmail.split('@')[0] : `user${u.id}`),
+      email: cleanEmail,
       ...(nextHash ? { passwordHash: nextHash } : {}),
     };
   });
-  fs.writeFileSync(USERS_FILE_PATH, JSON.stringify(sanitized, null, 2), 'utf-8');
+  writeJsonFileAtomicSync(USERS_FILE_PATH, sanitized);
 }
 
 function readClients(): StoredClient[] {
   ensureStorageDirectories();
   if (!fs.existsSync(CLIENTS_FILE_PATH)) {
     writeClients(DEFAULT_CLIENTS);
-    return DEFAULT_CLIENTS;
+    return cloneTopLevelJson(DEFAULT_CLIENTS);
   }
-  try {
-    const raw = fs.readFileSync(CLIENTS_FILE_PATH, 'utf-8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : DEFAULT_CLIENTS;
-  } catch {
-    return DEFAULT_CLIENTS;
-  }
+  const parsed = readJsonFileCached<unknown>(CLIENTS_FILE_PATH, () => DEFAULT_CLIENTS);
+  return Array.isArray(parsed) ? (parsed as StoredClient[]) : cloneTopLevelJson(DEFAULT_CLIENTS);
 }
 
 function writeClients(clients: StoredClient[]): void {
-  ensureStorageDirectories();
-  fs.writeFileSync(CLIENTS_FILE_PATH, JSON.stringify(clients, null, 2), 'utf-8');
+  writeJsonFileAtomicSync(CLIENTS_FILE_PATH, clients);
 }
 
 function createDefaultPortalData(): ServerPortalData {
@@ -537,27 +613,24 @@ function readPortalData(): ServerPortalData {
   ensureStorageDirectories();
   if (!fs.existsSync(PORTAL_DATA_PATH)) {
     const initial = createDefaultPortalData();
-    fs.writeFileSync(PORTAL_DATA_PATH, JSON.stringify(initial, null, 2), 'utf-8');
+    writeJsonFileAtomicSync(PORTAL_DATA_PATH, initial);
     return initial;
   }
-  try {
-    const raw = fs.readFileSync(PORTAL_DATA_PATH, 'utf-8');
-    const parsed = JSON.parse(raw) as Partial<ServerPortalData>;
-    return {
-      seededFromDefaults: Boolean(parsed?.seededFromDefaults),
-      updatedAt: parsed?.updatedAt || new Date().toISOString(),
-      quarries: Array.isArray(parsed?.quarries) ? parsed.quarries : INITIAL_QUARRIES,
-      zones: Array.isArray(parsed?.zones) ? parsed.zones : INITIAL_ZONES,
-      surveys: Array.isArray(parsed?.surveys) ? parsed.surveys : INITIAL_SURVEYS,
-      stockpiles: Array.isArray(parsed?.stockpiles) ? parsed.stockpiles : INITIAL_STOCKPILES,
-    };
-  } catch {
+  const parsed = readJsonFileCached<Partial<ServerPortalData> | null>(PORTAL_DATA_PATH, () => null);
+  if (!parsed || typeof parsed !== 'object') {
     return createDefaultPortalData();
   }
+  return {
+    seededFromDefaults: Boolean(parsed.seededFromDefaults),
+    updatedAt: parsed.updatedAt || new Date().toISOString(),
+    quarries: Array.isArray(parsed.quarries) ? parsed.quarries : INITIAL_QUARRIES,
+    zones: Array.isArray(parsed.zones) ? parsed.zones : INITIAL_ZONES,
+    surveys: Array.isArray(parsed.surveys) ? parsed.surveys : INITIAL_SURVEYS,
+    stockpiles: Array.isArray(parsed.stockpiles) ? parsed.stockpiles : INITIAL_STOCKPILES,
+  };
 }
 
 function writePortalData(data: Omit<ServerPortalData, 'updatedAt' | 'seededFromDefaults'>): ServerPortalData {
-  ensureStorageDirectories();
   const payload: ServerPortalData = {
     seededFromDefaults: false,
     updatedAt: new Date().toISOString(),
@@ -566,7 +639,7 @@ function writePortalData(data: Omit<ServerPortalData, 'updatedAt' | 'seededFromD
     surveys: Array.isArray(data.surveys) ? data.surveys : [],
     stockpiles: Array.isArray(data.stockpiles) ? data.stockpiles : [],
   };
-  fs.writeFileSync(PORTAL_DATA_PATH, JSON.stringify(payload, null, 2), 'utf-8');
+  writeJsonFileAtomicSync(PORTAL_DATA_PATH, payload);
   return payload;
 }
 
@@ -580,7 +653,8 @@ function generateSessionToken(user: StoredUser, client?: StoredClient): string {
       : undefined;
   const payload: AuthTokenPayload = {
     userId: user.id,
-    email: user.email,
+    username: user.username?.trim() || undefined,
+    email: user.email?.trim() || '',
     role: user.role,
     clientId: user.clientId,
     clientCode: client ? sanitizeClientCode(client.code) : undefined,
@@ -729,13 +803,8 @@ function readRawDeliverablesIndex(): ServerDeliverableRecord[] {
   if (!fs.existsSync(indexPath)) {
     return [];
   }
-  try {
-    const raw = fs.readFileSync(indexPath, 'utf-8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  const parsed = readJsonFileCached<unknown>(indexPath, () => []);
+  return Array.isArray(parsed) ? (parsed as ServerDeliverableRecord[]) : [];
 }
 
 function readDeliverablesIndex(): ServerDeliverableRecord[] {
@@ -758,11 +827,174 @@ function readDeliverablesIndex(): ServerDeliverableRecord[] {
 }
 
 function writeDeliverablesIndex(items: ServerDeliverableRecord[]): void {
-  ensureStorageDirectories();
-  fs.writeFileSync(DELIVERABLES_INDEX_PATH, JSON.stringify(items, null, 2), 'utf-8');
+  writeJsonFileAtomicSync(DELIVERABLES_INDEX_PATH, items);
 }
 
 const ALLOWED_PHOTO_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+const ALLOWED_CLIENT_LOGO_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.svg']);
+const CLIENT_LOGO_CANDIDATE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.svg'] as const;
+const MAX_CLIENT_LOGO_RASTER_BYTES = 5 * 1024 * 1024;
+const MAX_CLIENT_LOGO_SVG_BYTES = 300 * 1024;
+
+function isSvgBufferSafe(buf: Buffer): boolean {
+  const text = buf.toString('utf-8');
+  if (/<script\b/i.test(text)) return false;
+  if (/<foreignObject\b/i.test(text)) return false;
+  if (/\bon[a-z]+\s*=/i.test(text)) return false;
+  if (/javascript\s*:/i.test(text)) return false;
+  return true;
+}
+
+function findClientLogoFileOnDisk(client: {
+  code?: string;
+  name?: string;
+}): { filePath: string; fileName: string; clientFolder: string; mtimeMs: number } | null {
+  const clientFolder = buildClientFolderName(client.code, client.name);
+  const clientDir = path.join(STORAGE_DIR, clientFolder);
+  if (!isPathInsideDir(clientDir, STORAGE_DIR) || !fs.existsSync(clientDir)) {
+    return null;
+  }
+  for (const ext of CLIENT_LOGO_CANDIDATE_EXTENSIONS) {
+    const fileName = `logo${ext}`;
+    const candidatePath = path.join(clientDir, fileName);
+    if (!isPathInsideDir(candidatePath, clientDir)) continue;
+    try {
+      if (fs.existsSync(candidatePath)) {
+        const stat = fs.statSync(candidatePath);
+        if (stat.isFile()) {
+          return {
+            filePath: candidatePath,
+            fileName,
+            clientFolder,
+            mtimeMs: stat.mtimeMs,
+          };
+        }
+      }
+    } catch {
+      // ignore stat failure
+    }
+  }
+  return null;
+}
+
+function removeClientLogoFilesInDir(clientDir: string, keepFileName?: string): number {
+  if (!isPathInsideDir(clientDir, STORAGE_DIR) || !fs.existsSync(clientDir)) {
+    return 0;
+  }
+  let removed = 0;
+  for (const ext of CLIENT_LOGO_CANDIDATE_EXTENSIONS) {
+    const fileName = `logo${ext}`;
+    if (keepFileName && fileName.toLowerCase() === keepFileName.toLowerCase()) {
+      continue;
+    }
+    const candidatePath = path.join(clientDir, fileName);
+    if (isPathInsideDir(candidatePath, clientDir) && unlinkFileSafe(candidatePath)) {
+      removed++;
+    }
+  }
+  return removed;
+}
+
+function resolveClientsWithDiskLogos(clients: StoredClient[]): StoredClient[] {
+  return clients.map((c) => {
+    const found = findClientLogoFileOnDisk(c);
+    if (found) {
+      const hasVersionedApiUrl =
+        typeof c.logoUrl === 'string' && c.logoUrl.startsWith(`/api/clients/${c.id}/logo`);
+      return {
+        ...c,
+        logoUrl: hasVersionedApiUrl
+          ? c.logoUrl
+          : `/api/clients/${c.id}/logo?v=${Math.round(found.mtimeMs)}`,
+      };
+    }
+    if (typeof c.logoUrl === 'string' && c.logoUrl.startsWith('/api/clients/')) {
+      const { logoUrl: _removed, ...rest } = c;
+      return rest;
+    }
+    return c;
+  });
+}
+
+function syncClientLogosToDisk(
+  incomingClients: StoredClient[],
+  previousClients: StoredClient[]
+): StoredClient[] {
+  const prevById = new Map<number, StoredClient>(previousClients.map((c) => [c.id, c]));
+
+  return incomingClients.map((client) => {
+    const prev = prevById.get(client.id);
+    const { clientFolder, clientDir } = ensureClientDirectoryOnDisk(client.code, client.name);
+
+    // If client folder changed (code or name renamed), migrate existing root logo file to new client folder root
+    if (prev) {
+      const prevFolder = buildClientFolderName(prev.code, prev.name);
+      if (prevFolder !== clientFolder) {
+        const prevLogo = findClientLogoFileOnDisk(prev);
+        const currentLogo = findClientLogoFileOnDisk(client);
+        if (prevLogo && !currentLogo) {
+          const destPath = path.join(clientDir, prevLogo.fileName);
+          if (isPathInsideDir(destPath, clientDir)) {
+            try {
+              fs.copyFileSync(prevLogo.filePath, destPath);
+              unlinkFileSafe(prevLogo.filePath);
+            } catch {
+              // non-blocking logo migration
+            }
+          }
+        }
+      }
+    }
+
+    const rawLogo = typeof client.logoUrl === 'string' ? client.logoUrl.trim() : '';
+
+    // If logo was explicitly cleared compared to previous state, remove logo files from client folder root
+    if (!rawLogo) {
+      if (prev?.logoUrl) {
+        removeClientLogoFilesInDir(clientDir);
+      }
+      const existingOnDisk = findClientLogoFileOnDisk(client);
+      if (existingOnDisk) {
+        return {
+          ...client,
+          logoUrl: `/api/clients/${client.id}/logo?v=${Math.round(existingOnDisk.mtimeMs)}`,
+        };
+      }
+      const { logoUrl: _empty, ...rest } = client;
+      return rest;
+    }
+
+    // Materialize legacy base64 data URL logos directly into storage/<clientFolder>/logo.<ext>
+    const dataUrlMatch = /^data:image\/(png|jpeg|jpg|webp|svg\+xml);base64,([A-Za-z0-9+/=\s]+)$/i.exec(rawLogo);
+    if (dataUrlMatch) {
+      const mimeSub = dataUrlMatch[1].toLowerCase();
+      const ext =
+        mimeSub === 'jpeg' || mimeSub === 'jpg'
+          ? '.jpg'
+          : mimeSub === 'webp'
+            ? '.webp'
+            : mimeSub === 'svg+xml'
+              ? '.svg'
+              : '.png';
+      const buf = Buffer.from(dataUrlMatch[2].replace(/\s+/g, ''), 'base64');
+      const maxSize = ext === '.svg' ? MAX_CLIENT_LOGO_SVG_BYTES : MAX_CLIENT_LOGO_RASTER_BYTES;
+      if (buf.length > 0 && buf.length <= maxSize && (ext !== '.svg' || isSvgBufferSafe(buf))) {
+        const targetFileName = `logo${ext}`;
+        const destPath = path.join(clientDir, targetFileName);
+        if (isPathInsideDir(destPath, clientDir)) {
+          fs.writeFileSync(destPath, buf);
+          removeClientLogoFilesInDir(clientDir, targetFileName);
+          return {
+            ...client,
+            logoUrl: `/api/clients/${client.id}/logo?v=${Date.now()}`,
+          };
+        }
+      }
+    }
+
+    return client;
+  });
+}
 
 function getAllStockpilePhotoCandidatePaths(item: ServerStockpilePhotoRecord): string[] {
   const storedName = item.storedFileName || item.fileName || '';
@@ -792,13 +1024,8 @@ function readRawStockpilePhotosIndex(): ServerStockpilePhotoRecord[] {
   if (!fs.existsSync(STOCKPILE_PHOTOS_INDEX_PATH)) {
     return [];
   }
-  try {
-    const raw = fs.readFileSync(STOCKPILE_PHOTOS_INDEX_PATH, 'utf-8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  const parsed = readJsonFileCached<unknown>(STOCKPILE_PHOTOS_INDEX_PATH, () => []);
+  return Array.isArray(parsed) ? (parsed as ServerStockpilePhotoRecord[]) : [];
 }
 
 function readStockpilePhotosIndex(): ServerStockpilePhotoRecord[] {
@@ -810,8 +1037,7 @@ function readStockpilePhotosIndex(): ServerStockpilePhotoRecord[] {
 }
 
 function writeStockpilePhotosIndex(items: ServerStockpilePhotoRecord[]): void {
-  ensureStorageDirectories();
-  fs.writeFileSync(STOCKPILE_PHOTOS_INDEX_PATH, JSON.stringify(items, null, 2), 'utf-8');
+  writeJsonFileAtomicSync(STOCKPILE_PHOTOS_INDEX_PATH, items);
 }
 
 function getAllFlightPhotoCandidatePaths(item: ServerFlightPhotoRecord): string[] {
@@ -840,13 +1066,8 @@ function readRawFlightPhotosIndex(): ServerFlightPhotoRecord[] {
   if (!fs.existsSync(FLIGHT_PHOTOS_INDEX_PATH)) {
     return [];
   }
-  try {
-    const raw = fs.readFileSync(FLIGHT_PHOTOS_INDEX_PATH, 'utf-8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  const parsed = readJsonFileCached<unknown>(FLIGHT_PHOTOS_INDEX_PATH, () => []);
+  return Array.isArray(parsed) ? (parsed as ServerFlightPhotoRecord[]) : [];
 }
 
 function readFlightPhotosIndex(): ServerFlightPhotoRecord[] {
@@ -858,8 +1079,7 @@ function readFlightPhotosIndex(): ServerFlightPhotoRecord[] {
 }
 
 function writeFlightPhotosIndex(items: ServerFlightPhotoRecord[]): void {
-  ensureStorageDirectories();
-  fs.writeFileSync(FLIGHT_PHOTOS_INDEX_PATH, JSON.stringify(items, null, 2), 'utf-8');
+  writeJsonFileAtomicSync(FLIGHT_PHOTOS_INDEX_PATH, items);
 }
 
 function getAllZonePhotoCandidatePaths(item: ServerZonePhotoRecord): string[] {
@@ -883,13 +1103,8 @@ function readRawZonePhotosIndex(): ServerZonePhotoRecord[] {
   if (!fs.existsSync(ZONE_PHOTOS_INDEX_PATH)) {
     return [];
   }
-  try {
-    const raw = fs.readFileSync(ZONE_PHOTOS_INDEX_PATH, 'utf-8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  const parsed = readJsonFileCached<unknown>(ZONE_PHOTOS_INDEX_PATH, () => []);
+  return Array.isArray(parsed) ? (parsed as ServerZonePhotoRecord[]) : [];
 }
 
 function readZonePhotosIndex(): ServerZonePhotoRecord[] {
@@ -901,8 +1116,7 @@ function readZonePhotosIndex(): ServerZonePhotoRecord[] {
 }
 
 function writeZonePhotosIndex(items: ServerZonePhotoRecord[]): void {
-  ensureStorageDirectories();
-  fs.writeFileSync(ZONE_PHOTOS_INDEX_PATH, JSON.stringify(items, null, 2), 'utf-8');
+  writeJsonFileAtomicSync(ZONE_PHOTOS_INDEX_PATH, items);
 }
 
 function getAllFlightDxfCandidatePaths(item: FlightDxfOverlay): string[] {
@@ -929,13 +1143,8 @@ function readRawFlightDxfIndex(): FlightDxfOverlay[] {
   if (!fs.existsSync(FLIGHT_DXF_INDEX_PATH)) {
     return [];
   }
-  try {
-    const raw = fs.readFileSync(FLIGHT_DXF_INDEX_PATH, 'utf-8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  const parsed = readJsonFileCached<unknown>(FLIGHT_DXF_INDEX_PATH, () => []);
+  return Array.isArray(parsed) ? (parsed as FlightDxfOverlay[]) : [];
 }
 
 function readFlightDxfIndex(): FlightDxfOverlay[] {
@@ -947,8 +1156,7 @@ function readFlightDxfIndex(): FlightDxfOverlay[] {
 }
 
 function writeFlightDxfIndex(items: FlightDxfOverlay[]): void {
-  ensureStorageDirectories();
-  fs.writeFileSync(FLIGHT_DXF_INDEX_PATH, JSON.stringify(items, null, 2), 'utf-8');
+  writeJsonFileAtomicSync(FLIGHT_DXF_INDEX_PATH, items);
 }
 
 function isProtectedStoragePath(targetPath: string): boolean {
@@ -956,6 +1164,7 @@ function isProtectedStoragePath(targetPath: string): boolean {
   const protectedPaths = new Set([
     path.resolve(STORAGE_DIR),
     path.resolve(TMP_UPLOAD_DIR),
+    path.resolve(SESSION_SECRET_FILE_PATH),
     path.resolve(DELIVERABLES_INDEX_PATH),
     path.resolve(LEGACY_DELIVERABLES_INDEX_PATH),
     path.resolve(STOCKPILE_PHOTOS_INDEX_PATH),
@@ -1193,16 +1402,194 @@ const uploadChunk = multer({
   },
 });
 
+const COMPRESSIBLE_CONTENT_TYPE_RE =
+  /^(?:text\/|application\/(?:json|javascript|ecmascript|xml|x-javascript|dxf|x-dxf)|image\/svg\+xml|model\/obj)/i;
+const COMPRESSIBLE_FILE_EXT_RE = /\.(?:obj|dxf|mtl|ply|pcd|xyz|pts|txt|csv|json|gltf|js|css|html|svg)(?:$|\?)/i;
+const SKIP_COMPRESSION_EXT_RE = /\.(?:png|jpe?g|webp|gif|woff2?|zip|gz|laz|las|tif|tiff|pdf|glb)(?:$|\?)/i;
+
+function isCompressibleResponse(req: Request, res: Response): boolean {
+  if (req.method === 'HEAD' || req.headers.range) return false;
+  const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  if (!/\bgzip\b/i.test(acceptEncoding)) return false;
+  if (res.statusCode === 204 || res.statusCode === 304 || res.statusCode < 200) return false;
+  if (res.getHeader('content-encoding') || res.getHeader('content-range')) return false;
+
+  const contentLengthHeader = res.getHeader('content-length');
+  if (contentLengthHeader !== undefined) {
+    const len = Number(contentLengthHeader);
+    if (Number.isFinite(len) && len < 1024) return false;
+  }
+
+  const contentType = String(res.getHeader('content-type') || '');
+  if (COMPRESSIBLE_CONTENT_TYPE_RE.test(contentType)) return true;
+
+  const reqPath = req.path || req.url || '';
+  if (SKIP_COMPRESSION_EXT_RE.test(reqPath)) return false;
+  const disp = String(res.getHeader('content-disposition') || '');
+  return COMPRESSIBLE_FILE_EXT_RE.test(reqPath) || COMPRESSIBLE_FILE_EXT_RE.test(disp);
+}
+
+function gzipCompressionMiddleware(req: Request, res: Response, next: NextFunction): void {
+  const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  if (req.method === 'HEAD' || req.headers.range || !/\bgzip\b/i.test(acceptEncoding)) {
+    next();
+    return;
+  }
+
+  const origWrite = res.write.bind(res) as (...args: unknown[]) => boolean;
+  const origEnd = res.end.bind(res) as (...args: unknown[]) => Response;
+
+  let decided = false;
+  let gzipStream: zlib.Gzip | null = null;
+
+  const decideCompression = (chunk?: unknown, encoding?: BufferEncoding, isSingleEnd?: boolean): boolean => {
+    if (decided) return gzipStream !== null;
+    decided = true;
+
+    if (!isCompressibleResponse(req, res)) {
+      return false;
+    }
+
+    // For single-chunk JSON/small text responses, avoid streaming small bodies < 1 KB
+    if (isSingleEnd) {
+      const byteLen =
+        chunk === undefined || chunk === null
+          ? 0
+          : Buffer.isBuffer(chunk)
+            ? chunk.length
+            : Buffer.byteLength(String(chunk), encoding);
+      if (byteLen < 1024) {
+        return false;
+      }
+    }
+
+    res.removeHeader('Content-Length');
+    res.setHeader('Content-Encoding', 'gzip');
+    const existingVary = res.getHeader('Vary');
+    if (!existingVary) {
+      res.setHeader('Vary', 'Accept-Encoding');
+    } else if (!String(existingVary).toLowerCase().includes('accept-encoding')) {
+      res.setHeader('Vary', `${existingVary}, Accept-Encoding`);
+    }
+
+    gzipStream = zlib.createGzip({ level: 6 });
+    gzipStream.on('data', (compressedChunk: Buffer) => {
+      origWrite(compressedChunk);
+    });
+    gzipStream.on('end', () => {
+      origEnd();
+    });
+    gzipStream.on('error', () => {
+      gzipStream = null;
+      if (!res.writableEnded) {
+        origEnd();
+      }
+    });
+    res.on('close', () => {
+      if (gzipStream && !gzipStream.destroyed) {
+        gzipStream.destroy();
+      }
+    });
+    return true;
+  };
+
+  res.write = ((chunk: unknown, encodingOrCb?: BufferEncoding | (() => void), cb?: () => void) => {
+    const enc = typeof encodingOrCb === 'string' ? encodingOrCb : undefined;
+    const callback = typeof encodingOrCb === 'function' ? encodingOrCb : cb;
+    if (!decided) {
+      decideCompression(chunk, enc, false);
+    }
+    if (!gzipStream) {
+      return origWrite(chunk, encodingOrCb, cb);
+    }
+    if (enc) {
+      return gzipStream.write(chunk, enc, callback);
+    }
+    return gzipStream.write(chunk, callback);
+  }) as typeof res.write;
+
+  res.end = ((chunk?: unknown, encodingOrCb?: BufferEncoding | (() => void), cb?: () => void) => {
+    const enc = typeof encodingOrCb === 'string' ? encodingOrCb : undefined;
+    const callback = typeof encodingOrCb === 'function' ? encodingOrCb : cb;
+    if (!decided) {
+      decideCompression(chunk, enc, true);
+    }
+    if (!gzipStream) {
+      return origEnd(chunk, encodingOrCb, cb);
+    }
+    if (callback) {
+      gzipStream.once('end', callback);
+    }
+    if (chunk !== undefined && chunk !== null) {
+      if (enc) {
+        gzipStream.end(chunk, enc);
+      } else {
+        gzipStream.end(chunk);
+      }
+    } else {
+      gzipStream.end();
+    }
+    return res;
+  }) as typeof res.end;
+
+  next();
+}
+
+// Sliding-window login brute-force protection
+interface LoginAttemptBucket {
+  failures: number;
+  windowStart: number;
+  blockedUntil: number;
+}
+const LOGIN_MAX_FAILURES = 10;
+const LOGIN_WINDOW_MS = 5 * 60 * 1000;
+const LOGIN_BLOCK_MS = 5 * 60 * 1000;
+const loginAttemptsByKey = new Map<string, LoginAttemptBucket>();
+
+const loginCleanupInterval = setInterval(() => {
+  const now = Date.now();
+  for (const [k, bucket] of loginAttemptsByKey.entries()) {
+    if (bucket.blockedUntil < now && now - bucket.windowStart > LOGIN_WINDOW_MS) {
+      loginAttemptsByKey.delete(k);
+    }
+  }
+}, 5 * 60 * 1000);
+if (typeof loginCleanupInterval.unref === 'function') {
+  loginCleanupInterval.unref();
+}
+
+function getClientIpKey(req: Request): string {
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) {
+    return xff.split(',')[0].trim();
+  }
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+function isHttpsRequest(req: Request): boolean {
+  const proto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  return req.secure || proto.includes('https');
+}
+
 async function startServer(): Promise<void> {
   const app = express();
+  app.disable('x-powered-by');
 
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+    next();
+  });
+
+  app.use(gzipCompressionMiddleware);
   app.use(express.json({ limit: '10mb' }));
 
   // Basic health check
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
       ok: true,
-      version: '5.50',
+      version: '5.52',
       filesRootDir: FILES_ROOT_DIR,
       storageDir: STORAGE_DIR,
       security: {
@@ -1222,23 +1609,49 @@ async function startServer(): Promise<void> {
         res.status(400).json({ error: 'Debes introducir usuario/email y contraseña.' });
         return;
       }
-      const users = readUsers();
+
       const clean = String(usernameOrEmail).trim().toLowerCase();
       const cleanPass = String(password).trim();
+      const attemptKey = `${getClientIpKey(req)}::${clean}`;
+      const now = Date.now();
+      const existingBucket = loginAttemptsByKey.get(attemptKey);
+      if (existingBucket && existingBucket.blockedUntil > now) {
+        const retryAfterSec = Math.max(1, Math.ceil((existingBucket.blockedUntil - now) / 1000));
+        res.setHeader('Retry-After', String(retryAfterSec));
+        res.status(429).json({
+          error: 'Demasiados intentos de inicio de sesión fallidos. Espera unos minutos antes de volver a intentarlo.',
+          code: 'RATE_LIMITED',
+        });
+        return;
+      }
 
-      const matched = users.find(
-        (u) =>
-          (u.email.toLowerCase() === clean || (u.username && u.username.toLowerCase() === clean)) &&
-          u.active !== false
-      );
+      const users = readUsers();
+      const matched = users.find((u) => {
+        if (u.active === false) return false;
+        const uName = typeof u.username === 'string' ? u.username.trim().toLowerCase() : '';
+        const uEmail = typeof u.email === 'string' ? u.email.trim().toLowerCase() : '';
+        return (Boolean(uName) && uName === clean) || (Boolean(uEmail) && uEmail === clean);
+      });
 
       if (!matched || !verifyPassword(matched, cleanPass)) {
+        const currentBucket =
+          existingBucket && now - existingBucket.windowStart <= LOGIN_WINDOW_MS
+            ? existingBucket
+            : { failures: 0, windowStart: now, blockedUntil: 0 };
+        currentBucket.failures += 1;
+        if (currentBucket.failures >= LOGIN_MAX_FAILURES) {
+          currentBucket.blockedUntil = now + LOGIN_BLOCK_MS;
+        }
+        loginAttemptsByKey.set(attemptKey, currentBucket);
+
         res.status(401).json({
           error: 'Credenciales incorrectas o cuenta desactivada.',
           code: 'INVALID_CREDENTIALS',
         });
         return;
       }
+
+      loginAttemptsByKey.delete(attemptKey);
 
       const clients = readClients();
       const client = matched.clientId ? clients.find((c) => c.id === matched.clientId) : undefined;
@@ -1249,10 +1662,14 @@ async function startServer(): Promise<void> {
 
       const token = generateSessionToken(matched, client);
 
+      const cookieAttrs = isHttpsRequest(req)
+        ? 'HttpOnly; SameSite=None; Secure; Partitioned'
+        : 'HttpOnly; SameSite=Lax';
+
       // Set HTTP-Only Cookie with 7 days validity
       res.setHeader(
         'Set-Cookie',
-        `ingeodron_session_token=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${7 * 24 * 3600}`
+        `ingeodron_session_token=${token}; Path=/; ${cookieAttrs}; Max-Age=${7 * 24 * 3600}`
       );
 
       // Return sanitized user (strip internal password hashes)
@@ -1270,10 +1687,13 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/auth/logout', (_req: Request, res: Response) => {
+  app.post('/api/auth/logout', (req: Request, res: Response) => {
+    const cookieAttrs = isHttpsRequest(req)
+      ? 'HttpOnly; SameSite=None; Secure; Partitioned'
+      : 'HttpOnly; SameSite=Lax';
     res.setHeader(
       'Set-Cookie',
-      'ingeodron_session_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0'
+      `ingeodron_session_token=; Path=/; ${cookieAttrs}; Max-Age=0`
     );
     res.json({ ok: true });
   });
@@ -1287,7 +1707,7 @@ async function startServer(): Promise<void> {
   app.get('/api/auth/login-directory', (_req: Request, res: Response) => {
     try {
       const users = readUsers().filter((u) => u.active !== false);
-      const clients = readClients();
+      const clients = resolveClientsWithDiskLogos(readClients());
 
       const sorted = [...users].sort((a, b) => {
         if (a.role === 'admin' && b.role !== 'admin') return -1;
@@ -1298,15 +1718,17 @@ async function startServer(): Promise<void> {
       const accounts = sorted.map((u) => {
         const isAdmin = u.role === 'admin';
         const client = u.clientId ? clients.find((c) => c.id === u.clientId) : undefined;
+        const cleanUsername = typeof u.username === 'string' ? u.username.trim() : '';
+        const cleanEmail = typeof u.email === 'string' ? u.email.trim() : '';
         return {
           id: `user-${u.id}`,
           isAdmin,
           clientId: isAdmin ? undefined : u.clientId,
           title: isAdmin
             ? u.displayName || 'Administración Técnica INGEODRON'
-            : client?.name || u.displayName || u.username || 'Cliente',
+            : client?.name || u.displayName || cleanUsername || cleanEmail || 'Cliente',
           subtitle: isAdmin ? 'Acceso global a clientes, usuarios y explotaciones' : '',
-          loginIdentifier: u.email || u.username || '',
+          loginIdentifier: cleanUsername || cleanEmail || '',
           logoUrl: !isAdmin ? client?.logoUrl : undefined,
         };
       });
@@ -1320,20 +1742,50 @@ async function startServer(): Promise<void> {
   // Admin user list sync
   app.post('/api/auth/sync-users', requireAuth, requireAdmin, (req: Request, res: Response) => {
     const bodyUsers = req.body?.users;
-    if (Array.isArray(bodyUsers)) {
-      writeUsers(bodyUsers);
-      res.json({ ok: true, count: bodyUsers.length });
+    if (!Array.isArray(bodyUsers)) {
+      res.status(400).json({ error: 'Formato de lista de usuarios inválido.' });
       return;
     }
-    res.status(400).json({ error: 'Formato de lista de usuarios inválido.' });
+
+    const seenUsernames = new Set<string>();
+    const seenEmails = new Set<string>();
+    for (const rawUser of bodyUsers as StoredUser[]) {
+      const cleanUsername = typeof rawUser?.username === 'string' ? rawUser.username.trim() : '';
+      const cleanEmail = typeof rawUser?.email === 'string' ? rawUser.email.trim() : '';
+      const effectiveUsername = cleanUsername || (cleanEmail ? cleanEmail.split('@')[0] : '');
+      if (!effectiveUsername) {
+        res.status(400).json({ error: 'Todos los usuarios deben tener un nombre de usuario válido.' });
+        return;
+      }
+      const lowerUsername = effectiveUsername.toLowerCase();
+      if (seenUsernames.has(lowerUsername)) {
+        res.status(400).json({ error: `El nombre de usuario "${effectiveUsername}" está duplicado.` });
+        return;
+      }
+      seenUsernames.add(lowerUsername);
+
+      if (cleanEmail) {
+        const lowerEmail = cleanEmail.toLowerCase();
+        if (seenEmails.has(lowerEmail)) {
+          res.status(400).json({ error: `El correo electrónico "${cleanEmail}" está duplicado.` });
+          return;
+        }
+        seenEmails.add(lowerEmail);
+      }
+    }
+
+    writeUsers(bodyUsers);
+    res.json({ ok: true, count: bodyUsers.length });
   });
 
   // Admin client list sync
   app.post('/api/auth/sync-clients', requireAuth, requireAdmin, (req: Request, res: Response) => {
     const bodyClients = req.body?.clients;
     if (Array.isArray(bodyClients)) {
-      writeClients(bodyClients);
-      res.json({ ok: true, count: bodyClients.length });
+      const prevClients = readClients();
+      const persistedClients = syncClientLogosToDisk(bodyClients, prevClients);
+      writeClients(persistedClients);
+      res.json({ ok: true, count: persistedClients.length });
       return;
     }
     res.status(400).json({ error: 'Formato de lista de clientes inválido.' });
@@ -1343,7 +1795,7 @@ async function startServer(): Promise<void> {
   app.get('/api/portal-data', requireAuth, (req: Request, res: Response) => {
     try {
       const authUser = (req as unknown as { authUser: AuthTokenPayload }).authUser;
-      const allClients = readClients();
+      const allClients = resolveClientsWithDiskLogos(readClients());
       const allUsers = readUsers().map((u) => {
         const { password: _p, passwordHash: _h, ...safeUser } = u;
         return safeUser;
@@ -1416,14 +1868,9 @@ async function startServer(): Promise<void> {
           res.status(400).json({ error: 'Formato de clientes inválido.' });
           return;
         }
-        writeClients(body.clients);
-        for (const c of body.clients) {
-          try {
-            ensureClientDirectoryOnDisk(c.code, c.name);
-          } catch {
-            // Non-blocking directory creation
-          }
-        }
+        const prevClients = readClients();
+        const persistedClients = syncClientLogosToDisk(body.clients, prevClients);
+        writeClients(persistedClients);
       }
 
       if (body.users !== undefined) {
@@ -1493,30 +1940,25 @@ async function startServer(): Promise<void> {
     if (!fs.existsSync(MATERIALS_FILE_PATH)) {
       return { byClient: {}, defaultList: null };
     }
-    try {
-      const raw = fs.readFileSync(MATERIALS_FILE_PATH, 'utf-8');
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        return { byClient: {}, defaultList: parsed };
-      }
-      if (parsed && typeof parsed === 'object') {
-        const obj = parsed as { byClient?: Record<string, unknown>; defaultList?: unknown };
-        const byClient: Record<string, unknown[]> = {};
-        if (obj.byClient && typeof obj.byClient === 'object' && !Array.isArray(obj.byClient)) {
-          for (const [k, val] of Object.entries(obj.byClient)) {
-            const cid = Number(k);
-            if (Number.isInteger(cid) && cid > 0 && Array.isArray(val)) {
-              byClient[String(cid)] = val;
-            }
+    const parsed = readJsonFileCached<unknown>(MATERIALS_FILE_PATH, () => null);
+    if (Array.isArray(parsed)) {
+      return { byClient: {}, defaultList: [...parsed] };
+    }
+    if (parsed && typeof parsed === 'object') {
+      const obj = parsed as { byClient?: Record<string, unknown>; defaultList?: unknown };
+      const byClient: Record<string, unknown[]> = {};
+      if (obj.byClient && typeof obj.byClient === 'object' && !Array.isArray(obj.byClient)) {
+        for (const [k, val] of Object.entries(obj.byClient)) {
+          const cid = Number(k);
+          if (Number.isInteger(cid) && cid > 0 && Array.isArray(val)) {
+            byClient[String(cid)] = val;
           }
         }
-        return {
-          byClient,
-          defaultList: Array.isArray(obj.defaultList) ? obj.defaultList : null,
-        };
       }
-    } catch {
-      // ignore corrupted materials.json
+      return {
+        byClient,
+        defaultList: Array.isArray(obj.defaultList) ? [...obj.defaultList] : null,
+      };
     }
     return { byClient: {}, defaultList: null };
   };
@@ -1525,8 +1967,7 @@ async function startServer(): Promise<void> {
     byClient: Record<string, unknown[]>;
     defaultList: unknown[] | null;
   }): void => {
-    ensureStorageDirectories();
-    fs.writeFileSync(MATERIALS_FILE_PATH, JSON.stringify(store, null, 2), 'utf-8');
+    writeJsonFileAtomicSync(MATERIALS_FILE_PATH, store);
   };
 
   app.get('/api/materials', requireAuth, (req: Request, res: Response) => {
@@ -1669,6 +2110,206 @@ async function startServer(): Promise<void> {
       const msg = err instanceof Error ? err.message : 'No se pudieron sincronizar las carpetas.';
       res.status(400).json({ error: msg });
     }
+  });
+
+  // --------------------------------------------------------------------------
+  // CLIENT LOGO STORAGE ENDPOINTS (Stored in root of storage/<clientFolder>/)
+  // --------------------------------------------------------------------------
+  app.post(
+    '/api/clients/:id/logo',
+    requireAuth,
+    requireAdmin,
+    (req: Request, res: Response, next: NextFunction) => {
+      upload.single('file')(req, res, (err: unknown) => {
+        if (!err) {
+          next();
+          return;
+        }
+        if (err instanceof multer.MulterError) {
+          if (err.code === 'LIMIT_FILE_SIZE') {
+            res.status(413).json({
+              error: 'El logo supera el límite máximo permitido.',
+              code: 'FILE_TOO_LARGE',
+            });
+            return;
+          }
+          res.status(400).json({
+            error: `Error al recibir el logo (${err.code}): ${err.message}`,
+            code: err.code,
+          });
+          return;
+        }
+        const msg = err instanceof Error ? err.message : 'Error procesando la imagen del logo.';
+        res.status(500).json({ error: msg, code: 'UPLOAD_MIDDLEWARE_ERROR' });
+      });
+    },
+    (req: Request, res: Response) => {
+      const clientId = Number(req.params.id);
+      const uploadedFile = req.file;
+
+      if (!Number.isInteger(clientId) || clientId <= 0) {
+        if (uploadedFile && fs.existsSync(uploadedFile.path)) fs.unlinkSync(uploadedFile.path);
+        res.status(400).json({ error: 'ID de cliente inválido.' });
+        return;
+      }
+
+      if (!uploadedFile) {
+        res.status(400).json({ error: 'Debes seleccionar una imagen de logo para subir.' });
+        return;
+      }
+
+      try {
+        const body = (req.body || {}) as Record<string, string | undefined>;
+        const originalName = sanitizeFileName(uploadedFile.originalname || `logo_${clientId}.png`);
+        const ext = path.extname(originalName).toLowerCase();
+
+        if (!ALLOWED_CLIENT_LOGO_EXTENSIONS.has(ext)) {
+          res.status(400).json({
+            error: `Formato "${ext || 'desconocido'}" no admitido. Solo se permiten imágenes PNG, JPG, JPEG, WebP o SVG.`,
+            code: 'FORBIDDEN_FILE_TYPE',
+          });
+          return;
+        }
+
+        const stat = fs.statSync(uploadedFile.path);
+        if (ext === '.svg' && stat.size > MAX_CLIENT_LOGO_SVG_BYTES) {
+          res.status(413).json({
+            error: 'El logo SVG supera los 300 KB permitidos.',
+            code: 'FILE_TOO_LARGE',
+          });
+          return;
+        }
+        if (ext !== '.svg' && stat.size > MAX_CLIENT_LOGO_RASTER_BYTES) {
+          res.status(413).json({
+            error: 'La imagen del logo supera el límite máximo de 5 MB.',
+            code: 'FILE_TOO_LARGE',
+          });
+          return;
+        }
+
+        if (ext === '.svg') {
+          const svgBuf = fs.readFileSync(uploadedFile.path);
+          if (!isSvgBufferSafe(svgBuf)) {
+            res.status(400).json({
+              error: 'El archivo SVG contiene scripts o atributos no permitidos.',
+              code: 'UNSAFE_SVG',
+            });
+            return;
+          }
+        }
+
+        const allClients = readClients();
+        const existingClient = allClients.find((c) => c.id === clientId);
+        const clientCode = (body.clientCode || existingClient?.code || `C${100 + clientId}`).trim();
+        const clientName = (body.clientName || existingClient?.name || 'Cliente General').trim();
+
+        const { clientFolder, clientDir } = ensureClientDirectoryOnDisk(
+          clientCode,
+          clientName
+        );
+
+        const targetFileName = `logo${ext}`;
+        const finalDestPath = path.join(clientDir, targetFileName);
+        if (!isPathInsideDir(finalDestPath, clientDir) || !isPathInsideDir(finalDestPath, STORAGE_DIR)) {
+          throw new Error('Ruta de archivo de logo no válida.');
+        }
+
+        moveFileSafe(uploadedFile.path, finalDestPath);
+        removeClientLogoFilesInDir(clientDir, targetFileName);
+
+        const version = Date.now();
+        const logoUrl = `/api/clients/${clientId}/logo?v=${version}`;
+        const relativePath = `storage/${clientFolder}/${targetFileName}`;
+
+        if (existingClient) {
+          const updatedClients = allClients.map((c) =>
+            c.id === clientId ? { ...c, logoUrl } : c
+          );
+          writeClients(updatedClients);
+        }
+
+        res.status(200).json({
+          ok: true,
+          clientId,
+          clientFolder,
+          fileName: targetFileName,
+          relativePath,
+          logoUrl,
+        });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Error guardando el logo del cliente.';
+        res.status(500).json({ error: msg });
+      } finally {
+        if (uploadedFile && fs.existsSync(uploadedFile.path)) {
+          try {
+            fs.unlinkSync(uploadedFile.path);
+          } catch {
+            // ignore temp cleanup failure
+          }
+        }
+      }
+    }
+  );
+
+  app.get('/api/clients/:id/logo', (req: Request, res: Response) => {
+    const clientId = Number(req.params.id);
+    if (!Number.isInteger(clientId) || clientId <= 0) {
+      res.status(400).json({ error: 'ID de cliente inválido.' });
+      return;
+    }
+
+    const client = readClients().find((c) => c.id === clientId);
+    if (!client) {
+      res.status(404).json({ error: 'Cliente no encontrado.' });
+      return;
+    }
+
+    const found = findClientLogoFileOnDisk(client);
+    if (!found || !isPathInsideDir(found.filePath, STORAGE_DIR) || !fs.existsSync(found.filePath)) {
+      res.status(404).json({ error: 'El cliente no tiene logo almacenado.' });
+      return;
+    }
+
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.setHeader(
+      'Cache-Control',
+      req.query.v ? 'public, max-age=3600' : 'no-cache'
+    );
+    res.sendFile(found.filePath);
+  });
+
+  app.delete('/api/clients/:id/logo', requireAuth, requireAdmin, (req: Request, res: Response) => {
+    const clientId = Number(req.params.id);
+    if (!Number.isInteger(clientId) || clientId <= 0) {
+      res.status(400).json({ error: 'ID de cliente inválido.' });
+      return;
+    }
+
+    const allClients = readClients();
+    const existingClient = allClients.find((c) => c.id === clientId);
+    const queryCode = typeof req.query.clientCode === 'string' ? req.query.clientCode : undefined;
+    const queryName = typeof req.query.clientName === 'string' ? req.query.clientName : undefined;
+    const clientCode = existingClient?.code || queryCode;
+    const clientName = existingClient?.name || queryName;
+
+    let removedCount = 0;
+    if (clientCode || clientName) {
+      const clientFolder = buildClientFolderName(clientCode, clientName);
+      const clientDir = path.join(STORAGE_DIR, clientFolder);
+      removedCount = removeClientLogoFilesInDir(clientDir);
+    }
+
+    if (existingClient && existingClient.logoUrl) {
+      const updatedClients = allClients.map((c) => {
+        if (c.id !== clientId) return c;
+        const { logoUrl: _removed, ...rest } = c;
+        return rest;
+      });
+      writeClients(updatedClients);
+    }
+
+    res.json({ ok: true, deleted: removedCount > 0, clientId });
   });
 
   // --------------------------------------------------------------------------
@@ -2033,6 +2674,7 @@ async function startServer(): Promise<void> {
 
   interface ChunkUploadSessionMeta extends ResolvedDeliverableUploadMeta {
     uploadId: string;
+    ownerId?: number;
     ownerEmail: string;
     ownerRole: 'admin' | 'client';
     totalSize: number;
@@ -2090,7 +2732,8 @@ async function startServer(): Promise<void> {
       const sessionMeta: ChunkUploadSessionMeta = {
         ...meta,
         uploadId,
-        ownerEmail: user.email,
+        ownerId: user.userId,
+        ownerEmail: user.email || user.username || `user_${user.userId}`,
         ownerRole: user.role,
         totalSize,
         totalChunks,
@@ -2163,7 +2806,12 @@ async function startServer(): Promise<void> {
         }
 
         const sessionMeta = JSON.parse(fs.readFileSync(metaPath, 'utf-8')) as ChunkUploadSessionMeta;
-        if (user.role !== 'admin' && sessionMeta.ownerEmail !== user.email) {
+        const userOwnerKey = user.email || user.username || `user_${user.userId}`;
+        const isChunkOwner =
+          sessionMeta.ownerId !== undefined
+            ? sessionMeta.ownerId === user.userId
+            : sessionMeta.ownerEmail === userOwnerKey;
+        if (user.role !== 'admin' && !isChunkOwner) {
           cleanupTemp();
           res.status(403).json({ error: 'No tienes permiso para escribir en esta subida.' });
           return;
@@ -2212,7 +2860,12 @@ async function startServer(): Promise<void> {
     let shouldCleanup = false;
     try {
       const sessionMeta = JSON.parse(fs.readFileSync(metaPath, 'utf-8')) as ChunkUploadSessionMeta;
-      if (user.role !== 'admin' && sessionMeta.ownerEmail !== user.email) {
+      const userOwnerKey = user.email || user.username || `user_${user.userId}`;
+      const isChunkOwner =
+        sessionMeta.ownerId !== undefined
+          ? sessionMeta.ownerId === user.userId
+          : sessionMeta.ownerEmail === userOwnerKey;
+      if (user.role !== 'admin' && !isChunkOwner) {
         res.status(403).json({ error: 'No tienes permiso para finalizar esta subida.' });
         return;
       }
@@ -2771,6 +3424,10 @@ async function startServer(): Promise<void> {
       return;
     }
 
+    res.setHeader(
+      'Cache-Control',
+      req.query.v ? 'private, max-age=3600' : 'private, max-age=60, must-revalidate'
+    );
     res.sendFile(filePath);
   });
 
@@ -3061,6 +3718,10 @@ async function startServer(): Promise<void> {
       return;
     }
 
+    res.setHeader(
+      'Cache-Control',
+      req.query.v ? 'private, max-age=3600' : 'private, max-age=60, must-revalidate'
+    );
     res.sendFile(filePath);
   });
 
@@ -3337,6 +3998,10 @@ async function startServer(): Promise<void> {
       return;
     }
 
+    res.setHeader(
+      'Cache-Control',
+      req.query.v ? 'private, max-age=3600' : 'private, max-age=60, must-revalidate'
+    );
     res.sendFile(filePath);
   });
 

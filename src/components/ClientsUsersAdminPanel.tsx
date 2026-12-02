@@ -30,6 +30,7 @@ import {
   Clock,
   Copy,
   Globe,
+  AlertCircle,
 } from 'lucide-react';
 import { AppUser, Client, Quarry, Zone, Survey, Stockpile, FlightZonePhoto } from '../types.ts';
 import { localDataStore } from '../utils/localDataStore.ts';
@@ -65,7 +66,14 @@ import { StockpilePhotoModal } from './StockpilePhotoModal.tsx';
 import { syncFlightPhotosOnSave } from '../utils/flightPhotoUtils.ts';
 import { deleteZonePhotoServer, uploadZonePhoto } from '../utils/zonePhotoUtils.ts';
 import {
+  deleteClientLogoServer,
+  uploadClientLogo,
+  validateClientLogoFile,
+} from '../utils/clientLogoUtils.ts';
+import {
+  formatStockpileZonesLabel,
   formatSurveyZonesLabel,
+  getStockpileZones,
   getSurveyZoneIds,
   getSurveyZones,
   surveyHasZone,
@@ -83,6 +91,17 @@ import {
   cleanupFlightStorage,
 } from '../utils/storageCleanup.ts';
 
+const DEFAULT_QUARRY_CRS = 'ETRS89 UTM Huso 30N (EPSG:25830)';
+const COMMON_CRS_OPTIONS = [
+  'ETRS89 UTM Huso 30N (EPSG:25830)',
+  'ETRS89 UTM Huso 29N (EPSG:25829)',
+  'ETRS89 UTM Huso 31N (EPSG:25831)',
+  'REGCAN95 UTM Huso 28N (EPSG:4083)',
+  'WGS84 / UTM Huso 30N (EPSG:32630)',
+  'WGS84 Geográfico (EPSG:4326)',
+  'ED50 UTM Huso 30N (EPSG:23030)',
+];
+
 interface ClientsUsersAdminPanelProps {
   clients: Client[];
   users: AppUser[];
@@ -96,6 +115,8 @@ interface ClientsUsersAdminPanelProps {
   activeHeaderQuarry?: Quarry | null;
   headerSelectedSurveys?: Survey[];
   isAllHeaderFlights?: boolean;
+  currentUserId?: number | null;
+  currentUsername?: string;
   currentUserEmail: string;
   onRefreshData: () => Promise<void>;
   onActivateClient?: (clientId: number) => void;
@@ -118,6 +139,8 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
   activeHeaderQuarry = null,
   headerSelectedSurveys = [],
   isAllHeaderFlights = true,
+  currentUserId = null,
+  currentUsername = '',
   currentUserEmail,
   onRefreshData,
   onActivateClient,
@@ -172,13 +195,18 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
     createQuarryAndUser: true,
     quarryName: '',
     quarryLocation: 'España',
+    quarryCrs: DEFAULT_QUARRY_CRS,
     zonesList: 'Planta de Machaqueo, Frente Principal',
     userPassword: '',
   });
+  const [pendingClientLogoFile, setPendingClientLogoFile] = useState<File | null>(null);
+  const [clientLogoPreviewUrl, setClientLogoPreviewUrl] = useState<string>('');
+  const [removeClientLogo, setRemoveClientLogo] = useState<boolean>(false);
 
   // User Modal state (Create or Edit)
   const [showUserModal, setShowUserModal] = useState<boolean>(false);
   const [showUserPass, setShowUserPass] = useState<boolean>(false);
+  const [userFormError, setUserFormError] = useState<string>('');
   const [userForm, setUserForm] = useState({
     id: 'new',
     displayName: '',
@@ -198,6 +226,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
     name: '',
     code: '',
     location: '',
+    crs: DEFAULT_QUARRY_CRS,
     status: 'active' as 'active' | 'in_restoration' | 'inactive',
   });
 
@@ -248,6 +277,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
   const [stockpileForm, setStockpileForm] = useState({
     id: 'new',
     surveyId: surveys[0]?.id || 1,
+    zoneId: 0,
     name: '',
     code: '',
     stockpileType: 'stockpile' as Stockpile['stockpileType'],
@@ -356,7 +386,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
     return (
       (u.displayName || '').toLowerCase().includes(q) ||
       (u.username || '').toLowerCase().includes(q) ||
-      u.email.toLowerCase().includes(q) ||
+      (u.email || '').toLowerCase().includes(q) ||
       (linkedClient?.name || '').toLowerCase().includes(q)
     );
   });
@@ -368,6 +398,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       item.name.toLowerCase().includes(q) ||
       item.code.toLowerCase().includes(q) ||
       item.location.toLowerCase().includes(q) ||
+      (item.crs || '').toLowerCase().includes(q) ||
       (linkedClient?.name || '').toLowerCase().includes(q)
     );
   });
@@ -407,7 +438,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
   const filteredStockpiles = headerScopedStockpiles.filter((st) => {
     if (!q) return true;
     const linkedSurvey = surveys.find((s) => s.id === st.surveyId);
-    const linkedZones = linkedSurvey ? getSurveyZones(linkedSurvey, zones) : [];
+    const linkedZones = getStockpileZones(st, linkedSurvey, zones);
     const linkedQuarries = quarries.filter((item) =>
       linkedZones.some((z) => z.quarryId === item.id)
     );
@@ -457,7 +488,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       case 'displayName':
         return u.displayName || u.username;
       case 'email':
-        return u.email;
+        return u.email || '';
       case 'password':
         return u.password ? 1 : 0;
       case 'role':
@@ -483,6 +514,8 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         return clients.find((c) => c.id === item.clientId)?.name || '';
       case 'location':
         return item.location;
+      case 'crs':
+        return item.crs || DEFAULT_QUARRY_CRS;
       case 'zonesCount':
         return zones.filter((z) => z.quarryId === item.id).length;
       default:
@@ -532,7 +565,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       case 'flight':
         return linkedSurvey?.flightCode || '';
       case 'zone':
-        return linkedSurvey ? formatSurveyZonesLabel(linkedSurvey, zones) : '';
+        return formatStockpileZonesLabel(st, linkedSurvey, zones);
       case 'material':
         return st.material;
       case 'density':
@@ -561,59 +594,52 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
   });
 
   // --- CLIENT HANDLERS ---
-  const processLogoFile = (file: File): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      if (!file.type.startsWith('image/')) {
-        reject(new Error('El archivo debe ser una imagen (PNG, JPG, WebP o SVG).'));
-        return;
+  const resetClientLogoDraft = () => {
+    setPendingClientLogoFile(null);
+    setRemoveClientLogo(false);
+    setClientLogoPreviewUrl((prev) => {
+      if (prev.startsWith('blob:')) {
+        URL.revokeObjectURL(prev);
       }
-      const reader = new FileReader();
-      reader.onerror = () => reject(new Error('No se pudo leer el archivo de imagen.'));
-      reader.onload = () => {
-        const rawDataUrl = String(reader.result || '');
-        if (file.type === 'image/svg+xml') {
-          if (file.size > 300 * 1024) {
-            reject(new Error('El logo SVG supera los 300 KB permitidos.'));
-            return;
-          }
-          resolve(rawDataUrl);
-          return;
-        }
-        const img = new Image();
-        img.onerror = () => reject(new Error('Formato de imagen no válido.'));
-        img.onload = () => {
-          const maxDim = 256;
-          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-          const w = Math.max(1, Math.round(img.width * scale));
-          const h = Math.max(1, Math.round(img.height * scale));
-          const canvas = document.createElement('canvas');
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            resolve(rawDataUrl);
-            return;
-          }
-          ctx.clearRect(0, 0, w, h);
-          ctx.drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL('image/png'));
-        };
-        img.src = rawDataUrl;
-      };
-      reader.readAsDataURL(file);
+      return '';
     });
+  };
+
+  const closeClientModal = () => {
+    resetClientLogoDraft();
+    setShowClientModal(false);
   };
 
   const handleClientLogoUpload = async (file: File | undefined, directClient?: Client) => {
     if (!file) return;
     try {
-      const dataUrl = await processLogoFile(file);
+      validateClientLogoFile(file);
       if (directClient) {
-        localDataStore.updateClient(directClient.id, { logoUrl: dataUrl });
-        onNotify('Logo Actualizado', `Logo de ${directClient.name} guardado correctamente.`);
+        const uploaded = await uploadClientLogo({
+          clientId: directClient.id,
+          file,
+          clientCode: directClient.code,
+          clientName: directClient.name,
+        });
+        localDataStore.updateClient(directClient.id, { logoUrl: uploaded.logoUrl });
+        await syncServerClients();
+        onNotify(
+          'Logo Actualizado',
+          uploaded.relativePath
+            ? `Logo de ${directClient.name} guardado en ${uploaded.relativePath}.`
+            : `Logo de ${directClient.name} guardado correctamente.`
+        );
         await onRefreshData();
       } else {
-        setClientForm((prev) => ({ ...prev, logoUrl: dataUrl }));
+        const objectUrl = URL.createObjectURL(file);
+        setPendingClientLogoFile(file);
+        setRemoveClientLogo(false);
+        setClientLogoPreviewUrl((prev) => {
+          if (prev.startsWith('blob:')) {
+            URL.revokeObjectURL(prev);
+          }
+          return objectUrl;
+        });
       }
     } catch (err: any) {
       onNotify('Error al Subir Logo', err.message || 'No se pudo procesar la imagen.');
@@ -623,6 +649,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
   const openCreateClient = () => {
     const nextCodeNum =
       clients.length > 0 ? Math.max(...clients.map((c) => 100 + c.id)) + 1 : 101;
+    resetClientLogoDraft();
     setClientForm({
       id: 'new',
       code: `C${nextCodeNum}`,
@@ -639,6 +666,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       createQuarryAndUser: true,
       quarryName: '',
       quarryLocation: 'España',
+      quarryCrs: DEFAULT_QUARRY_CRS,
       zonesList: 'Planta de Machaqueo, Frente Principal',
       userPassword: '',
     });
@@ -646,6 +674,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
   };
 
   const openEditClient = (c: Client) => {
+    resetClientLogoDraft();
     setClientForm({
       id: c.id.toString(),
       code: c.code || `C${100 + c.id}`,
@@ -662,6 +691,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       createQuarryAndUser: false,
       quarryName: '',
       quarryLocation: '',
+      quarryCrs: DEFAULT_QUARRY_CRS,
       zonesList: '',
       userPassword: '',
     });
@@ -749,88 +779,135 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
     e.preventDefault();
     const cleanCode = clientForm.code.trim();
     const cleanName = clientForm.name.trim();
-    if (clientForm.id === 'new') {
-      const createdClient = localDataStore.createClient({
-        code: cleanCode || undefined,
-        name: cleanName,
-        cif: clientForm.cif.trim(),
-        contactName: clientForm.contactName.trim(),
-        contactEmail: clientForm.contactEmail.trim(),
-        phone: clientForm.phone.trim(),
-        notes: clientForm.notes.trim(),
-        logoUrl: clientForm.logoUrl || undefined,
-        viewer3dEnabled: clientForm.viewer3dEnabled,
-        webViewerEnabled: clientForm.webViewerEnabled,
-        trialNoticeEnabled: clientForm.trialNoticeEnabled,
-      });
+    try {
+      if (clientForm.id === 'new') {
+        const createdClient = localDataStore.createClient({
+          code: cleanCode || undefined,
+          name: cleanName,
+          cif: clientForm.cif.trim(),
+          contactName: clientForm.contactName.trim(),
+          contactEmail: clientForm.contactEmail.trim(),
+          phone: clientForm.phone.trim(),
+          notes: clientForm.notes.trim(),
+          logoUrl: undefined,
+          viewer3dEnabled: clientForm.viewer3dEnabled,
+          webViewerEnabled: clientForm.webViewerEnabled,
+          trialNoticeEnabled: clientForm.trialNoticeEnabled,
+        });
 
-      await ensureServerClientFolder(createdClient.code, createdClient.name);
+        await ensureServerClientFolder(createdClient.code, createdClient.name);
 
-      if (clientForm.createQuarryAndUser) {
-        if (clientForm.quarryName.trim()) {
-          const createdQuarry = localDataStore.createQuarry({
+        if (pendingClientLogoFile) {
+          const uploaded = await uploadClientLogo({
             clientId: createdClient.id,
-            name: clientForm.quarryName.trim(),
-            code: `CAN-${Math.floor(100 + Math.random() * 900)}`,
-            location: clientForm.quarryLocation.trim() || 'España',
-            status: 'active',
+            file: pendingClientLogoFile,
+            clientCode: createdClient.code,
+            clientName: createdClient.name,
           });
-          const rawZones = clientForm.zonesList.split(',').map((s) => s.trim()).filter(Boolean);
-          for (const zName of rawZones) {
-            localDataStore.createZone({
-              quarryId: createdQuarry.id,
-              name: zName,
-              code: `ZON-${Math.floor(10 + Math.random() * 90)}`,
+          localDataStore.updateClient(createdClient.id, { logoUrl: uploaded.logoUrl });
+        }
+
+        if (clientForm.createQuarryAndUser) {
+          if (clientForm.quarryName.trim()) {
+            const createdQuarry = localDataStore.createQuarry({
+              clientId: createdClient.id,
+              name: clientForm.quarryName.trim(),
+              code: `CAN-${Math.floor(100 + Math.random() * 900)}`,
+              location: clientForm.quarryLocation.trim() || 'España',
+              crs: clientForm.quarryCrs.trim() || DEFAULT_QUARRY_CRS,
+              status: 'active',
+            });
+            const rawZones = clientForm.zonesList.split(',').map((s) => s.trim()).filter(Boolean);
+            for (const zName of rawZones) {
+              localDataStore.createZone({
+                quarryId: createdQuarry.id,
+                name: zName,
+                code: `ZON-${Math.floor(10 + Math.random() * 90)}`,
+              });
+            }
+          }
+          if (clientForm.userPassword.trim()) {
+            const contactEmailClean = clientForm.contactEmail.trim();
+            const rawBaseUsername =
+              (contactEmailClean.includes('@') ? contactEmailClean.split('@')[0] : contactEmailClean) ||
+              cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '') ||
+              `cliente${createdClient.id}`;
+            const existingUsers = localDataStore.getUsers();
+            let candidateUsername = rawBaseUsername.trim();
+            let suffix = 2;
+            while (
+              existingUsers.some(
+                (u) => (u.username || '').trim().toLowerCase() === candidateUsername.toLowerCase()
+              )
+            ) {
+              candidateUsername = `${rawBaseUsername.trim()}${suffix++}`;
+            }
+            localDataStore.createUser({
+              email: contactEmailClean,
+              username: candidateUsername,
+              password: clientForm.userPassword.trim(),
+              displayName: `${clientForm.contactName.trim() || candidateUsername} — ${cleanName}`,
+              role: 'client',
+              clientId: createdClient.id,
+              active: true,
             });
           }
         }
-        if (clientForm.userPassword.trim()) {
-          localDataStore.createUser({
-            email: clientForm.contactEmail.trim(),
-            username: clientForm.contactEmail.trim().split('@')[0],
-            password: clientForm.userPassword.trim(),
-            displayName: `${clientForm.contactName.trim()} — ${cleanName}`,
-            role: 'client',
-            clientId: createdClient.id,
-            active: true,
-          });
+
+        const folderName = buildClientFolderName(createdClient.code, createdClient.name);
+        onNotify('Cliente Registrado', `${createdClient.name} (${folderName}) dado de alta correctamente.`);
+        await syncServerClients();
+        if (clientForm.createQuarryAndUser && clientForm.userPassword.trim()) {
+          await syncServerUsers();
         }
+        closeClientModal();
+        await onRefreshData();
+        onActivateClient?.(createdClient.id);
+        return;
+      } else {
+        const clientId = parseInt(clientForm.id, 10);
+        const nextCode = cleanCode || `C${100 + clientId}`;
+        await ensureServerClientFolder(nextCode, cleanName);
+
+        let nextLogoUrl: string | undefined = removeClientLogo
+          ? undefined
+          : clientForm.logoUrl || undefined;
+
+        if (pendingClientLogoFile) {
+          const uploaded = await uploadClientLogo({
+            clientId,
+            file: pendingClientLogoFile,
+            clientCode: nextCode,
+            clientName: cleanName,
+          });
+          nextLogoUrl = uploaded.logoUrl;
+        } else if (removeClientLogo) {
+          await deleteClientLogoServer(clientId, nextCode, cleanName);
+          nextLogoUrl = undefined;
+        }
+
+        localDataStore.updateClient(clientId, {
+          code: nextCode,
+          name: cleanName,
+          cif: clientForm.cif.trim(),
+          contactName: clientForm.contactName.trim(),
+          contactEmail: clientForm.contactEmail.trim(),
+          phone: clientForm.phone.trim(),
+          notes: clientForm.notes.trim(),
+          logoUrl: nextLogoUrl,
+          viewer3dEnabled: clientForm.viewer3dEnabled,
+          webViewerEnabled: clientForm.webViewerEnabled,
+          trialNoticeEnabled: clientForm.trialNoticeEnabled,
+        });
+        onNotify('Cliente Actualizado', `Datos de ${cleanName} guardados.`);
       }
 
-      const folderName = buildClientFolderName(createdClient.code, createdClient.name);
-      onNotify('Cliente Registrado', `${createdClient.name} (${folderName}) dado de alta correctamente.`);
       await syncServerClients();
-      if (clientForm.createQuarryAndUser && clientForm.userPassword.trim()) {
-        await syncServerUsers();
-      }
-      setShowClientModal(false);
+      closeClientModal();
       await onRefreshData();
-      onActivateClient?.(createdClient.id);
-      return;
-    } else {
-      const clientId = parseInt(clientForm.id, 10);
-      const updated = localDataStore.updateClient(clientId, {
-        code: cleanCode || `C${100 + clientId}`,
-        name: cleanName,
-        cif: clientForm.cif.trim(),
-        contactName: clientForm.contactName.trim(),
-        contactEmail: clientForm.contactEmail.trim(),
-        phone: clientForm.phone.trim(),
-        notes: clientForm.notes.trim(),
-        logoUrl: clientForm.logoUrl || undefined,
-        viewer3dEnabled: clientForm.viewer3dEnabled,
-        webViewerEnabled: clientForm.webViewerEnabled,
-        trialNoticeEnabled: clientForm.trialNoticeEnabled,
-      });
-      if (updated) {
-        await ensureServerClientFolder(updated.code, updated.name);
-      }
-      onNotify('Cliente Actualizado', `Datos de ${cleanName} guardados.`);
+    } catch (err: any) {
+      onNotify('Error al Guardar Cliente', err?.message || 'No se pudo guardar el cliente o su logo.');
     }
-
-    await syncServerClients();
-    setShowClientModal(false);
-    await onRefreshData();
   };
 
   const handleDeleteClient = (c: Client) => {
@@ -879,6 +956,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
   // --- USER HANDLERS ---
   const openCreateUser = () => {
     setShowUserPass(false);
+    setUserFormError('');
     setUserForm({
       id: 'new',
       displayName: '',
@@ -894,11 +972,12 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
 
   const openEditUser = (u: AppUser) => {
     setShowUserPass(false);
+    setUserFormError('');
     setUserForm({
       id: u.id.toString(),
       displayName: u.displayName || '',
       username: u.username || '',
-      email: u.email,
+      email: u.email || '',
       password: '',
       role: u.role,
       clientId: u.clientId || clients[0]?.id || 1,
@@ -909,24 +988,61 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
 
   const handleSaveUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanEmail = userForm.email.trim();
-    const cleanUsername = userForm.username.trim() || cleanEmail.split('@')[0];
-    const cleanPassword = userForm.password.trim();
+    setUserFormError('');
 
-    if (userForm.id === 'new') {
+    const cleanUsername = userForm.username.trim();
+    const cleanEmail = userForm.email.trim();
+    const cleanPassword = userForm.password.trim();
+    const isNew = userForm.id === 'new';
+    const editingId = isNew ? null : parseInt(userForm.id, 10);
+
+    if (!cleanUsername) {
+      setUserFormError('El nombre de usuario es obligatorio.');
+      return;
+    }
+
+    if (isNew && !cleanPassword) {
+      setUserFormError('Introduce una contraseña para el nuevo usuario.');
+      return;
+    }
+
+    const existingUsers = localDataStore.getUsers();
+    const duplicateUsername = existingUsers.find(
+      (u) =>
+        u.id !== editingId &&
+        (u.username || '').trim().toLowerCase() === cleanUsername.toLowerCase()
+    );
+    if (duplicateUsername) {
+      setUserFormError(`El usuario "@${cleanUsername}" ya está registrado. Elige otro nombre de usuario.`);
+      return;
+    }
+
+    if (cleanEmail) {
+      const duplicateEmail = existingUsers.find(
+        (u) =>
+          u.id !== editingId &&
+          (u.email || '').trim().toLowerCase() === cleanEmail.toLowerCase()
+      );
+      if (duplicateEmail) {
+        setUserFormError(`El correo "${cleanEmail}" ya pertenece a otra cuenta.`);
+        return;
+      }
+    }
+
+    if (isNew) {
       const created = localDataStore.createUser({
         displayName: userForm.displayName.trim() || cleanUsername,
         username: cleanUsername,
         email: cleanEmail,
-        password: cleanPassword || 'ingeodron2026',
+        password: cleanPassword,
         role: userForm.role,
         clientId: userForm.role === 'admin' ? undefined : userForm.clientId,
         active: userForm.active,
       });
-      onNotify('Usuario Creado', `Acceso habilitado para ${created.email}.`);
-    } else {
-      const userId = parseInt(userForm.id, 10);
-      const updated = localDataStore.updateUser(userId, {
+      const label = created.email ? `${created.username} (${created.email})` : `@${created.username}`;
+      onNotify('Usuario Creado', `Acceso habilitado para ${label}.`);
+    } else if (editingId !== null) {
+      const updated = localDataStore.updateUser(editingId, {
         displayName: userForm.displayName.trim() || cleanUsername,
         username: cleanUsername,
         email: cleanEmail,
@@ -935,10 +1051,19 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         clientId: userForm.role === 'admin' ? undefined : userForm.clientId,
         active: userForm.active,
       });
-      if (updated && updated.email === currentUserEmail && onCurrentUserEdited) {
+      const isCurrentUser =
+        updated &&
+        ((currentUserId != null && updated.id === currentUserId) ||
+          (Boolean(currentUsername) &&
+            (updated.username || '').toLowerCase() === currentUsername.toLowerCase()) ||
+          (Boolean(currentUserEmail) &&
+            Boolean(updated.email) &&
+            (updated.email || '').toLowerCase() === currentUserEmail.toLowerCase()));
+      if (updated && isCurrentUser && onCurrentUserEdited) {
         onCurrentUserEdited(updated);
       }
-      onNotify('Usuario Actualizado', `Credenciales y perfil de ${cleanEmail} guardados.`);
+      const label = cleanEmail ? `${cleanUsername} (${cleanEmail})` : `@${cleanUsername}`;
+      onNotify('Usuario Actualizado', `Credenciales y perfil de ${label} guardados.`);
     }
 
     await syncServerUsers();
@@ -947,20 +1072,28 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
   };
 
   const handleDeleteUser = async (u: AppUser) => {
-    if (u.email.toLowerCase() === currentUserEmail.toLowerCase()) {
+    const isSelf =
+      (currentUserId != null && u.id === currentUserId) ||
+      (Boolean(currentUsername) &&
+        (u.username || '').toLowerCase() === currentUsername.toLowerCase()) ||
+      (Boolean(currentUserEmail) &&
+        Boolean(u.email) &&
+        (u.email || '').toLowerCase() === currentUserEmail.toLowerCase());
+    if (isSelf) {
       onNotify('Acción Bloqueada', 'No puedes eliminar tu propio usuario con sesión iniciada.');
       return;
     }
+    const targetLabel = u.displayName || (u.username ? `@${u.username}` : u.email || 'Usuario');
     setConfirmDialog({
       open: true,
       title: 'Eliminar Usuario',
-      message: `¿Seguro que deseas eliminar el usuario "${u.displayName || u.email}"?`,
+      message: `¿Seguro que deseas eliminar el usuario "${targetLabel}"?`,
       confirmLabel: 'Eliminar Usuario',
       onConfirm: async () => {
         setConfirmDialog((prev) => ({ ...prev, open: false }));
         localDataStore.deleteUser(u.id);
         await syncServerUsers();
-        onNotify('Usuario Eliminado', `Acceso de ${u.email} eliminado.`);
+        onNotify('Usuario Eliminado', `Acceso de ${u.username ? `@${u.username}` : u.email || targetLabel} eliminado.`);
         await onRefreshData();
       },
     });
@@ -978,6 +1111,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       name: '',
       code: '',
       location: '',
+      crs: DEFAULT_QUARRY_CRS,
       status: 'active',
     });
     setShowQuarryModal(true);
@@ -990,6 +1124,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       name: item.name,
       code: item.code,
       location: item.location,
+      crs: item.crs ?? DEFAULT_QUARRY_CRS,
       status: item.status,
     });
     setShowQuarryModal(true);
@@ -1009,6 +1144,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
           name: quarryForm.name.trim(),
           code: quarryForm.code.trim() || `CAN-${Math.floor(100 + Math.random() * 900)}`,
           location: quarryForm.location.trim() || 'España',
+          crs: quarryForm.crs.trim(),
           status: quarryForm.status,
         });
         const ownerName = clients.find((c) => c.id === Number(quarryForm.clientId))?.name;
@@ -1020,6 +1156,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
           name: quarryForm.name.trim(),
           code: quarryForm.code.trim(),
           location: quarryForm.location.trim(),
+          crs: quarryForm.crs.trim(),
           status: quarryForm.status,
         });
         onNotify('Explotación Actualizada', `Cambios guardados en ${quarryForm.name}.`);
@@ -1337,7 +1474,6 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         });
       } else {
         const fId = parseInt(flightForm.id, 10);
-        const childCount = stockpiles.filter((st) => st.surveyId === fId).length;
         savedSurvey = localDataStore.updateSurvey(fId, {
           zoneId: flightForm.zoneIds[0],
           zoneIds: flightForm.zoneIds,
@@ -1346,7 +1482,6 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
           notes: flightForm.notes.trim(),
           droneModel: flightForm.droneModel.trim(),
           operator: flightForm.operator.trim(),
-          ...(childCount <= 1 ? { fillVolumeM3: fill, cutVolumeM3: cut } : {}),
           webUrl: normalizedWebUrl ?? '',
         });
       }
@@ -1554,10 +1689,15 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       return;
     }
     const targetSurveyId = defaultSurveyId || selectableSurveys[0].id;
+    const targetSurvey =
+      selectableSurveys.find((s) => s.id === targetSurveyId) ||
+      surveys.find((s) => s.id === targetSurveyId);
+    const targetFlightZones = targetSurvey ? getSurveyZones(targetSurvey, zones) : [];
     clearPendingStockpilePhoto();
     setStockpileForm({
       id: 'new',
       surveyId: targetSurveyId,
+      zoneId: targetFlightZones[0]?.id || 0,
       name: '',
       code: `ACO-${targetSurveyId}-${Math.floor(10 + Math.random() * 90)}`,
       stockpileType: 'stockpile',
@@ -1581,9 +1721,18 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       25,
       Math.round(Math.max(Math.abs(st.fillVolumeM3 || 0), Math.abs(st.cutVolumeM3 || 0)) / 6.2)
     );
+    const parentSurvey = surveys.find((s) => s.id === st.surveyId);
+    const parentZones = parentSurvey ? getSurveyZones(parentSurvey, zones) : [];
+    const resolvedZoneId =
+      st.zoneId && st.zoneId > 0
+        ? st.zoneId
+        : parentZones.length === 1
+          ? parentZones[0].id
+          : 0;
     setStockpileForm({
       id: st.id.toString(),
       surveyId: st.surveyId,
+      zoneId: resolvedZoneId,
       name: st.name,
       code: st.code,
       stockpileType: st.stockpileType || 'stockpile',
@@ -1620,11 +1769,21 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         rawCostStr !== '' && Number.isFinite(parsedCostVal) && parsedCostVal >= 0
           ? Math.round(parsedCostVal * 100) / 100
           : undefined;
+      const targetSurveyId = Number(stockpileForm.surveyId);
+      const targetSurvey = surveys.find((s) => s.id === targetSurveyId);
+      const validFlightZones = targetSurvey ? getSurveyZones(targetSurvey, zones) : [];
+      const candidateZoneId = Number(stockpileForm.zoneId) || 0;
+      const resolvedZoneId =
+        candidateZoneId > 0 && validFlightZones.some((z) => z.id === candidateZoneId)
+          ? candidateZoneId
+          : validFlightZones.length === 1
+            ? validFlightZones[0].id
+            : undefined;
 
       if (stockpileForm.id === 'new') {
-        const targetSurveyId = Number(stockpileForm.surveyId);
         const created = localDataStore.createStockpile({
           surveyId: targetSurveyId,
+          ...(resolvedZoneId !== undefined ? { zoneId: resolvedZoneId } : {}),
           name: stockpileForm.name.trim(),
           code: stockpileForm.code.trim() || `ACO-${targetSurveyId}-${Math.floor(10 + Math.random() * 90)}`,
           stockpileType: stockpileForm.stockpileType,
@@ -1654,7 +1813,6 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         onNotify('Acopio Registrado', `Acopio "${stockpileForm.name.trim()}" añadido al vuelo.`);
       } else {
         const stId = parseInt(stockpileForm.id, 10);
-        const targetSurveyId = Number(stockpileForm.surveyId);
         const prevStockpile = stockpiles.find((s) => s.id === stId);
         let nextPhotoUrl: string | undefined = stockpileForm.photoUrl || undefined;
         let nextPhotoFileName: string | undefined = stockpileForm.photoFileName || undefined;
@@ -1678,6 +1836,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
 
         localDataStore.updateStockpile(stId, {
           surveyId: targetSurveyId,
+          zoneId: resolvedZoneId,
           name: stockpileForm.name.trim(),
           code: stockpileForm.code.trim(),
           stockpileType: stockpileForm.stockpileType,
@@ -2253,10 +2412,16 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                       <tr key={u.id} className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition">
                         <td className="px-2 py-2.5 md:p-2.5 lg:p-3 max-w-[175px] sm:max-w-none">
                           <div className="font-semibold text-white truncate">{u.displayName || u.username}</div>
-                          <div className="code-font text-[11px] md:text-xs text-gray-400 truncate">@{u.username || u.email.split('@')[0]}</div>
-                          <div className="md:hidden text-[10px] font-mono text-cyan-300 truncate mt-0.5">{u.email}</div>
+                          <div className="code-font text-[11px] md:text-xs text-gray-400 truncate">
+                            @{u.username || (u.email ? u.email.split('@')[0] : `user${u.id}`)}
+                          </div>
+                          {u.email && (
+                            <div className="md:hidden text-[10px] font-mono text-cyan-300 truncate mt-0.5">{u.email}</div>
+                          )}
                         </td>
-                        <td className="hidden md:table-cell p-2.5 lg:p-3 font-mono text-cyan-300">{u.email}</td>
+                        <td className="hidden md:table-cell p-2.5 lg:p-3 font-mono text-cyan-300">
+                          {u.email ? u.email : <span className="text-gray-500">—</span>}
+                        </td>
                         <td className="hidden md:table-cell p-2.5 lg:p-3 font-mono text-gray-400">{u.password ? '••••••••' : '—'}</td>
                         <td className="px-2 py-2.5 md:p-2.5 lg:p-3">
                           {u.role === 'admin' ? (
@@ -2348,6 +2513,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                     className="px-2 py-2.5 md:p-2.5 lg:p-3"
                   />
                   <SortableTh label="Ubicación" sortKey="location" sortState={tableSorts.quarries} onSort={(k) => handleTableSort('quarries', k)} className="hidden md:table-cell p-2.5 lg:p-3" />
+                  <SortableTh label="CRS" sortKey="crs" sortState={tableSorts.quarries} onSort={(k) => handleTableSort('quarries', k)} className="hidden lg:table-cell p-2.5 lg:p-3" />
                   <SortableTh label="Zonas" sortKey="zonesCount" sortState={tableSorts.quarries} onSort={(k) => handleTableSort('quarries', k)} align="center" className="hidden sm:table-cell px-2 py-2.5 md:p-2.5 lg:p-3" />
                   <th className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">Acciones</th>
                 </tr>
@@ -2355,7 +2521,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
               <tbody className="divide-y divide-gray-800/60">
                 {sortedQuarries.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="p-8 text-center text-gray-400">
+                    <td colSpan={7} className="p-8 text-center text-gray-400">
                       No hay explotaciones registradas para este cliente o criterio de búsqueda.
                     </td>
                   </tr>
@@ -2363,6 +2529,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                   sortedQuarries.map((item) => {
                     const client = clients.find((c) => c.id === item.clientId);
                     const qZones = zones.filter((z) => z.quarryId === item.id);
+                    const effectiveCrs = item.crs?.trim() || DEFAULT_QUARRY_CRS;
                     return (
                       <tr key={item.id} className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition">
                         <td className="hidden md:table-cell p-2.5 lg:p-3 whitespace-nowrap">
@@ -2375,12 +2542,21 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                           <div className="md:hidden text-[10px] font-mono text-cyan-400 mt-0.5">
                             {item.code} · {qZones.length} zona{qZones.length === 1 ? '' : 's'}
                           </div>
+                          <div className="lg:hidden text-[10px] text-emerald-300/90 mt-0.5 truncate max-w-[200px]" title={effectiveCrs}>
+                            {effectiveCrs}
+                          </div>
                         </td>
                         <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-gray-300 truncate max-w-[110px] sm:max-w-none">{client?.name || 'Sin cliente'}</td>
                         <td className="hidden md:table-cell p-2.5 lg:p-3 text-gray-400">
                           <span className="inline-flex items-center gap-1">
                             <MapPin className="w-3.5 h-3.5 text-blue-400" />
                             {item.location}
+                          </span>
+                        </td>
+                        <td className="hidden lg:table-cell p-2.5 lg:p-3 text-emerald-300/90">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-mono">
+                            <Globe className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            <span className="truncate max-w-[220px]" title={effectiveCrs}>{effectiveCrs}</span>
                           </span>
                         </td>
                         <td className="hidden sm:table-cell px-2 py-2.5 md:p-2.5 lg:p-3 text-center">
@@ -2902,7 +3078,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
               const groupsMap = new Map<string, AdminZoneGroup>();
               sortedStockpiles.forEach((st) => {
                 const linkedSurvey = surveys.find((s) => s.id === st.surveyId);
-                const linkedZones = linkedSurvey ? getSurveyZones(linkedSurvey, zones) : [];
+                const linkedZones = getStockpileZones(st, linkedSurvey, zones);
                 const sortedLinked = [...linkedZones].sort((a, b) =>
                   (a.code || a.name).localeCompare(b.code || b.name, 'es', { numeric: true })
                 );
@@ -3145,8 +3321,8 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
 
                           {group.items.map((st) => {
                             const linkedSurvey = surveys.find((s) => s.id === st.surveyId);
-                            const linkedZones = linkedSurvey ? getSurveyZones(linkedSurvey, zones) : [];
-                            const linkedZonesText = linkedSurvey ? formatSurveyZonesLabel(linkedSurvey, zones) : '';
+                            const linkedZones = getStockpileZones(st, linkedSurvey, zones);
+                            const linkedZonesText = formatStockpileZonesLabel(st, linkedSurvey, zones);
                             const linkedQuarries = Array.from(
                               new Set(
                                 linkedZones
@@ -3447,7 +3623,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
               </h3>
               <button
                 type="button"
-                onClick={() => setShowClientModal(false)}
+                onClick={closeClientModal}
                 className="text-gray-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -3456,54 +3632,68 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
 
             <form onSubmit={handleSaveClient} className="space-y-3 text-xs">
               {/* Client Logo Upload & Preview */}
-              <div className="bg-[#0b0f17]/80 border border-gray-800 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-12 h-12 rounded-xl bg-[#111827] border border-gray-700 flex items-center justify-center overflow-hidden shrink-0">
-                    {clientForm.logoUrl ? (
-                      <img
-                        src={clientForm.logoUrl}
-                        alt="Vista previa logo"
-                        className="w-full h-full object-contain p-1 bg-white/95"
-                      />
-                    ) : (
-                      <ImageIcon className="w-5 h-5 text-gray-500" />
-                    )}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="font-semibold text-white text-xs">Logo / Icono del Cliente</div>
-                    <p className="text-[11px] text-gray-400">
-                      PNG, JPG, WebP o SVG. Se mostrará en la cabecera, login y listado.
-                    </p>
-                  </div>
-                </div>
+              {(() => {
+                const effectiveModalLogo =
+                  clientLogoPreviewUrl || (!removeClientLogo ? clientForm.logoUrl : '');
+                return (
+                  <div className="bg-[#0b0f17]/80 border border-gray-800 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-12 h-12 rounded-xl bg-[#111827] border border-gray-700 flex items-center justify-center overflow-hidden shrink-0">
+                        {effectiveModalLogo ? (
+                          <img
+                            src={effectiveModalLogo}
+                            alt="Vista previa logo"
+                            className="w-full h-full object-contain p-1 bg-white/95"
+                          />
+                        ) : (
+                          <ImageIcon className="w-5 h-5 text-gray-500" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-semibold text-white text-xs">Logo / Icono del Cliente</div>
+                        <p className="text-[11px] text-gray-400">
+                          PNG, JPG, WebP o SVG. Se guarda en la raíz de la carpeta del cliente.
+                        </p>
+                      </div>
+                    </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <label className="px-2.5 py-1.5 bg-blue-600/20 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-500/40 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>{clientForm.logoUrl ? 'Cambiar' : 'Subir Logo'}</span>
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        e.target.value = '';
-                        handleClientLogoUpload(file);
-                      }}
-                    />
-                  </label>
-                  {clientForm.logoUrl && (
-                    <button
-                      type="button"
-                      onClick={() => setClientForm({ ...clientForm, logoUrl: '' })}
-                      className="px-2 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded-lg text-[11px] font-medium transition cursor-pointer"
-                      title="Quitar logo y usar icono por defecto"
-                    >
-                      Quitar
-                    </button>
-                  )}
-                </div>
-              </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <label className="px-2.5 py-1.5 bg-blue-600/20 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-500/40 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer">
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>{effectiveModalLogo ? 'Cambiar' : 'Subir Logo'}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            handleClientLogoUpload(file);
+                          }}
+                        />
+                      </label>
+                      {effectiveModalLogo && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPendingClientLogoFile(null);
+                            setRemoveClientLogo(true);
+                            setClientLogoPreviewUrl((prev) => {
+                              if (prev.startsWith('blob:')) URL.revokeObjectURL(prev);
+                              return '';
+                            });
+                            setClientForm({ ...clientForm, logoUrl: '' });
+                          }}
+                          className="px-2 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded-lg text-[11px] font-medium transition cursor-pointer"
+                          title="Quitar logo y usar icono por defecto"
+                        >
+                          Quitar
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -3689,6 +3879,22 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                         />
                       </div>
                       <div className="sm:col-span-2">
+                        <label className="block text-gray-400 mb-1">Sistema de Referencia (CRS):</label>
+                        <input
+                          type="text"
+                          list="client-quarry-crs-suggestions"
+                          value={clientForm.quarryCrs}
+                          onChange={(e) => setClientForm({ ...clientForm, quarryCrs: e.target.value })}
+                          placeholder="Ej. ETRS89 UTM Huso 30N (EPSG:25830)"
+                          className="w-full bg-[#111827] border border-gray-700 rounded-lg p-2 text-white font-mono"
+                        />
+                        <datalist id="client-quarry-crs-suggestions">
+                          {COMMON_CRS_OPTIONS.map((crsOption) => (
+                            <option key={crsOption} value={crsOption} />
+                          ))}
+                        </datalist>
+                      </div>
+                      <div className="sm:col-span-2">
                         <label className="block text-gray-400 mb-1">Zonas iniciales (separadas por comas):</label>
                         <input
                           type="text"
@@ -3705,7 +3911,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
               <div className="pt-3 flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowClientModal(false)}
+                  onClick={closeClientModal}
                   className="px-4 py-2 bg-gray-800 text-gray-300 rounded-lg cursor-pointer"
                 >
                   Cancelar
@@ -3741,6 +3947,16 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
             </div>
 
             <form onSubmit={handleSaveUser} className="space-y-3 text-xs">
+              {userFormError && (
+                <div
+                  role="alert"
+                  className="p-2.5 bg-red-950/70 border border-red-800 text-red-200 rounded-lg text-xs flex items-center gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+                  <span>{userFormError}</span>
+                </div>
+              )}
+
               <div>
                 <label className="block text-gray-300 font-medium mb-1">Nombre Completo / Etiqueta:</label>
                 <input
@@ -3760,19 +3976,24 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                     type="text"
                     required
                     value={userForm.username}
-                    onChange={(e) => setUserForm({ ...userForm, username: e.target.value })}
+                    onChange={(e) => {
+                      setUserForm({ ...userForm, username: e.target.value });
+                      if (userFormError) setUserFormError('');
+                    }}
                     placeholder="eramos"
                     className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white font-mono"
                   />
                 </div>
                 <div>
-                  <label className="block text-gray-300 font-medium mb-1">Email de Login:</label>
+                  <label className="block text-gray-300 font-medium mb-1">Correo electrónico (opcional):</label>
                   <input
                     type="email"
-                    required
                     value={userForm.email}
-                    onChange={(e) => setUserForm({ ...userForm, email: e.target.value })}
-                    placeholder="usuario@empresa.es"
+                    onChange={(e) => {
+                      setUserForm({ ...userForm, email: e.target.value });
+                      if (userFormError) setUserFormError('');
+                    }}
+                    placeholder="usuario@empresa.es (opcional)"
                     className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white"
                   />
                 </div>
@@ -3938,6 +4159,28 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                   placeholder="Municipio - Provincia"
                   className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white"
                 />
+              </div>
+
+              <div>
+                <label className="block text-gray-300 font-medium mb-1">
+                  Sistema de Referencia (CRS):
+                </label>
+                <input
+                  type="text"
+                  list="quarry-crs-suggestions"
+                  value={quarryForm.crs}
+                  onChange={(e) => setQuarryForm({ ...quarryForm, crs: e.target.value })}
+                  placeholder="Ej. ETRS89 UTM Huso 30N (EPSG:25830)"
+                  className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white font-mono"
+                />
+                <datalist id="quarry-crs-suggestions">
+                  {COMMON_CRS_OPTIONS.map((crsOption) => (
+                    <option key={crsOption} value={crsOption} />
+                  ))}
+                </datalist>
+                <p className="text-[11px] text-gray-400 mt-1">
+                  Puedes elegir uno estándar de la lista o introducir cualquier código EPSG / CRS personalizado.
+                </p>
               </div>
 
               <div className="pt-3 flex justify-end gap-2">
@@ -4220,51 +4463,6 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                 onError={(title, message) => onNotify(title, message)}
               />
 
-              {flightForm.id !== 'new' && (() => {
-                const editingFlightId = parseInt(flightForm.id, 10);
-                const childCount = stockpiles.filter((st) => st.surveyId === editingFlightId).length;
-                const isMultiStockpile = childCount > 1;
-                return (
-                  <>
-                    {isMultiStockpile && (
-                      <div className="bg-indigo-950/30 border border-indigo-500/30 rounded-lg p-2 text-[11px] text-indigo-300">
-                        Este vuelo agrupa <strong>{childCount} acopios</strong>. Edita cada acopio individualmente en la pestaña Acopios para modificar su cubicación.
-                      </div>
-                    )}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-gray-300 font-medium mb-1">Relleno (+m³):</label>
-                        <input
-                          type="number"
-                          step="0.1"
-                          required
-                          disabled={isMultiStockpile}
-                          value={flightForm.fillVolumeM3}
-                          onChange={(e) =>
-                            setFlightForm({ ...flightForm, fillVolumeM3: parseFloat(e.target.value) || 0 })
-                          }
-                          className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-emerald-400 font-mono disabled:opacity-60"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-gray-300 font-medium mb-1">Desmonte (-m³):</label>
-                        <input
-                          type="number"
-                          step="0.1"
-                          required
-                          disabled={isMultiStockpile}
-                          value={flightForm.cutVolumeM3}
-                          onChange={(e) =>
-                            setFlightForm({ ...flightForm, cutVolumeM3: parseFloat(e.target.value) || 0 })
-                          }
-                          className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-red-400 font-mono disabled:opacity-60"
-                        />
-                      </div>
-                    </div>
-                  </>
-                );
-              })()}
-
               <div className="pt-3 flex justify-end gap-2">
                 <button
                   type="button"
@@ -4318,7 +4516,18 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                 <select
                   required
                   value={stockpileForm.surveyId}
-                  onChange={(e) => setStockpileForm({ ...stockpileForm, surveyId: parseInt(e.target.value, 10) })}
+                  onChange={(e) => {
+                    const nextSurveyId = parseInt(e.target.value, 10);
+                    const nextSurvey = surveys.find((s) => s.id === nextSurveyId);
+                    const nextZones = nextSurvey ? getSurveyZones(nextSurvey, zones) : [];
+                    setStockpileForm({
+                      ...stockpileForm,
+                      surveyId: nextSurveyId,
+                      zoneId: nextZones.some((z) => z.id === stockpileForm.zoneId)
+                        ? stockpileForm.zoneId
+                        : nextZones[0]?.id || 0,
+                    });
+                  }}
                   className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white cursor-pointer"
                 >
                   {(quarryScopedSurveys.length > 0 ? quarryScopedSurveys : headerScopedSurveys).map((s) => {
@@ -4334,6 +4543,54 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                   Cada vuelo puede contener uno o varios acopios. El total del vuelo se recalcula automáticamente.
                 </p>
               </div>
+
+              {(() => {
+                const selectedSurveyForModal = surveys.find(
+                  (s) => s.id === stockpileForm.surveyId
+                );
+                const modalFlightZones = selectedSurveyForModal
+                  ? getSurveyZones(selectedSurveyForModal, zones)
+                  : [];
+                const effectiveZoneValue =
+                  modalFlightZones.length === 1
+                    ? modalFlightZones[0].id
+                    : modalFlightZones.some((z) => z.id === stockpileForm.zoneId)
+                      ? stockpileForm.zoneId
+                      : 0;
+                return (
+                  <div>
+                    <label className="block text-gray-300 font-medium mb-1">
+                      Zona Asignada (según vuelo):
+                    </label>
+                    <select
+                      disabled={modalFlightZones.length === 0}
+                      value={effectiveZoneValue}
+                      onChange={(e) =>
+                        setStockpileForm({
+                          ...stockpileForm,
+                          zoneId: parseInt(e.target.value, 10) || 0,
+                        })
+                      }
+                      className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white cursor-pointer disabled:opacity-60"
+                    >
+                      {modalFlightZones.length === 0 ? (
+                        <option value={0}>Sin zonas asociadas a este vuelo</option>
+                      ) : (
+                        <>
+                          {modalFlightZones.length > 1 && effectiveZoneValue === 0 && (
+                            <option value={0}>Todas las zonas del vuelo</option>
+                          )}
+                          {modalFlightZones.map((z) => (
+                            <option key={z.id} value={z.id}>
+                              {z.name} ({z.code})
+                            </option>
+                          ))}
+                        </>
+                      )}
+                    </select>
+                  </div>
+                );
+              })()}
 
               <div>
                 <label className="block text-gray-300 font-medium mb-1">Nombre del Acopio:</label>

@@ -6,7 +6,11 @@
     "cif": "B-91823746",
     "contactName": "Carlos M. Morales (Jefe de Explotación)",
     "contactEmail": "cmorales@aridosdelsur.es",
-    "viewer3dEnabled": true
+    "phone": "+34 954 123 456",
+    "notes": "Contrato de control fotogramétrico mensual y cubicación con dron.",
+    "viewer3dEnabled": true,
+    "webViewerEnabled": true,
+    "createdAt": "2026-01-15T08:00:00.000Z"
   },
   {
     "id": 2,
@@ -15,7 +19,11 @@
     "cif": "B-28941029",
     "contactName": "Elena Ramos (Directora Técnica)",
     "contactEmail": "eramos@gravasmadrid.es",
-    "viewer3dEnabled": false
+    "phone": "+34 918 765 432",
+    "notes": "Control volumétrico bimensual de pilas de machaqueo.",
+    "viewer3dEnabled": false,
+    "webViewerEnabled": false,
+    "createdAt": "2026-03-10T09:30:00.000Z"
   },
   {
     "id": 3,
@@ -24,6 +32,10 @@
     "cif": "A-03194821",
     "contactName": "Francisco Vidal",
     "contactEmail": "f.vidal@mineriaridos.es",
-    "viewer3dEnabled": false
+    "phone": "+34 965 998 877",
+    "notes": "Explotación a cielo abierto con frentes escalonados.",
+    "viewer3dEnabled": false,
+    "webViewerEnabled": false,
+    "createdAt": "2026-04-22T10:15:00.000Z"
   }
 ]

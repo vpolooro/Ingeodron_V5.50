@@ -2,7 +2,12 @@ import * as XLSX from 'xlsx-js-style';
 import { Client, Quarry, Zone, Survey, Stockpile } from '../types.ts';
 import { formatDateEu } from './dateUtils.ts';
 import { formatEsNumber } from './numberFormat.ts';
-import { formatSurveyZonesLabel, getSurveyZones, surveyHasZone } from './surveyZones.ts';
+import {
+  formatSurveyZonesLabel,
+  getStockpileZones,
+  getSurveyZones,
+  surveyHasZone,
+} from './surveyZones.ts';
 
 interface ExcelCellStyle {
   font?: Record<string, unknown>;
@@ -175,7 +180,7 @@ export function exportQuarryToExcel(
     ['Nombre Cantera:', quarry?.name || 'Sin explotación asignada'],
     ['Código Explotación:', quarry?.code || 'N/D'],
     ['Localización:', quarry?.location || 'N/D'],
-    ['Sistema de Referencia (CRS):', 'ETRS89 UTM Huso 30N (EPSG:25830)'],
+    ['Sistema de Referencia (CRS):', quarry?.crs?.trim() || 'ETRS89 UTM Huso 30N (EPSG:25830)'],
     ['', ''],
     ['BALANCE GENERAL DE VOLÚMENES Y ACOPIOS', ''],
     ['Total Volumen Relleno (+ Acopio):', `${formatEsNumber(totalFill)} m³`],
@@ -279,7 +284,7 @@ export function exportQuarryToExcel(
     scopedStockpiles.length > 0
       ? scopedStockpiles.map((st) => {
           const s = surveys.find((item) => item.id === st.surveyId);
-          const sZones = s ? getSurveyZones(s, zones) : [];
+          const sZones = getStockpileZones(st, s, zones);
           const zonesLabel =
             sZones.length > 0
               ? sZones.map((z) => `${z.name} (${z.code})`).join(', ')

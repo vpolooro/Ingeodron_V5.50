@@ -31,7 +31,7 @@ const INITIAL_USERS: AppUser[] = [
     uid: 'user_admin_01',
     username: 'admin',
     email: 'admin@ingeodron.es',
-    password: 'admin123',
+    password: 'polo',
     displayName: 'Administrador Técnico INGEODRON',
     role: 'admin',
     active: true,
@@ -42,7 +42,7 @@ const INITIAL_USERS: AppUser[] = [
     uid: 'user_client_01',
     username: 'cmorales',
     email: 'cmorales@aridosdelsur.es',
-    password: 'aridos2026',
+    password: 'polo',
     displayName: 'Carlos M. Morales — Áridos del Sur',
     role: 'client',
     clientId: 1,
@@ -54,7 +54,7 @@ const INITIAL_USERS: AppUser[] = [
     uid: 'user_client_02',
     username: 'eramos',
     email: 'eramos@gravasmadrid.es',
-    password: 'jarama2026',
+    password: 'polo',
     displayName: 'Elena Ramos — Gravas Madrid',
     role: 'client',
     clientId: 2,
@@ -66,7 +66,7 @@ const INITIAL_USERS: AppUser[] = [
     uid: 'user_client_03',
     username: 'fvidal',
     email: 'f.vidal@mineriaridos.es',
-    password: 'levante2026',
+    password: 'polo',
     displayName: 'Francisco Vidal — Minería Levante',
     role: 'client',
     clientId: 3,
@@ -92,12 +92,34 @@ let syncDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingSyncPromise: Promise<boolean> | null = null;
 let onSyncHook: (() => void) | null = null;
 
-// Helper to safely read from localStorage
+// In-memory cache to avoid repeated synchronous localStorage.getItem + JSON.parse reads
+const memoryStorageCache = new Map<string, unknown>();
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (ev) => {
+    if (ev.key === null) {
+      memoryStorageCache.clear();
+    } else {
+      memoryStorageCache.delete(ev.key);
+    }
+  });
+}
+
+function cloneCachedValue<T>(value: T): T {
+  return Array.isArray(value) ? ([...value] as unknown as T) : value;
+}
+
+// Helper to safely read from memory cache or localStorage
 function readStorage<T>(key: string, defaultValue: T): T {
+  if (memoryStorageCache.has(key)) {
+    return cloneCachedValue(memoryStorageCache.get(key) as T);
+  }
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return defaultValue;
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw) as T;
+    memoryStorageCache.set(key, cloneCachedValue(parsed));
+    return cloneCachedValue(parsed);
   } catch {
     return defaultValue;
   }
@@ -105,6 +127,7 @@ function readStorage<T>(key: string, defaultValue: T): T {
 
 // Helper to safely write to localStorage and schedule server persistence when admin is active
 function writeStorage<T>(key: string, value: T): void {
+  memoryStorageCache.set(key, cloneCachedValue(value));
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch (e) {
@@ -192,12 +215,14 @@ class LocalDataStore {
     suppressServerSync = true;
     try {
       for (const key of SYNCABLE_KEYS) {
+        memoryStorageCache.delete(key);
         try {
           localStorage.removeItem(key);
         } catch {
           // ignore
         }
       }
+      memoryStorageCache.delete(STORAGE_KEY_DELIVERABLES);
       try {
         localStorage.removeItem(STORAGE_KEY_DELIVERABLES);
       } catch {
@@ -339,6 +364,7 @@ class LocalDataStore {
       name: data.name || 'Nueva Explotación',
       code: data.code || `CAN-${newId}`,
       location: data.location || 'España',
+      crs: data.crs !== undefined ? data.crs.trim() : 'ETRS89 UTM Huso 30N (EPSG:25830)',
       status: data.status || 'active',
       createdAt: new Date().toISOString(),
     };
@@ -362,7 +388,12 @@ class LocalDataStore {
       nextClientId = candidateClientId;
     }
 
-    quarries[idx] = { ...quarries[idx], ...data, clientId: nextClientId };
+    const normalizedPatch: Partial<Quarry> = {
+      ...data,
+      ...(data.crs !== undefined ? { crs: data.crs.trim() } : {}),
+    };
+
+    quarries[idx] = { ...quarries[idx], ...normalizedPatch, clientId: nextClientId };
     writeStorage(STORAGE_KEY_QUARRIES, quarries);
     return quarries[idx];
   }
@@ -483,6 +514,20 @@ class LocalDataStore {
     ).length;
 
     exclusiveSurveys.forEach((s) => this.deleteSurvey(s.id));
+
+    const remainingStockpiles = this.getStockpiles();
+    let clearedZoneRef = false;
+    const cleanedStockpiles = remainingStockpiles.map((st) => {
+      if (st.zoneId === id) {
+        clearedZoneRef = true;
+        const { zoneId: _removedZoneId, ...rest } = st;
+        return rest;
+      }
+      return st;
+    });
+    if (clearedZoneRef) {
+      writeStorage(STORAGE_KEY_STOCKPILES, cleanedStockpiles);
+    }
 
     const zones = this.getZones().filter((z) => z.id !== id);
     writeStorage(STORAGE_KEY_ZONES, zones);
@@ -863,13 +908,19 @@ class LocalDataStore {
         ? Math.round(data.costPerTonEur * 100) / 100
         : undefined;
 
+    const normalizedZoneId =
+      data.zoneId !== undefined && Number.isInteger(Number(data.zoneId)) && Number(data.zoneId) > 0
+        ? Number(data.zoneId)
+        : undefined;
+
     const stockpile: Stockpile = {
       id: newId,
       surveyId: ownerSurveyId,
+      ...(normalizedZoneId !== undefined ? { zoneId: normalizedZoneId } : {}),
       name: data.name || `Acopio #${newId}`,
       code: data.code || `ACO-${ownerSurveyId}-${newId}`,
       stockpileType: data.stockpileType || 'stockpile',
-      material: data.material || 'Grava 20/40',
+      material: data.material || 'Sin asignar',
       densityTonM3: density,
       baseElevationM: Number(data.baseElevationM ?? 115.0),
       areaM2:
@@ -933,6 +984,13 @@ class LocalDataStore {
           : undefined
         : current.costPerTonEur;
 
+    const nextZoneId =
+      'zoneId' in data
+        ? Number.isInteger(Number(data.zoneId)) && Number(data.zoneId) > 0
+          ? Number(data.zoneId)
+          : undefined
+        : current.zoneId;
+
     const updatedRecord: Stockpile = {
       ...current,
       ...data,
@@ -944,6 +1002,11 @@ class LocalDataStore {
       netVolumeM3: nextNet,
       tonnageEst: nextTonnage,
     };
+    if (nextZoneId !== undefined) {
+      updatedRecord.zoneId = nextZoneId;
+    } else {
+      delete updatedRecord.zoneId;
+    }
     if (nextCostPerTonEur !== undefined) {
       updatedRecord.costPerTonEur = nextCostPerTonEur;
     } else {
@@ -1061,28 +1124,37 @@ class LocalDataStore {
 
     let nextId = stockpiles.length > 0 ? Math.max(...stockpiles.map((st) => st.id)) + 1 : 1;
     const nowIso = new Date().toISOString();
-    const copied: Stockpile[] = selectedSources.map((st) => ({
-      id: nextId++,
-      surveyId: targetSurvey.id,
-      name: st.name,
-      code: st.code,
-      stockpileType: st.stockpileType || 'stockpile',
-      material: st.material || 'Grava 20/40',
-      densityTonM3: Math.max(0.1, Number(st.densityTonM3 ?? 1.68)),
-      baseElevationM: Number(st.baseElevationM ?? 115.0),
-      areaM2: 0,
-      cutVolumeM3: 0,
-      fillVolumeM3: 0,
-      netVolumeM3: 0,
-      tonnageEst: 0,
-      ...(typeof st.costPerTonEur === 'number' &&
-      Number.isFinite(st.costPerTonEur) &&
-      st.costPerTonEur >= 0
-        ? { costPerTonEur: Math.round(st.costPerTonEur * 100) / 100 }
-        : {}),
-      notes: st.notes,
-      createdAt: nowIso,
-    }));
+    const copied: Stockpile[] = selectedSources.map((st) => {
+      const copiedZoneId =
+        params.zoneId !== undefined && Number.isInteger(Number(params.zoneId)) && Number(params.zoneId) > 0
+          ? Number(params.zoneId)
+          : st.zoneId && targetZoneIds.includes(st.zoneId)
+            ? st.zoneId
+            : undefined;
+      return {
+        id: nextId++,
+        surveyId: targetSurvey.id,
+        ...(copiedZoneId !== undefined ? { zoneId: copiedZoneId } : {}),
+        name: st.name,
+        code: st.code,
+        stockpileType: st.stockpileType || 'stockpile',
+        material: st.material || 'Sin asignar',
+        densityTonM3: Math.max(0.1, Number(st.densityTonM3 ?? 1.68)),
+        baseElevationM: Number(st.baseElevationM ?? 115.0),
+        areaM2: 0,
+        cutVolumeM3: 0,
+        fillVolumeM3: 0,
+        netVolumeM3: 0,
+        tonnageEst: 0,
+        ...(typeof st.costPerTonEur === 'number' &&
+        Number.isFinite(st.costPerTonEur) &&
+        st.costPerTonEur >= 0
+          ? { costPerTonEur: Math.round(st.costPerTonEur * 100) / 100 }
+          : {}),
+        notes: st.notes,
+        createdAt: nowIso,
+      };
+    });
 
     const updatedStockpiles = [...stockpiles, ...copied];
     writeStorage(STORAGE_KEY_STOCKPILES, updatedStockpiles);
@@ -1108,15 +1180,16 @@ class LocalDataStore {
   createUser(data: Partial<AppUser>): AppUser {
     const users = this.getUsers();
     const newId = users.length > 0 ? Math.max(...users.map((u) => u.id)) + 1 : 1;
-    const email = (data.email || `usuario${newId}@cantera.es`).trim();
-    const username = (data.username || email.split('@')[0] || `user${newId}`).trim();
+    const email = (data.email || '').trim();
+    const username = (data.username || (email ? email.split('@')[0] : '') || `user${newId}`).trim();
+    const cleanPassword = typeof data.password === 'string' ? data.password.trim() : '';
     const user: AppUser = {
       id: newId,
       uid: `user_${Date.now()}_${newId}`,
       username,
       email,
-      password: data.password || 'ingeodron2026',
-      displayName: data.displayName || username,
+      ...(cleanPassword ? { password: cleanPassword } : {}),
+      displayName: (data.displayName || '').trim() || username,
       role: data.role || 'client',
       clientId: data.role === 'admin' ? undefined : (data.clientId ?? 1),
       active: data.active !== false,
@@ -1134,9 +1207,15 @@ class LocalDataStore {
     const nextRole = data.role ?? users[idx].role;
     const { password: nextPasswordRaw, ...restData } = data;
     const cleanPassword = typeof nextPasswordRaw === 'string' ? nextPasswordRaw.trim() : '';
+    const nextEmail =
+      data.email !== undefined ? data.email.trim() : (users[idx].email || '');
+    const nextUsername =
+      data.username !== undefined ? data.username.trim() : users[idx].username;
     users[idx] = {
       ...users[idx],
       ...restData,
+      username: nextUsername,
+      email: nextEmail,
       ...(cleanPassword ? { password: cleanPassword } : {}),
       clientId: nextRole === 'admin' ? undefined : (data.clientId ?? users[idx].clientId ?? 1),
     };
@@ -1165,13 +1244,15 @@ class LocalDataStore {
         ? 'eramos@gravasmadrid.es'
         : clean;
 
-    const matchedUser = users.find(
-      (u) =>
-        u.active !== false &&
-        (u.email.toLowerCase() === aliasNormalized ||
-          u.email.toLowerCase() === clean ||
-          (u.username && u.username.toLowerCase() === clean))
-    );
+    const matchedUser = users.find((u) => {
+      if (u.active === false) return false;
+      const uEmail = (u.email || '').trim().toLowerCase();
+      const uUsername = (u.username || '').trim().toLowerCase();
+      return (
+        (Boolean(uUsername) && uUsername === clean) ||
+        (Boolean(uEmail) && (uEmail === aliasNormalized || uEmail === clean))
+      );
+    });
 
     if (matchedUser) {
       if ((matchedUser.password || '') !== cleanPass) return null;

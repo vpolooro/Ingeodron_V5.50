@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   Building2,
   Plane,
+  MapPin,
   Package,
   Sparkles,
   Loader2,
@@ -27,7 +28,16 @@ import {
 import { localDataStore } from '../utils/localDataStore.ts';
 import { formatDateEu } from '../utils/dateUtils.ts';
 import { formatEsNumber } from '../utils/numberFormat.ts';
-import { formatSurveyZonesLabel, surveyIntersectsZones } from '../utils/surveyZones.ts';
+import {
+  formatSurveyZonesLabel,
+  getSurveyZoneIds,
+  getSurveyZones,
+  surveyIntersectsZones,
+} from '../utils/surveyZones.ts';
+
+const UNASSIGNED_MATERIAL_ID = '__unassigned__';
+const UNASSIGNED_MATERIAL_LABEL = 'Sin asignar';
+const UNASSIGNED_DEFAULT_DENSITY = 1.0;
 
 interface PdfMeasurementsImportModalProps {
   open: boolean;
@@ -38,6 +48,7 @@ interface PdfMeasurementsImportModalProps {
   stockpiles: Stockpile[];
   defaultClientId?: number;
   defaultSurveyId?: number;
+  defaultZoneId?: number;
   onClose: () => void;
   onSuccess: (title: string, message: string) => Promise<void> | void;
 }
@@ -105,6 +116,7 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
   stockpiles,
   defaultClientId,
   defaultSurveyId,
+  defaultZoneId,
   onClose,
   onSuccess,
 }) => {
@@ -113,7 +125,8 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
     getClientMaterialDensityCatalog(defaultClientId || clients[0]?.id || 0)
   );
   const [selectedSurveyId, setSelectedSurveyId] = useState<number>(defaultSurveyId || 0);
-  const [defaultMaterialId, setDefaultMaterialId] = useState<string>('');
+  const [selectedZoneId, setSelectedZoneId] = useState<number>(defaultZoneId || 0);
+  const [defaultMaterialId, setDefaultMaterialId] = useState<string>(UNASSIGNED_MATERIAL_ID);
   const [defaultType, setDefaultType] = useState<Stockpile['stockpileType']>('stockpile');
 
   const [pdfFileName, setPdfFileName] = useState<string>('');
@@ -140,12 +153,9 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
   }, [selectedClientId]);
 
   useEffect(() => {
-    if (catalog.length === 0) {
-      if (defaultMaterialId) setDefaultMaterialId('');
-      return;
-    }
-    if (!defaultMaterialId || !catalog.some((m) => m.id === defaultMaterialId)) {
-      setDefaultMaterialId(catalog[0].id);
+    if (defaultMaterialId === UNASSIGNED_MATERIAL_ID) return;
+    if (!catalog.some((m) => m.id === defaultMaterialId)) {
+      setDefaultMaterialId(UNASSIGNED_MATERIAL_ID);
     }
   }, [catalog, defaultMaterialId]);
 
@@ -163,6 +173,8 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
     const initialClient = defaultClientId || firstClientWithSurveys?.id || clients[0]?.id || 0;
     setSelectedClientId(initialClient);
     setSelectedSurveyId(defaultSurveyId || 0);
+    setSelectedZoneId(defaultZoneId || 0);
+    setDefaultMaterialId(UNASSIGNED_MATERIAL_ID);
     setPdfFileName('');
     setPdfSoftware('');
     setPdfPageCount(0);
@@ -172,7 +184,7 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
     setErrorMsg('');
     setRows([]);
     setIsImporting(false);
-  }, [open, defaultClientId, defaultSurveyId, clients, quarries, zones, surveys]);
+  }, [open, defaultClientId, defaultSurveyId, defaultZoneId, clients, quarries, zones, surveys]);
 
   const scopedSurveys = useMemo(() => {
     const qIds = new Set(
@@ -192,14 +204,70 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
     }
   }, [scopedSurveys, selectedSurveyId]);
 
+  const selectedSurvey = useMemo(
+    () => scopedSurveys.find((s) => s.id === selectedSurveyId) || null,
+    [scopedSurveys, selectedSurveyId]
+  );
+
+  const flightZones = useMemo(
+    () => (selectedSurvey ? getSurveyZones(selectedSurvey, zones) : []),
+    [selectedSurvey, zones]
+  );
+
+  const extraQuarryZones = useMemo(() => {
+    if (!selectedSurvey) return [];
+    const flightZoneIdSet = new Set(flightZones.map((z) => z.id));
+    const quarryIds = new Set(flightZones.map((z) => z.quarryId));
+    if (quarryIds.size === 0) {
+      quarries
+        .filter((q) => !selectedClientId || q.clientId === selectedClientId)
+        .forEach((q) => quarryIds.add(q.id));
+    }
+    return zones.filter((z) => quarryIds.has(z.quarryId) && !flightZoneIdSet.has(z.id));
+  }, [selectedSurvey, flightZones, quarries, selectedClientId, zones]);
+
+  const availableTargetZones = useMemo(
+    () => [...flightZones, ...extraQuarryZones],
+    [flightZones, extraQuarryZones]
+  );
+
+  useEffect(() => {
+    if (availableTargetZones.length === 0) {
+      if (selectedZoneId !== 0) setSelectedZoneId(0);
+      return;
+    }
+    if (selectedZoneId && availableTargetZones.some((z) => z.id === selectedZoneId)) {
+      return;
+    }
+    if (defaultZoneId && flightZones.some((z) => z.id === defaultZoneId)) {
+      setSelectedZoneId(defaultZoneId);
+      return;
+    }
+    setSelectedZoneId((flightZones[0] || availableTargetZones[0]).id);
+  }, [availableTargetZones, flightZones, defaultZoneId, selectedZoneId]);
+
   const defaultMaterialEntry = useMemo(() => {
-    return catalog.find((m) => m.id === defaultMaterialId) || catalog[0];
+    if (defaultMaterialId === UNASSIGNED_MATERIAL_ID) return null;
+    return catalog.find((m) => m.id === defaultMaterialId) || null;
   }, [catalog, defaultMaterialId]);
 
-  // Re-evaluate existing stockpile matches whenever target surveyId changes
+  const isStockpileInSelectedZone = (st: Stockpile): boolean => {
+    if (!selectedZoneId) return true;
+    if (st.zoneId != null && st.zoneId > 0) return st.zoneId === selectedZoneId;
+    return flightZones.length <= 1;
+  };
+
+  // Re-evaluate existing stockpile matches whenever target surveyId or zoneId changes
   useEffect(() => {
     if (rows.length === 0 || !selectedSurveyId) return;
-    const flightStockpiles = stockpiles.filter((st) => st.surveyId === selectedSurveyId);
+    const flightStockpiles = stockpiles.filter(
+      (st) => st.surveyId === selectedSurveyId && isStockpileInSelectedZone(st)
+    );
+    const fallbackMatName = defaultMaterialEntry
+      ? formatMaterialDisplayName(defaultMaterialEntry)
+      : UNASSIGNED_MATERIAL_LABEL;
+    const fallbackDensity = defaultMaterialEntry?.defaultDensity ?? UNASSIGNED_DEFAULT_DENSITY;
+
     setRows((prev) =>
       prev.map((r) => {
         const matched =
@@ -212,14 +280,26 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
           ...r,
           existingStockpile: matched,
           code: matched ? matched.code : r.code,
-          material: matched ? matched.material : r.material,
-          densityTonM3: matched ? matched.densityTonM3 : r.densityTonM3,
-          stockpileType: matched ? matched.stockpileType : r.stockpileType,
+          material: matched
+            ? matched.material
+            : r.existingStockpile
+              ? fallbackMatName
+              : r.material,
+          densityTonM3: matched
+            ? matched.densityTonM3
+            : r.existingStockpile
+              ? fallbackDensity
+              : r.densityTonM3,
+          stockpileType: matched
+            ? matched.stockpileType
+            : r.existingStockpile
+              ? defaultType
+              : r.stockpileType,
         };
       })
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedSurveyId]);
+  }, [selectedSurveyId, selectedZoneId]);
 
   const summary = useMemo(() => {
     const active = rows.filter((r) => r.selected);
@@ -329,12 +409,14 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
       setPdfDateHint(parsedPayload.fileNameDateHint || '');
 
       const flightStockpiles = selectedSurveyId
-        ? stockpiles.filter((st) => st.surveyId === selectedSurveyId)
+        ? stockpiles.filter(
+            (st) => st.surveyId === selectedSurveyId && isStockpileInSelectedZone(st)
+          )
         : [];
       const fallbackMatName = defaultMaterialEntry
         ? formatMaterialDisplayName(defaultMaterialEntry)
-        : 'Grava 20/40';
-      const fallbackDensity = defaultMaterialEntry?.defaultDensity ?? 1.68;
+        : UNASSIGNED_MATERIAL_LABEL;
+      const fallbackDensity = defaultMaterialEntry?.defaultDensity ?? UNASSIGNED_DEFAULT_DENSITY;
 
       const nextRows: EditablePdfRow[] = parsedPayload.items.map((item) => {
         const matched =
@@ -371,9 +453,10 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
   };
 
   const handleApplyDefaultMaterialAll = () => {
-    if (!defaultMaterialEntry) return;
-    const matLabel = formatMaterialDisplayName(defaultMaterialEntry);
-    const dens = defaultMaterialEntry.defaultDensity;
+    const matLabel = defaultMaterialEntry
+      ? formatMaterialDisplayName(defaultMaterialEntry)
+      : UNASSIGNED_MATERIAL_LABEL;
+    const dens = defaultMaterialEntry?.defaultDensity ?? UNASSIGNED_DEFAULT_DENSITY;
     setRows((prev) =>
       prev.map((r) => ({
         ...r,
@@ -385,6 +468,20 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
   };
 
   const handleRowMaterialChange = (idx: number, entryId: string) => {
+    if (entryId === UNASSIGNED_MATERIAL_ID) {
+      setRows((prev) =>
+        prev.map((r, i) =>
+          i === idx
+            ? {
+                ...r,
+                material: UNASSIGNED_MATERIAL_LABEL,
+                densityTonM3: UNASSIGNED_DEFAULT_DENSITY,
+              }
+            : r
+        )
+      );
+      return;
+    }
     const found = catalog.find((m) => m.id === entryId);
     if (!found) return;
     setRows((prev) =>
@@ -405,6 +502,10 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
       setErrorMsg('Selecciona un vuelo destino válido antes de importar los acopios.');
       return;
     }
+    if (availableTargetZones.length > 0 && !selectedZoneId) {
+      setErrorMsg('Selecciona una zona destino dentro del vuelo antes de importar los acopios.');
+      return;
+    }
     if (summary.selectedCount === 0) {
       setErrorMsg('Selecciona al menos un acopio para importar.');
       return;
@@ -412,6 +513,16 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
     setErrorMsg('');
     setIsImporting(true);
     try {
+      const targetFlight = surveys.find((s) => s.id === selectedSurveyId);
+      if (targetFlight && selectedZoneId) {
+        const existingFlightZoneIds = getSurveyZoneIds(targetFlight);
+        if (!existingFlightZoneIds.includes(selectedZoneId)) {
+          localDataStore.updateSurvey(selectedSurveyId, {
+            zoneIds: [...existingFlightZoneIds, selectedZoneId],
+          });
+        }
+      }
+
       let created = 0;
       let updated = 0;
 
@@ -420,11 +531,12 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
 
         const payload = {
           surveyId: selectedSurveyId,
+          ...(selectedZoneId ? { zoneId: selectedZoneId } : {}),
           code: r.code.trim() || `ACO-${r.index}`,
           name: r.name.trim() || `Acopio ${r.index}`,
           stockpileType: r.stockpileType,
-          material: r.material.trim() || 'Grava 20/40',
-          densityTonM3: Math.max(0.1, Number(r.densityTonM3) || 1.68),
+          material: r.material.trim() || UNASSIGNED_MATERIAL_LABEL,
+          densityTonM3: Math.max(0.1, Number(r.densityTonM3) || UNASSIGNED_DEFAULT_DENSITY),
           baseElevationM: Number(r.baseElevationM ?? r.existingStockpile?.baseElevationM ?? 115),
           areaM2: Math.round(Number(r.area2dM2 || 0)),
           fillVolumeM3: Number(r.fillVolumeM3 || 0),
@@ -440,10 +552,10 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
         }
       }
 
-      const targetFlight = surveys.find((s) => s.id === selectedSurveyId);
+      const targetZone = selectedZoneId ? zones.find((z) => z.id === selectedZoneId) : null;
       await onSuccess(
         'Importación de Acopios Completada',
-        `Vuelo ${targetFlight?.flightCode || ''}: ${created} acopio(s) creados y ${updated} actualizado(s).`
+        `Vuelo ${targetFlight?.flightCode || ''}${targetZone ? ` · Zona ${targetZone.name}` : ''}: ${created} acopio(s) creados y ${updated} actualizado(s).`
       );
       onClose();
     } catch (err: unknown) {
@@ -494,15 +606,18 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
 
         {/* Body */}
         <div className="p-4 sm:p-5 overflow-y-auto space-y-4 text-xs flex-1">
-          {/* Step 1: Target Client / Flight + Default Material */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-3 bg-[#0b0f17] border border-gray-800 rounded-xl p-3.5">
+          {/* Step 1: Target Client / Flight / Zone + Default Material */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 bg-[#0b0f17] border border-gray-800 rounded-xl p-3.5">
             <div>
               <label className="block text-[11px] font-semibold text-gray-300 mb-1 flex items-center gap-1">
                 <Building2 className="w-3.5 h-3.5 text-cyan-400" /> Cliente
               </label>
               <select
                 value={selectedClientId}
-                onChange={(e) => setSelectedClientId(Number(e.target.value))}
+                onChange={(e) => {
+                  setSelectedClientId(Number(e.target.value));
+                  setSelectedZoneId(0);
+                }}
                 className="w-full bg-[#111827] border border-gray-700 rounded-lg px-2.5 py-2 text-white text-xs cursor-pointer"
               >
                 {clients.map((c) => (
@@ -519,7 +634,15 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
               </label>
               <select
                 value={selectedSurveyId}
-                onChange={(e) => setSelectedSurveyId(Number(e.target.value))}
+                onChange={(e) => {
+                  const nextId = Number(e.target.value);
+                  setSelectedSurveyId(nextId);
+                  const nextSurvey = scopedSurveys.find((s) => s.id === nextId);
+                  const nextZones = nextSurvey ? getSurveyZones(nextSurvey, zones) : [];
+                  if (nextZones.length > 0 && !nextZones.some((z) => z.id === selectedZoneId)) {
+                    setSelectedZoneId(nextZones[0].id);
+                  }
+                }}
                 className="w-full bg-[#111827] border border-gray-700 rounded-lg px-2.5 py-2 text-white text-xs cursor-pointer"
               >
                 {scopedSurveys.length === 0 ? (
@@ -539,6 +662,45 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
 
             <div>
               <label className="block text-[11px] font-semibold text-gray-300 mb-1 flex items-center gap-1">
+                <MapPin className="w-3.5 h-3.5 text-emerald-400" /> Zona Destino
+              </label>
+              <select
+                value={selectedZoneId}
+                onChange={(e) => setSelectedZoneId(Number(e.target.value))}
+                disabled={availableTargetZones.length === 0}
+                className="w-full bg-[#111827] border border-gray-700 rounded-lg px-2.5 py-2 text-white text-xs cursor-pointer disabled:opacity-50"
+              >
+                {availableTargetZones.length === 0 ? (
+                  <option value={0}>Sin zonas disponibles</option>
+                ) : extraQuarryZones.length > 0 ? (
+                  <>
+                    <optgroup label="Zonas del vuelo">
+                      {flightZones.map((z) => (
+                        <option key={z.id} value={z.id}>
+                          {z.name} ({z.code})
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Otras zonas (se vinculará al vuelo)">
+                      {extraQuarryZones.map((z) => (
+                        <option key={z.id} value={z.id}>
+                          {z.name} ({z.code})
+                        </option>
+                      ))}
+                    </optgroup>
+                  </>
+                ) : (
+                  flightZones.map((z) => (
+                    <option key={z.id} value={z.id}>
+                      {z.name} ({z.code})
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-gray-300 mb-1 flex items-center gap-1">
                 <Package className="w-3.5 h-3.5 text-amber-400" /> Material por Defecto
               </label>
               <div className="flex items-center gap-1.5">
@@ -547,6 +709,7 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
                   onChange={(e) => setDefaultMaterialId(e.target.value)}
                   className="flex-1 min-w-0 bg-[#111827] border border-gray-700 rounded-lg px-2 py-2 text-white text-xs cursor-pointer"
                 >
+                  <option value={UNASSIGNED_MATERIAL_ID}>{UNASSIGNED_MATERIAL_LABEL}</option>
                   {catalog.map((m) => (
                     <option key={m.id} value={m.id}>
                       {formatMaterialDisplayName(m)} ({m.defaultDensity.toFixed(2)} t/m³)
@@ -791,18 +954,34 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
                               </div>
                             </td>
                             <td className="hidden md:table-cell p-1.5">
-                              <select
-                                value={matchedCat?.id || '__custom__'}
-                                onChange={(e) => handleRowMaterialChange(idx, e.target.value)}
-                                className="w-40 bg-[#111827] border border-gray-700 rounded px-1.5 py-1 text-white text-[13px] cursor-pointer"
-                              >
-                                {!matchedCat && <option value="__custom__">{row.material}</option>}
-                                {catalog.map((m) => (
-                                  <option key={m.id} value={m.id}>
-                                    {formatMaterialDisplayName(m)}
-                                  </option>
-                                ))}
-                              </select>
+                              {(() => {
+                                const isUnassigned =
+                                  row.material.trim().toLowerCase() === UNASSIGNED_MATERIAL_LABEL.toLowerCase();
+                                const selectVal = isUnassigned
+                                  ? UNASSIGNED_MATERIAL_ID
+                                  : matchedCat?.id || '__custom__';
+                                return (
+                                  <select
+                                    value={selectVal}
+                                    onChange={(e) => handleRowMaterialChange(idx, e.target.value)}
+                                    className={`w-40 bg-[#111827] border border-gray-700 rounded px-1.5 py-1 text-[13px] cursor-pointer ${
+                                      isUnassigned ? 'text-gray-400 italic' : 'text-white'
+                                    }`}
+                                  >
+                                    <option value={UNASSIGNED_MATERIAL_ID}>
+                                      {UNASSIGNED_MATERIAL_LABEL}
+                                    </option>
+                                    {!isUnassigned && !matchedCat && (
+                                      <option value="__custom__">{row.material}</option>
+                                    )}
+                                    {catalog.map((m) => (
+                                      <option key={m.id} value={m.id}>
+                                        {formatMaterialDisplayName(m)}
+                                      </option>
+                                    ))}
+                                  </select>
+                                );
+                              })()}
                             </td>
                             <td className="hidden md:table-cell p-1.5 text-right">
                               <input
@@ -866,14 +1045,20 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
             </button>
             <button
               type="button"
-              disabled={!selectedSurveyId || summary.selectedCount === 0 || isImporting || isParsing}
+              disabled={
+                !selectedSurveyId ||
+                (availableTargetZones.length > 0 && !selectedZoneId) ||
+                summary.selectedCount === 0 ||
+                isImporting ||
+                isParsing
+              }
               onClick={handleConfirmImport}
               className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold rounded-lg shadow text-xs inline-flex items-center gap-1.5 cursor-pointer"
             >
               <CheckCircle2 className="w-4 h-4" />
               {isImporting
                 ? 'Importando...'
-                : `Importar ${summary.selectedCount} Acopio${summary.selectedCount === 1 ? '' : 's'} al Vuelo`}
+                : `Importar ${summary.selectedCount} Acopio${summary.selectedCount === 1 ? '' : 's'} a la Zona`}
             </button>
           </div>
         </div>

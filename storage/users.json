@@ -4,46 +4,46 @@
     "uid": "user_admin_01",
     "username": "admin",
     "email": "admin@ingeodron.es",
-    "passwordHash": "ingeodron_salt_01:c0ad51a01749ac1c1a9d1e6e2f42a703a277514ca688110a3fb2f3eec992331ad1ae13130f6651ac0734cc31ffacd0db36deadd82f8083769b5386aa06afadd0",
     "displayName": "Administrador Técnico INGEODRON",
     "role": "admin",
     "active": true,
-    "createdAt": "2026-01-10T08:00:00.000Z"
+    "createdAt": "2026-01-10T08:00:00.000Z",
+    "passwordHash": "9d735aba997842a91d62e4ad3815c7be:a20950bff0d906e8f62a06ec43c54838c3a474b04089ad3e62f7104f7599d5001b35debcf5cbd3d687b1500b1e122bcbd28b1e9aaaa4914c6b3c1649edd7f55c"
   },
   {
     "id": 2,
     "uid": "user_client_01",
     "username": "cmorales",
     "email": "cmorales@aridosdelsur.es",
-    "passwordHash": "ingeodron_salt_02:3b5c7fd75fd46e7e36a4f3f7d45e02ab04f189d3a298fe5fed3482fbb33427e62d8b0722f8ea808087f53c43880242c7294b6bf8497915166c6ac389867566e8",
     "displayName": "Carlos M. Morales — Áridos del Sur",
     "role": "client",
     "clientId": 1,
     "active": true,
-    "createdAt": "2026-01-15T08:30:00.000Z"
+    "createdAt": "2026-01-15T08:30:00.000Z",
+    "passwordHash": "d12147d9162b82708da4b30802bd26e0:81cbbd29ef1d9f9b9ee68e2d7643ad918ef7c5c2c299197d49131015f4eb8e24a1cb1f7ef01a9af04f376c04d7b58829ee79b80badf06c0854df431bcdfc14e9"
   },
   {
     "id": 3,
     "uid": "user_client_02",
     "username": "eramos",
     "email": "eramos@gravasmadrid.es",
-    "passwordHash": "ingeodron_salt_03:91469c7835a5de3d85cc8e8f65c73d88d6c84ad8619e65b068e03c3f7f7a53989a12f5b079086a08146ada430f33ff6cd3fdb601903ab3a9963b7b0acfecee04",
     "displayName": "Elena Ramos — Gravas Madrid",
     "role": "client",
     "clientId": 2,
     "active": true,
-    "createdAt": "2026-03-10T09:45:00.000Z"
+    "createdAt": "2026-03-10T09:45:00.000Z",
+    "passwordHash": "67c176f8b932e12747eb8dddd857d54d:9ede9cde621fbcf724977eccf18e4b0bdcbbcaa647e2ca5bc9826210da05766a01ea3dab9d2a18ec8961dc0b2e82adc547d99a8854c8ba4b45857dc862d6894b"
   },
   {
     "id": 4,
     "uid": "user_client_03",
     "username": "fvidal",
     "email": "f.vidal@mineriaridos.es",
-    "passwordHash": "ingeodron_salt_04:555f876c5983fc35da26c22c079f2e0b334e8175de92225835293140402b6edb926f464b619426661ff5fee69e17d9de222be77a7a7b33ce8b3a0d9d4a671387",
     "displayName": "Francisco Vidal — Minería Levante",
     "role": "client",
     "clientId": 3,
     "active": true,
-    "createdAt": "2026-04-22T10:30:00.000Z"
+    "createdAt": "2026-04-22T10:30:00.000Z",
+    "passwordHash": "bd4b33634ca13697784f58bcb5acfb44:947cbea57799dfbe8880588fee53ad6544542425bbef6f881f85abb9a0c230263fb9bcae00949be2ae499b20e82ede6341563757b96089977962b8fe001f9324"
   }
 ]

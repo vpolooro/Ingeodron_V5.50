@@ -2,7 +2,7 @@ export interface AppUser {
   id: number;
   uid: string;
   username?: string;
-  email: string;
+  email?: string;
   password?: string;
   displayName?: string;
   role: 'admin' | 'client';
@@ -33,6 +33,7 @@ export interface Quarry {
   name: string;
   code: string;
   location: string;
+  crs?: string;
   status: 'active' | 'in_restoration' | 'inactive';
   createdAt?: string;
 }
@@ -82,6 +83,7 @@ export interface Survey {
 export interface Stockpile {
   id: number;
   surveyId: number;
+  zoneId?: number;
   name: string;
   code: string;
   stockpileType: 'stockpile' | 'bench_extraction' | 'fill_dump' | 'basin';

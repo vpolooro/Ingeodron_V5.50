@@ -7,6 +7,7 @@ import { getAuthToken } from './stockpilePhotoUtils.ts';
 import {
   getSurveyZoneIds,
   getSurveyZones,
+  stockpileMatchesZoneIds,
   surveyHasZone,
   surveyIntersectsZones,
 } from './surveyZones.ts';
@@ -843,7 +844,11 @@ export async function generateZonePdfReport({
   ).sort();
 
   const filteredSurveyById = new Map<number, Survey>(filteredSurveys.map((s) => [s.id, s]));
-  const filteredStockpiles = (stockpiles || []).filter((st) => filteredSurveyById.has(st.surveyId));
+  const filteredStockpiles = (stockpiles || []).filter((st) => {
+    const survey = filteredSurveyById.get(st.surveyId);
+    if (!survey) return false;
+    return stockpileMatchesZoneIds(st, survey, zoneIdSet);
+  });
   const isPhotographic = reportType === 'photographic';
 
   const thumbMap = new Map<string, PdfThumbnailAsset>();
@@ -924,7 +929,9 @@ export async function generateZonePdfReport({
   const zoneSectionsData = targetZones.map((z) => {
     const zSurveys = filteredSurveys.filter((s) => surveyHasZone(s, z.id));
     const zSurveyIdSet = new Set(zSurveys.map((s) => s.id));
-    const zStockpiles = filteredStockpiles.filter((st) => zSurveyIdSet.has(st.surveyId));
+    const zStockpiles = filteredStockpiles.filter(
+      (st) => zSurveyIdSet.has(st.surveyId) && (!st.zoneId || st.zoneId === z.id)
+    );
     const latest = zSurveys[zSurveys.length - 1];
 
     const fill =
@@ -1049,8 +1056,9 @@ export async function generateZonePdfReport({
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(148, 163, 184);
   doc.text(`Fecha Emisión: ${generationDate}`, pageWidth - margin, 17, { align: 'right' });
+  const effectiveCrs = quarry?.crs?.trim() || 'ETRS89 UTM Huso 30N (EPSG:25830)';
   doc.text(
-    isPhotographic ? 'Informe Fotográfico · ETRS89 UTM 30N' : 'Registro Oficial ETRS89 UTM 30N',
+    isPhotographic ? `Informe Fotográfico · ${effectiveCrs}` : `Registro Oficial · ${effectiveCrs}`,
     pageWidth - margin,
     21,
     { align: 'right' }
@@ -1186,6 +1194,11 @@ export async function generateZonePdfReport({
     {
       label: 'Ubicación Geográfica',
       value: `${quarry?.location || 'N/D'}`,
+      boldValue: false,
+    },
+    {
+      label: 'Sistema de Referencia (CRS)',
+      value: effectiveCrs,
       boldValue: false,
     },
     {

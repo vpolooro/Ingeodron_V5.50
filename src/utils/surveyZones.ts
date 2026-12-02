@@ -1,4 +1,4 @@
-import type { Survey, Zone } from '../types.ts';
+import type { Stockpile, Survey, Zone } from '../types.ts';
 
 export function normalizeSurveyZoneIds(
   zoneIds?: unknown,
@@ -86,4 +86,46 @@ export function formatSurveyZoneCodesLabel(
   if (linked.length === 0) return '';
   if (linked.length === 1) return linked[0].code;
   return linked.map((z) => z.code).join(', ');
+}
+
+export function getStockpileZones(
+  stockpile: Pick<Stockpile, 'zoneId'> | null | undefined,
+  survey: Pick<Survey, 'zoneId' | 'zoneIds'> | null | undefined,
+  zones: Zone[]
+): Zone[] {
+  const explicitZoneId = Number(stockpile?.zoneId);
+  if (Number.isInteger(explicitZoneId) && explicitZoneId > 0) {
+    const matched = zones.find((z) => z.id === explicitZoneId);
+    if (matched) return [matched];
+  }
+  return survey ? getSurveyZones(survey, zones) : [];
+}
+
+export function stockpileMatchesZoneIds(
+  stockpile: Pick<Stockpile, 'zoneId'> | null | undefined,
+  survey: Pick<Survey, 'zoneId' | 'zoneIds'> | null | undefined,
+  zoneIdSet: Set<number>
+): boolean {
+  if (zoneIdSet.size === 0) return false;
+  const explicitZoneId = Number(stockpile?.zoneId);
+  if (Number.isInteger(explicitZoneId) && explicitZoneId > 0) {
+    return zoneIdSet.has(explicitZoneId);
+  }
+  return surveyIntersectsZones(survey, zoneIdSet);
+}
+
+export function formatStockpileZonesLabel(
+  stockpile: Pick<Stockpile, 'zoneId'> | null | undefined,
+  survey: Pick<Survey, 'zoneId' | 'zoneIds'> | null | undefined,
+  zones: Zone[]
+): string {
+  const linked = getStockpileZones(stockpile, survey, zones);
+  if (linked.length > 0) {
+    return linked.map((z) => z.name).join(', ');
+  }
+  const explicitZoneId = Number(stockpile?.zoneId);
+  if (Number.isInteger(explicitZoneId) && explicitZoneId > 0) {
+    return `Zona #${explicitZoneId}`;
+  }
+  return formatSurveyZonesLabel(survey, zones);
 }

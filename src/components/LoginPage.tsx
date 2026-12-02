@@ -2,6 +2,7 @@ import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Lock,
   Mail,
+  User,
   Eye,
   EyeOff,
   ArrowRight,
@@ -93,14 +94,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
     return sorted.map((u) => {
       const isAdmin = u.role === 'admin';
       const client = u.clientId ? clients.find((c) => c.id === u.clientId) : undefined;
+      const loginIdentifier = (u.username || '').trim() || (u.email || '').trim();
       return {
         id: `user-${u.id}`,
         isAdmin,
         title: isAdmin
           ? u.displayName || 'Administración Técnica INGEODRON'
-          : client?.name || u.displayName || u.email,
+          : client?.name || u.displayName || loginIdentifier,
         subtitle: isAdmin ? 'Acceso global a clientes, usuarios y explotaciones' : '',
-        email: u.email,
+        email: loginIdentifier,
         logoUrl: !isAdmin ? client?.logoUrl : undefined,
         accentClass: isAdmin
           ? 'text-amber-400 bg-amber-500/10 border-amber-500/30'
@@ -113,7 +115,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
 
   const submitCredentials = async (userInput: string, passInput: string) => {
     if (!userInput.trim()) {
-      setErrorMessage('Introduce tu correo electrónico o usuario de cliente.');
+      setErrorMessage('Introduce tu usuario o correo electrónico.');
       return;
     }
     if (!passInput.trim()) {
@@ -141,8 +143,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
             authenticatedUser = payload.user;
             sessionToken = payload.token || null;
           }
+        } else if (resp.status === 429) {
+          const payload = await resp.json().catch(() => null);
+          setErrorMessage(
+            payload?.error || 'Demasiados intentos de acceso. Espera unos minutos e inténtalo de nuevo.'
+          );
+          setIsLoading(false);
+          return;
         } else if (resp.status === 401) {
-          setErrorMessage('Credenciales incorrectas o cuenta desactivada. Verifica tu correo y contraseña.');
+          setErrorMessage('Credenciales incorrectas o cuenta desactivada. Verifica tu usuario o correo y tu contraseña.');
           setIsLoading(false);
           return;
         }
@@ -156,7 +165,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
       }
 
       if (!authenticatedUser) {
-        setErrorMessage('Credenciales incorrectas o cuenta desactivada. Verifica tu correo y contraseña.');
+        setErrorMessage('Credenciales incorrectas o cuenta desactivada. Verifica tu usuario o correo y tu contraseña.');
         setIsLoading(false);
         return;
       }
@@ -290,11 +299,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
               <form onSubmit={handleSubmit} className="space-y-3.5 sm:space-y-4">
                 <div className="space-y-1.5">
                   <label htmlFor="login-email" className="text-xs font-semibold text-gray-300 block">
-                    Correo electrónico o usuario
+                    Usuario o correo electrónico
                   </label>
                   <div className="relative">
                     <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-500">
-                      <Mail className="w-4 h-4" />
+                      <User className="w-4 h-4" />
                     </div>
                     <input
                       id="login-email"
@@ -309,7 +318,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
                         setUsername(e.target.value);
                         if (errorMessage) setErrorMessage('');
                       }}
-                      placeholder="usuario@empresa.es"
+                      placeholder="usuario o correo@empresa.es"
                       className="w-full min-h-[44px] bg-[#0b0f17] border border-gray-700 focus:border-blue-500 rounded-xl pl-10 pr-3.5 py-2.5 text-base sm:text-sm text-white placeholder-gray-500 outline-none transition"
                     />
                   </div>
