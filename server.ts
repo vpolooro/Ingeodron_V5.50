@@ -3,7 +3,6 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import zlib from 'node:zlib';
 import multer from 'multer';
 import type { Request, Response, NextFunction } from 'express';
 import {
@@ -29,6 +28,8 @@ import {
 } from './src/utils/surveyZones.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
+const SESSION_SECRET =
+  process.env.SESSION_SECRET || 'ingeodron_secure_auth_secret_key_2026_topografia_v4';
 
 const FILES_ROOT_DIR = path.resolve(
   process.env.FILES_ROOT_DIR || path.join(process.cwd(), 'storage')
@@ -36,7 +37,6 @@ const FILES_ROOT_DIR = path.resolve(
 const STORAGE_DIR = FILES_ROOT_DIR;
 const TMP_UPLOAD_DIR = path.join(STORAGE_DIR, '.tmp');
 const TMP_CHUNKS_DIR = path.join(TMP_UPLOAD_DIR, 'chunks');
-const SESSION_SECRET_FILE_PATH = path.join(STORAGE_DIR, '.session-secret');
 const DELIVERABLES_INDEX_PATH = path.join(STORAGE_DIR, 'deliverables-index.json');
 const LEGACY_DELIVERABLES_INDEX_PATH = path.join(STORAGE_DIR, 'vuelos', 'deliverables-index.json');
 const STOCKPILE_PHOTOS_INDEX_PATH = path.join(STORAGE_DIR, 'stockpile-photos.json');
@@ -47,82 +47,6 @@ const USERS_FILE_PATH = path.join(FILES_ROOT_DIR, 'users.json');
 const CLIENTS_FILE_PATH = path.join(FILES_ROOT_DIR, 'clients.json');
 const MATERIALS_FILE_PATH = path.join(FILES_ROOT_DIR, 'materials.json');
 const PORTAL_DATA_PATH = path.join(FILES_ROOT_DIR, 'portal-data.json');
-
-function resolveSessionSecret(): string {
-  const envSecret = process.env.SESSION_SECRET?.trim();
-  if (envSecret && envSecret.length >= 16) {
-    return envSecret;
-  }
-  try {
-    fs.mkdirSync(FILES_ROOT_DIR, { recursive: true });
-    if (fs.existsSync(SESSION_SECRET_FILE_PATH)) {
-      const stored = fs.readFileSync(SESSION_SECRET_FILE_PATH, 'utf-8').trim();
-      if (stored.length >= 32) {
-        return stored;
-      }
-    }
-    const generated = crypto.randomBytes(48).toString('hex');
-    fs.writeFileSync(SESSION_SECRET_FILE_PATH, generated, { encoding: 'utf-8', mode: 0o600 });
-    return generated;
-  } catch {
-    return crypto.randomBytes(48).toString('hex');
-  }
-}
-
-const SESSION_SECRET = resolveSessionSecret();
-
-// Atomic JSON write + mtimeMs-keyed in-memory cache to reduce disk I/O & JSON.parse overhead
-interface CachedJsonEntry<T> {
-  mtimeMs: number;
-  data: T;
-}
-const jsonFileCache = new Map<string, CachedJsonEntry<unknown>>();
-
-function cloneTopLevelJson<T>(val: T): T {
-  return Array.isArray(val) ? ([...val] as unknown as T) : val;
-}
-
-function readJsonFileCached<T>(filePath: string, fallback: () => T): T {
-  const resolved = path.resolve(filePath);
-  try {
-    const stat = fs.statSync(resolved);
-    const cached = jsonFileCache.get(resolved) as CachedJsonEntry<T> | undefined;
-    if (cached && cached.mtimeMs === stat.mtimeMs) {
-      return cloneTopLevelJson(cached.data);
-    }
-    const raw = fs.readFileSync(resolved, 'utf-8');
-    const parsed = JSON.parse(raw) as T;
-    jsonFileCache.set(resolved, { mtimeMs: stat.mtimeMs, data: cloneTopLevelJson(parsed) });
-    return cloneTopLevelJson(parsed);
-  } catch {
-    jsonFileCache.delete(resolved);
-    return fallback();
-  }
-}
-
-function writeJsonFileAtomicSync<T>(filePath: string, data: T): void {
-  ensureStorageDirectories();
-  const resolved = path.resolve(filePath);
-  const tmpPath = `${resolved}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const serialized = JSON.stringify(data, null, 2);
-  try {
-    fs.writeFileSync(tmpPath, serialized, 'utf-8');
-    fs.renameSync(tmpPath, resolved);
-    try {
-      const stat = fs.statSync(resolved);
-      jsonFileCache.set(resolved, { mtimeMs: stat.mtimeMs, data: cloneTopLevelJson(data) });
-    } catch {
-      jsonFileCache.delete(resolved);
-    }
-  } catch (err) {
-    try {
-      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-    } catch {
-      // ignore temp cleanup failure
-    }
-    throw err;
-  }
-}
 
 interface ServerPortalData {
   seededFromDefaults?: boolean;
@@ -539,10 +463,15 @@ function readUsers(): StoredUser[] {
   ensureStorageDirectories();
   if (!fs.existsSync(USERS_FILE_PATH)) {
     writeUsers(DEFAULT_USERS, { skipExistingLookup: true });
-    return cloneTopLevelJson(DEFAULT_USERS);
+    return DEFAULT_USERS;
   }
-  const parsed = readJsonFileCached<unknown>(USERS_FILE_PATH, () => DEFAULT_USERS);
-  return Array.isArray(parsed) ? (parsed as StoredUser[]) : cloneTopLevelJson(DEFAULT_USERS);
+  try {
+    const raw = fs.readFileSync(USERS_FILE_PATH, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : DEFAULT_USERS;
+  } catch {
+    return DEFAULT_USERS;
+  }
 }
 
 function writeUsers(users: StoredUser[], options?: { skipExistingLookup?: boolean }): void {
@@ -570,21 +499,27 @@ function writeUsers(users: StoredUser[], options?: { skipExistingLookup?: boolea
       ...(nextHash ? { passwordHash: nextHash } : {}),
     };
   });
-  writeJsonFileAtomicSync(USERS_FILE_PATH, sanitized);
+  fs.writeFileSync(USERS_FILE_PATH, JSON.stringify(sanitized, null, 2), 'utf-8');
 }
 
 function readClients(): StoredClient[] {
   ensureStorageDirectories();
   if (!fs.existsSync(CLIENTS_FILE_PATH)) {
     writeClients(DEFAULT_CLIENTS);
-    return cloneTopLevelJson(DEFAULT_CLIENTS);
+    return DEFAULT_CLIENTS;
   }
-  const parsed = readJsonFileCached<unknown>(CLIENTS_FILE_PATH, () => DEFAULT_CLIENTS);
-  return Array.isArray(parsed) ? (parsed as StoredClient[]) : cloneTopLevelJson(DEFAULT_CLIENTS);
+  try {
+    const raw = fs.readFileSync(CLIENTS_FILE_PATH, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : DEFAULT_CLIENTS;
+  } catch {
+    return DEFAULT_CLIENTS;
+  }
 }
 
 function writeClients(clients: StoredClient[]): void {
-  writeJsonFileAtomicSync(CLIENTS_FILE_PATH, clients);
+  ensureStorageDirectories();
+  fs.writeFileSync(CLIENTS_FILE_PATH, JSON.stringify(clients, null, 2), 'utf-8');
 }
 
 function createDefaultPortalData(): ServerPortalData {
@@ -602,24 +537,27 @@ function readPortalData(): ServerPortalData {
   ensureStorageDirectories();
   if (!fs.existsSync(PORTAL_DATA_PATH)) {
     const initial = createDefaultPortalData();
-    writeJsonFileAtomicSync(PORTAL_DATA_PATH, initial);
+    fs.writeFileSync(PORTAL_DATA_PATH, JSON.stringify(initial, null, 2), 'utf-8');
     return initial;
   }
-  const parsed = readJsonFileCached<Partial<ServerPortalData> | null>(PORTAL_DATA_PATH, () => null);
-  if (!parsed || typeof parsed !== 'object') {
+  try {
+    const raw = fs.readFileSync(PORTAL_DATA_PATH, 'utf-8');
+    const parsed = JSON.parse(raw) as Partial<ServerPortalData>;
+    return {
+      seededFromDefaults: Boolean(parsed?.seededFromDefaults),
+      updatedAt: parsed?.updatedAt || new Date().toISOString(),
+      quarries: Array.isArray(parsed?.quarries) ? parsed.quarries : INITIAL_QUARRIES,
+      zones: Array.isArray(parsed?.zones) ? parsed.zones : INITIAL_ZONES,
+      surveys: Array.isArray(parsed?.surveys) ? parsed.surveys : INITIAL_SURVEYS,
+      stockpiles: Array.isArray(parsed?.stockpiles) ? parsed.stockpiles : INITIAL_STOCKPILES,
+    };
+  } catch {
     return createDefaultPortalData();
   }
-  return {
-    seededFromDefaults: Boolean(parsed.seededFromDefaults),
-    updatedAt: parsed.updatedAt || new Date().toISOString(),
-    quarries: Array.isArray(parsed.quarries) ? parsed.quarries : INITIAL_QUARRIES,
-    zones: Array.isArray(parsed.zones) ? parsed.zones : INITIAL_ZONES,
-    surveys: Array.isArray(parsed.surveys) ? parsed.surveys : INITIAL_SURVEYS,
-    stockpiles: Array.isArray(parsed.stockpiles) ? parsed.stockpiles : INITIAL_STOCKPILES,
-  };
 }
 
 function writePortalData(data: Omit<ServerPortalData, 'updatedAt' | 'seededFromDefaults'>): ServerPortalData {
+  ensureStorageDirectories();
   const payload: ServerPortalData = {
     seededFromDefaults: false,
     updatedAt: new Date().toISOString(),
@@ -628,7 +566,7 @@ function writePortalData(data: Omit<ServerPortalData, 'updatedAt' | 'seededFromD
     surveys: Array.isArray(data.surveys) ? data.surveys : [],
     stockpiles: Array.isArray(data.stockpiles) ? data.stockpiles : [],
   };
-  writeJsonFileAtomicSync(PORTAL_DATA_PATH, payload);
+  fs.writeFileSync(PORTAL_DATA_PATH, JSON.stringify(payload, null, 2), 'utf-8');
   return payload;
 }
 
@@ -791,8 +729,13 @@ function readRawDeliverablesIndex(): ServerDeliverableRecord[] {
   if (!fs.existsSync(indexPath)) {
     return [];
   }
-  const parsed = readJsonFileCached<unknown>(indexPath, () => []);
-  return Array.isArray(parsed) ? (parsed as ServerDeliverableRecord[]) : [];
+  try {
+    const raw = fs.readFileSync(indexPath, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
 function readDeliverablesIndex(): ServerDeliverableRecord[] {
@@ -815,7 +758,8 @@ function readDeliverablesIndex(): ServerDeliverableRecord[] {
 }
 
 function writeDeliverablesIndex(items: ServerDeliverableRecord[]): void {
-  writeJsonFileAtomicSync(DELIVERABLES_INDEX_PATH, items);
+  ensureStorageDirectories();
+  fs.writeFileSync(DELIVERABLES_INDEX_PATH, JSON.stringify(items, null, 2), 'utf-8');
 }
 
 const ALLOWED_PHOTO_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
@@ -848,8 +792,13 @@ function readRawStockpilePhotosIndex(): ServerStockpilePhotoRecord[] {
   if (!fs.existsSync(STOCKPILE_PHOTOS_INDEX_PATH)) {
     return [];
   }
-  const parsed = readJsonFileCached<unknown>(STOCKPILE_PHOTOS_INDEX_PATH, () => []);
-  return Array.isArray(parsed) ? (parsed as ServerStockpilePhotoRecord[]) : [];
+  try {
+    const raw = fs.readFileSync(STOCKPILE_PHOTOS_INDEX_PATH, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
 function readStockpilePhotosIndex(): ServerStockpilePhotoRecord[] {
@@ -861,7 +810,8 @@ function readStockpilePhotosIndex(): ServerStockpilePhotoRecord[] {
 }
 
 function writeStockpilePhotosIndex(items: ServerStockpilePhotoRecord[]): void {
-  writeJsonFileAtomicSync(STOCKPILE_PHOTOS_INDEX_PATH, items);
+  ensureStorageDirectories();
+  fs.writeFileSync(STOCKPILE_PHOTOS_INDEX_PATH, JSON.stringify(items, null, 2), 'utf-8');
 }
 
 function getAllFlightPhotoCandidatePaths(item: ServerFlightPhotoRecord): string[] {
@@ -890,8 +840,13 @@ function readRawFlightPhotosIndex(): ServerFlightPhotoRecord[] {
   if (!fs.existsSync(FLIGHT_PHOTOS_INDEX_PATH)) {
     return [];
   }
-  const parsed = readJsonFileCached<unknown>(FLIGHT_PHOTOS_INDEX_PATH, () => []);
-  return Array.isArray(parsed) ? (parsed as ServerFlightPhotoRecord[]) : [];
+  try {
+    const raw = fs.readFileSync(FLIGHT_PHOTOS_INDEX_PATH, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
 function readFlightPhotosIndex(): ServerFlightPhotoRecord[] {
@@ -903,7 +858,8 @@ function readFlightPhotosIndex(): ServerFlightPhotoRecord[] {
 }
 
 function writeFlightPhotosIndex(items: ServerFlightPhotoRecord[]): void {
-  writeJsonFileAtomicSync(FLIGHT_PHOTOS_INDEX_PATH, items);
+  ensureStorageDirectories();
+  fs.writeFileSync(FLIGHT_PHOTOS_INDEX_PATH, JSON.stringify(items, null, 2), 'utf-8');
 }
 
 function getAllZonePhotoCandidatePaths(item: ServerZonePhotoRecord): string[] {
@@ -927,8 +883,13 @@ function readRawZonePhotosIndex(): ServerZonePhotoRecord[] {
   if (!fs.existsSync(ZONE_PHOTOS_INDEX_PATH)) {
     return [];
   }
-  const parsed = readJsonFileCached<unknown>(ZONE_PHOTOS_INDEX_PATH, () => []);
-  return Array.isArray(parsed) ? (parsed as ServerZonePhotoRecord[]) : [];
+  try {
+    const raw = fs.readFileSync(ZONE_PHOTOS_INDEX_PATH, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
 function readZonePhotosIndex(): ServerZonePhotoRecord[] {
@@ -940,7 +901,8 @@ function readZonePhotosIndex(): ServerZonePhotoRecord[] {
 }
 
 function writeZonePhotosIndex(items: ServerZonePhotoRecord[]): void {
-  writeJsonFileAtomicSync(ZONE_PHOTOS_INDEX_PATH, items);
+  ensureStorageDirectories();
+  fs.writeFileSync(ZONE_PHOTOS_INDEX_PATH, JSON.stringify(items, null, 2), 'utf-8');
 }
 
 function getAllFlightDxfCandidatePaths(item: FlightDxfOverlay): string[] {
@@ -967,8 +929,13 @@ function readRawFlightDxfIndex(): FlightDxfOverlay[] {
   if (!fs.existsSync(FLIGHT_DXF_INDEX_PATH)) {
     return [];
   }
-  const parsed = readJsonFileCached<unknown>(FLIGHT_DXF_INDEX_PATH, () => []);
-  return Array.isArray(parsed) ? (parsed as FlightDxfOverlay[]) : [];
+  try {
+    const raw = fs.readFileSync(FLIGHT_DXF_INDEX_PATH, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
 function readFlightDxfIndex(): FlightDxfOverlay[] {
@@ -980,7 +947,8 @@ function readFlightDxfIndex(): FlightDxfOverlay[] {
 }
 
 function writeFlightDxfIndex(items: FlightDxfOverlay[]): void {
-  writeJsonFileAtomicSync(FLIGHT_DXF_INDEX_PATH, items);
+  ensureStorageDirectories();
+  fs.writeFileSync(FLIGHT_DXF_INDEX_PATH, JSON.stringify(items, null, 2), 'utf-8');
 }
 
 function isProtectedStoragePath(targetPath: string): boolean {
@@ -988,7 +956,6 @@ function isProtectedStoragePath(targetPath: string): boolean {
   const protectedPaths = new Set([
     path.resolve(STORAGE_DIR),
     path.resolve(TMP_UPLOAD_DIR),
-    path.resolve(SESSION_SECRET_FILE_PATH),
     path.resolve(DELIVERABLES_INDEX_PATH),
     path.resolve(LEGACY_DELIVERABLES_INDEX_PATH),
     path.resolve(STOCKPILE_PHOTOS_INDEX_PATH),
@@ -1226,194 +1193,16 @@ const uploadChunk = multer({
   },
 });
 
-const COMPRESSIBLE_CONTENT_TYPE_RE =
-  /^(?:text\/|application\/(?:json|javascript|ecmascript|xml|x-javascript|dxf|x-dxf)|image\/svg\+xml|model\/obj)/i;
-const COMPRESSIBLE_FILE_EXT_RE = /\.(?:obj|dxf|mtl|ply|pcd|xyz|pts|txt|csv|json|gltf|js|css|html|svg)(?:$|\?)/i;
-const SKIP_COMPRESSION_EXT_RE = /\.(?:png|jpe?g|webp|gif|woff2?|zip|gz|laz|las|tif|tiff|pdf|glb)(?:$|\?)/i;
-
-function isCompressibleResponse(req: Request, res: Response): boolean {
-  if (req.method === 'HEAD' || req.headers.range) return false;
-  const acceptEncoding = String(req.headers['accept-encoding'] || '');
-  if (!/\bgzip\b/i.test(acceptEncoding)) return false;
-  if (res.statusCode === 204 || res.statusCode === 304 || res.statusCode < 200) return false;
-  if (res.getHeader('content-encoding') || res.getHeader('content-range')) return false;
-
-  const contentLengthHeader = res.getHeader('content-length');
-  if (contentLengthHeader !== undefined) {
-    const len = Number(contentLengthHeader);
-    if (Number.isFinite(len) && len < 1024) return false;
-  }
-
-  const contentType = String(res.getHeader('content-type') || '');
-  if (COMPRESSIBLE_CONTENT_TYPE_RE.test(contentType)) return true;
-
-  const reqPath = req.path || req.url || '';
-  if (SKIP_COMPRESSION_EXT_RE.test(reqPath)) return false;
-  const disp = String(res.getHeader('content-disposition') || '');
-  return COMPRESSIBLE_FILE_EXT_RE.test(reqPath) || COMPRESSIBLE_FILE_EXT_RE.test(disp);
-}
-
-function gzipCompressionMiddleware(req: Request, res: Response, next: NextFunction): void {
-  const acceptEncoding = String(req.headers['accept-encoding'] || '');
-  if (req.method === 'HEAD' || req.headers.range || !/\bgzip\b/i.test(acceptEncoding)) {
-    next();
-    return;
-  }
-
-  const origWrite = res.write.bind(res) as (...args: unknown[]) => boolean;
-  const origEnd = res.end.bind(res) as (...args: unknown[]) => Response;
-
-  let decided = false;
-  let gzipStream: zlib.Gzip | null = null;
-
-  const decideCompression = (chunk?: unknown, encoding?: BufferEncoding, isSingleEnd?: boolean): boolean => {
-    if (decided) return gzipStream !== null;
-    decided = true;
-
-    if (!isCompressibleResponse(req, res)) {
-      return false;
-    }
-
-    // For single-chunk JSON/small text responses, avoid streaming small bodies < 1 KB
-    if (isSingleEnd) {
-      const byteLen =
-        chunk === undefined || chunk === null
-          ? 0
-          : Buffer.isBuffer(chunk)
-            ? chunk.length
-            : Buffer.byteLength(String(chunk), encoding);
-      if (byteLen < 1024) {
-        return false;
-      }
-    }
-
-    res.removeHeader('Content-Length');
-    res.setHeader('Content-Encoding', 'gzip');
-    const existingVary = res.getHeader('Vary');
-    if (!existingVary) {
-      res.setHeader('Vary', 'Accept-Encoding');
-    } else if (!String(existingVary).toLowerCase().includes('accept-encoding')) {
-      res.setHeader('Vary', `${existingVary}, Accept-Encoding`);
-    }
-
-    gzipStream = zlib.createGzip({ level: 6 });
-    gzipStream.on('data', (compressedChunk: Buffer) => {
-      origWrite(compressedChunk);
-    });
-    gzipStream.on('end', () => {
-      origEnd();
-    });
-    gzipStream.on('error', () => {
-      gzipStream = null;
-      if (!res.writableEnded) {
-        origEnd();
-      }
-    });
-    res.on('close', () => {
-      if (gzipStream && !gzipStream.destroyed) {
-        gzipStream.destroy();
-      }
-    });
-    return true;
-  };
-
-  res.write = ((chunk: unknown, encodingOrCb?: BufferEncoding | (() => void), cb?: () => void) => {
-    const enc = typeof encodingOrCb === 'string' ? encodingOrCb : undefined;
-    const callback = typeof encodingOrCb === 'function' ? encodingOrCb : cb;
-    if (!decided) {
-      decideCompression(chunk, enc, false);
-    }
-    if (!gzipStream) {
-      return origWrite(chunk, encodingOrCb, cb);
-    }
-    if (enc) {
-      return gzipStream.write(chunk, enc, callback);
-    }
-    return gzipStream.write(chunk, callback);
-  }) as typeof res.write;
-
-  res.end = ((chunk?: unknown, encodingOrCb?: BufferEncoding | (() => void), cb?: () => void) => {
-    const enc = typeof encodingOrCb === 'string' ? encodingOrCb : undefined;
-    const callback = typeof encodingOrCb === 'function' ? encodingOrCb : cb;
-    if (!decided) {
-      decideCompression(chunk, enc, true);
-    }
-    if (!gzipStream) {
-      return origEnd(chunk, encodingOrCb, cb);
-    }
-    if (callback) {
-      gzipStream.once('end', callback);
-    }
-    if (chunk !== undefined && chunk !== null) {
-      if (enc) {
-        gzipStream.end(chunk, enc);
-      } else {
-        gzipStream.end(chunk);
-      }
-    } else {
-      gzipStream.end();
-    }
-    return res;
-  }) as typeof res.end;
-
-  next();
-}
-
-// Sliding-window login brute-force protection
-interface LoginAttemptBucket {
-  failures: number;
-  windowStart: number;
-  blockedUntil: number;
-}
-const LOGIN_MAX_FAILURES = 10;
-const LOGIN_WINDOW_MS = 5 * 60 * 1000;
-const LOGIN_BLOCK_MS = 5 * 60 * 1000;
-const loginAttemptsByKey = new Map<string, LoginAttemptBucket>();
-
-const loginCleanupInterval = setInterval(() => {
-  const now = Date.now();
-  for (const [k, bucket] of loginAttemptsByKey.entries()) {
-    if (bucket.blockedUntil < now && now - bucket.windowStart > LOGIN_WINDOW_MS) {
-      loginAttemptsByKey.delete(k);
-    }
-  }
-}, 5 * 60 * 1000);
-if (typeof loginCleanupInterval.unref === 'function') {
-  loginCleanupInterval.unref();
-}
-
-function getClientIpKey(req: Request): string {
-  const xff = req.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.trim()) {
-    return xff.split(',')[0].trim();
-  }
-  return req.ip || req.socket?.remoteAddress || 'unknown';
-}
-
-function isHttpsRequest(req: Request): boolean {
-  const proto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
-  return req.secure || proto.includes('https');
-}
-
 async function startServer(): Promise<void> {
   const app = express();
-  app.disable('x-powered-by');
 
-  app.use((_req: Request, res: Response, next: NextFunction) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
-    next();
-  });
-
-  app.use(gzipCompressionMiddleware);
   app.use(express.json({ limit: '10mb' }));
 
   // Basic health check
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
       ok: true,
-      version: '5.52',
+      version: '5.50',
       filesRootDir: FILES_ROOT_DIR,
       storageDir: STORAGE_DIR,
       security: {
@@ -1433,23 +1222,10 @@ async function startServer(): Promise<void> {
         res.status(400).json({ error: 'Debes introducir usuario/email y contraseña.' });
         return;
       }
-
+      const users = readUsers();
       const clean = String(usernameOrEmail).trim().toLowerCase();
       const cleanPass = String(password).trim();
-      const attemptKey = `${getClientIpKey(req)}::${clean}`;
-      const now = Date.now();
-      const existingBucket = loginAttemptsByKey.get(attemptKey);
-      if (existingBucket && existingBucket.blockedUntil > now) {
-        const retryAfterSec = Math.max(1, Math.ceil((existingBucket.blockedUntil - now) / 1000));
-        res.setHeader('Retry-After', String(retryAfterSec));
-        res.status(429).json({
-          error: 'Demasiados intentos de inicio de sesión fallidos. Espera unos minutos antes de volver a intentarlo.',
-          code: 'RATE_LIMITED',
-        });
-        return;
-      }
 
-      const users = readUsers();
       const matched = users.find(
         (u) =>
           (u.email.toLowerCase() === clean || (u.username && u.username.toLowerCase() === clean)) &&
@@ -1457,24 +1233,12 @@ async function startServer(): Promise<void> {
       );
 
       if (!matched || !verifyPassword(matched, cleanPass)) {
-        const currentBucket =
-          existingBucket && now - existingBucket.windowStart <= LOGIN_WINDOW_MS
-            ? existingBucket
-            : { failures: 0, windowStart: now, blockedUntil: 0 };
-        currentBucket.failures += 1;
-        if (currentBucket.failures >= LOGIN_MAX_FAILURES) {
-          currentBucket.blockedUntil = now + LOGIN_BLOCK_MS;
-        }
-        loginAttemptsByKey.set(attemptKey, currentBucket);
-
         res.status(401).json({
           error: 'Credenciales incorrectas o cuenta desactivada.',
           code: 'INVALID_CREDENTIALS',
         });
         return;
       }
-
-      loginAttemptsByKey.delete(attemptKey);
 
       const clients = readClients();
       const client = matched.clientId ? clients.find((c) => c.id === matched.clientId) : undefined;
@@ -1485,14 +1249,10 @@ async function startServer(): Promise<void> {
 
       const token = generateSessionToken(matched, client);
 
-      const cookieAttrs = isHttpsRequest(req)
-        ? 'HttpOnly; SameSite=None; Secure; Partitioned'
-        : 'HttpOnly; SameSite=Lax';
-
       // Set HTTP-Only Cookie with 7 days validity
       res.setHeader(
         'Set-Cookie',
-        `ingeodron_session_token=${token}; Path=/; ${cookieAttrs}; Max-Age=${7 * 24 * 3600}`
+        `ingeodron_session_token=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${7 * 24 * 3600}`
       );
 
       // Return sanitized user (strip internal password hashes)
@@ -1510,13 +1270,10 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/auth/logout', (req: Request, res: Response) => {
-    const cookieAttrs = isHttpsRequest(req)
-      ? 'HttpOnly; SameSite=None; Secure; Partitioned'
-      : 'HttpOnly; SameSite=Lax';
+  app.post('/api/auth/logout', (_req: Request, res: Response) => {
     res.setHeader(
       'Set-Cookie',
-      `ingeodron_session_token=; Path=/; ${cookieAttrs}; Max-Age=0`
+      'ingeodron_session_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0'
     );
     res.json({ ok: true });
   });
@@ -1736,25 +1493,30 @@ async function startServer(): Promise<void> {
     if (!fs.existsSync(MATERIALS_FILE_PATH)) {
       return { byClient: {}, defaultList: null };
     }
-    const parsed = readJsonFileCached<unknown>(MATERIALS_FILE_PATH, () => null);
-    if (Array.isArray(parsed)) {
-      return { byClient: {}, defaultList: [...parsed] };
-    }
-    if (parsed && typeof parsed === 'object') {
-      const obj = parsed as { byClient?: Record<string, unknown>; defaultList?: unknown };
-      const byClient: Record<string, unknown[]> = {};
-      if (obj.byClient && typeof obj.byClient === 'object' && !Array.isArray(obj.byClient)) {
-        for (const [k, val] of Object.entries(obj.byClient)) {
-          const cid = Number(k);
-          if (Number.isInteger(cid) && cid > 0 && Array.isArray(val)) {
-            byClient[String(cid)] = val;
+    try {
+      const raw = fs.readFileSync(MATERIALS_FILE_PATH, 'utf-8');
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return { byClient: {}, defaultList: parsed };
+      }
+      if (parsed && typeof parsed === 'object') {
+        const obj = parsed as { byClient?: Record<string, unknown>; defaultList?: unknown };
+        const byClient: Record<string, unknown[]> = {};
+        if (obj.byClient && typeof obj.byClient === 'object' && !Array.isArray(obj.byClient)) {
+          for (const [k, val] of Object.entries(obj.byClient)) {
+            const cid = Number(k);
+            if (Number.isInteger(cid) && cid > 0 && Array.isArray(val)) {
+              byClient[String(cid)] = val;
+            }
           }
         }
+        return {
+          byClient,
+          defaultList: Array.isArray(obj.defaultList) ? obj.defaultList : null,
+        };
       }
-      return {
-        byClient,
-        defaultList: Array.isArray(obj.defaultList) ? [...obj.defaultList] : null,
-      };
+    } catch {
+      // ignore corrupted materials.json
     }
     return { byClient: {}, defaultList: null };
   };
@@ -1763,7 +1525,8 @@ async function startServer(): Promise<void> {
     byClient: Record<string, unknown[]>;
     defaultList: unknown[] | null;
   }): void => {
-    writeJsonFileAtomicSync(MATERIALS_FILE_PATH, store);
+    ensureStorageDirectories();
+    fs.writeFileSync(MATERIALS_FILE_PATH, JSON.stringify(store, null, 2), 'utf-8');
   };
 
   app.get('/api/materials', requireAuth, (req: Request, res: Response) => {
@@ -3008,10 +2771,6 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    res.setHeader(
-      'Cache-Control',
-      req.query.v ? 'private, max-age=3600' : 'private, max-age=60, must-revalidate'
-    );
     res.sendFile(filePath);
   });
 
@@ -3302,10 +3061,6 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    res.setHeader(
-      'Cache-Control',
-      req.query.v ? 'private, max-age=3600' : 'private, max-age=60, must-revalidate'
-    );
     res.sendFile(filePath);
   });
 
@@ -3582,10 +3337,6 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    res.setHeader(
-      'Cache-Control',
-      req.query.v ? 'private, max-age=3600' : 'private, max-age=60, must-revalidate'
-    );
     res.sendFile(filePath);
   });
 

@@ -44,6 +44,7 @@ import { IngeodronLogo } from './components/IngeodronLogo.tsx';
 import { LoginPage } from './components/LoginPage.tsx';
 import { AppErrorBoundary } from './components/AppErrorBoundary.tsx';
 import { ConfirmDialog } from './components/ConfirmDialog.tsx';
+import { CopyStockpilesModal } from './components/CopyStockpilesModal.tsx';
 import { SortableTh } from './components/SortableTh.tsx';
 import { MultiFlightSelect } from './components/MultiFlightSelect.tsx';
 import { MultiZonePicker } from './components/MultiZonePicker.tsx';
@@ -70,8 +71,12 @@ import {
   surveyHasZone,
   surveyIntersectsZones,
 } from './utils/surveyZones.ts';
+import { FlightWebViewer } from './components/FlightWebViewer.tsx';
 import { FlightPhotosFormSection } from './components/FlightPhotosFormSection.tsx';
+import { FlightPhotosModal } from './components/FlightPhotosModal.tsx';
 import { ZonePhotoFormSection } from './components/ZonePhotoFormSection.tsx';
+import { ZonePhotoModal } from './components/ZonePhotoModal.tsx';
+import { StockpilePhotoModal } from './components/StockpilePhotoModal.tsx';
 import { fetchServerFlightPhotos, syncFlightPhotosOnSave } from './utils/flightPhotoUtils.ts';
 import {
   deleteZonePhotoServer,
@@ -80,21 +85,6 @@ import {
 } from './utils/zonePhotoUtils.ts';
 import { normalizeFlightWebUrl } from './utils/urlUtils.ts';
 
-const CopyStockpilesModal = lazy(() =>
-  import('./components/CopyStockpilesModal.tsx').then((m) => ({ default: m.CopyStockpilesModal }))
-);
-const FlightWebViewer = lazy(() =>
-  import('./components/FlightWebViewer.tsx').then((m) => ({ default: m.FlightWebViewer }))
-);
-const FlightPhotosModal = lazy(() =>
-  import('./components/FlightPhotosModal.tsx').then((m) => ({ default: m.FlightPhotosModal }))
-);
-const ZonePhotoModal = lazy(() =>
-  import('./components/ZonePhotoModal.tsx').then((m) => ({ default: m.ZonePhotoModal }))
-);
-const StockpilePhotoModal = lazy(() =>
-  import('./components/StockpilePhotoModal.tsx').then((m) => ({ default: m.StockpilePhotoModal }))
-);
 const ClientsUsersAdminPanel = lazy(() =>
   import('./components/ClientsUsersAdminPanel.tsx').then((m) => ({ default: m.ClientsUsersAdminPanel }))
 );
@@ -1429,36 +1419,6 @@ export default function App() {
     return stockpiles.filter((st) => surveyIds.has(st.surveyId));
   }, [stockpiles, currentSurveys]);
 
-  // O(1) lookup maps for render loops and computed views
-  const quarryByIdMap = useMemo(
-    () => new Map(quarries.map((q) => [q.id, q])),
-    [quarries]
-  );
-  const clientByIdMap = useMemo(
-    () => new Map(clients.map((c) => [c.id, c])),
-    [clients]
-  );
-  const surveyByIdMap = useMemo(
-    () => new Map(surveys.map((s) => [s.id, s])),
-    [surveys]
-  );
-  const currentSurveyByIdMap = useMemo(
-    () => new Map(currentSurveys.map((s) => [s.id, s])),
-    [currentSurveys]
-  );
-  const stockpilesBySurveyIdMap = useMemo(() => {
-    const map = new Map<number, Stockpile[]>();
-    for (const st of currentStockpiles) {
-      const bucket = map.get(st.surveyId);
-      if (bucket) {
-        bucket.push(st);
-      } else {
-        map.set(st.surveyId, [st]);
-      }
-    }
-    return map;
-  }, [currentStockpiles]);
-
   const isAdminView = authenticatedRole === 'admin' && currentUserRole === 'admin';
 
   const displayedSurveys = currentSurveys;
@@ -1842,7 +1802,7 @@ export default function App() {
     const rawRows = currentStockpiles
       .filter((st) => targetSurveyIds.has(st.surveyId))
       .map((st) => {
-        const survey = currentSurveyByIdMap.get(st.surveyId);
+        const survey = currentSurveys.find((s) => s.id === st.surveyId);
         const surveyZones = survey
           ? getSurveyZones(survey, currentQuarryZones)
           : [];
@@ -1889,7 +1849,7 @@ export default function App() {
   }, [
     tableFilteredSurveys,
     currentStockpiles,
-    currentSurveyByIdMap,
+    currentSurveys,
     currentQuarryZones,
     stockpilesTableSort,
   ]);
@@ -4122,12 +4082,12 @@ export default function App() {
                           const linkedQuarries = Array.from(
                             new Map(
                               linkedZones
-                                .map((z) => quarryByIdMap.get(z.quarryId))
+                                .map((z) => quarries.find((q) => q.id === z.quarryId))
                                 .filter((q): q is Quarry => Boolean(q))
                                 .map((q) => [q.id, q])
                             ).values()
                           );
-                          const flightStockpiles = stockpilesBySurveyIdMap.get(flight.id) ?? [];
+                          const flightStockpiles = currentStockpiles.filter((st) => st.surveyId === flight.id);
                           const isSingleZoneFlight = linkedZoneIds.length <= 1;
                           const zonePhotoEntries = Object.values(flight.zonePhotos || {}).filter((zp) =>
                             Boolean(zp?.photoUrl)
@@ -4861,7 +4821,7 @@ export default function App() {
                                 zStockpiles,
                                 zSurveys.length >= 2 ? zSurveys : chronSurveys
                               );
-                              const quarryName = quarryByIdMap.get(z.quarryId)?.name || '';
+                              const quarryName = quarries.find((q) => q.id === z.quarryId)?.name || '';
                               return { zone: z, zSurveys, quarryName, compRows };
                             })
                             .filter(
@@ -5175,7 +5135,7 @@ export default function App() {
                             const quarryLabel = Array.from(
                               new Set(
                                 sortedLinked
-                                  .map((z) => quarryByIdMap.get(z.quarryId)?.name)
+                                  .map((z) => quarries.find((q) => q.id === z.quarryId)?.name)
                                   .filter((qName): qName is string => Boolean(qName))
                               )
                             ).join(', ');
@@ -5483,7 +5443,7 @@ export default function App() {
                                           const linkedQuarries = Array.from(
                                             new Map(
                                               linkedZones
-                                                .map((z) => quarryByIdMap.get(z.quarryId))
+                                                .map((z) => quarries.find((q) => q.id === z.quarryId))
                                                 .filter((q): q is Quarry => Boolean(q))
                                                 .map((q) => [q.id, q])
                                             ).values()
@@ -6192,12 +6152,10 @@ export default function App() {
                       const meta = getDeliverableMeta(item.category);
                       const Icon = meta.icon;
                       const linkedFlight = item.surveyId
-                        ? surveyByIdMap.get(item.surveyId)
+                        ? surveys.find((s) => s.id === item.surveyId)
                         : undefined;
-                      const linkedQuarry = quarryByIdMap.get(item.quarryId);
-                      const linkedClient = linkedQuarry
-                        ? clientByIdMap.get(linkedQuarry.clientId)
-                        : undefined;
+                      const linkedQuarry = quarries.find((q) => q.id === item.quarryId);
+                      const linkedClient = clients.find((c) => c.id === linkedQuarry?.clientId);
                       const displayClientFolder =
                         item.clientFolder ||
                         buildClientFolderName(
@@ -6327,33 +6285,24 @@ export default function App() {
           {/* TAB 5: VISOR WEB INTEGRADO DEL VUELO */}
           {hasQuarryScope && activeTab === 'tab-web-viewer' && canAccessWebViewer && (
             <AppErrorBoundary compact title="Error al cargar el visor web del vuelo">
-              <Suspense
-                fallback={
-                  <div className="glass-panel p-8 rounded-xl border border-gray-800 flex items-center justify-center gap-2 text-xs text-gray-400">
-                    <Loader2 className="w-5 h-5 animate-spin text-sky-400" />
-                    <span>Cargando visor web del vuelo...</span>
-                  </div>
-                }
-              >
-                <FlightWebViewer
-                  surveys={headerSortedSurveys}
-                  zones={currentQuarryZones}
-                  quarries={quarries}
-                  activeFlight={activeFlight}
-                  selectedWebFlightId={selectedWebFlightId}
-                  onSelectFlight={(flightId) => {
-                    const target = currentSurveyByIdMap.get(flightId);
-                    if (target) {
-                      handleOpenFlightWeb(target);
-                    } else {
-                      setSelectedWebFlightId(flightId);
-                    }
-                  }}
-                  isAdmin={authenticatedRole === 'admin' && currentUserRole === 'admin'}
-                  onEditFlight={(flight) => handleOpenEditFlight(flight)}
-                  onBackToFlights={() => setActiveTab('tab-flights')}
-                />
-              </Suspense>
+              <FlightWebViewer
+                surveys={headerSortedSurveys}
+                zones={currentQuarryZones}
+                quarries={quarries}
+                activeFlight={activeFlight}
+                selectedWebFlightId={selectedWebFlightId}
+                onSelectFlight={(flightId) => {
+                  const target = currentSurveys.find((s) => s.id === flightId);
+                  if (target) {
+                    handleOpenFlightWeb(target);
+                  } else {
+                    setSelectedWebFlightId(flightId);
+                  }
+                }}
+                isAdmin={authenticatedRole === 'admin' && currentUserRole === 'admin'}
+                onEditFlight={(flight) => handleOpenEditFlight(flight)}
+                onBackToFlights={() => setActiveTab('tab-flights')}
+              />
             </AppErrorBoundary>
           )}
 
@@ -7022,44 +6971,36 @@ export default function App() {
       }
 
       {/* MODAL VISTA PREVIA AMPLIADA DE FOTO DE ACOPIO */}
-      {previewStockpilePhoto && (
-        <Suspense fallback={null}>
-          <StockpilePhotoModal
-            stockpile={previewStockpilePhoto}
-            onClose={() => setPreviewStockpilePhoto(null)}
-            onDownload={handleDownloadStockpilePhoto}
-          />
-        </Suspense>
-      )}
+      <StockpilePhotoModal
+        stockpile={previewStockpilePhoto}
+        onClose={() => setPreviewStockpilePhoto(null)}
+        onDownload={handleDownloadStockpilePhoto}
+      />
 
       {/* MODAL GALERÍA DE FOTOS DEL VUELO Y POR ZONA */}
-      {previewFlightPhotos && (
-        <Suspense fallback={null}>
-          <FlightPhotosModal
-            flight={previewFlightPhotos.flight}
-            zones={zones}
-            initialFocusZoneId={previewFlightPhotos.focusZoneId ?? null}
-            isAdmin={authenticatedRole === 'admin' && currentUserRole === 'admin'}
-            onClose={() => setPreviewFlightPhotos(null)}
-            onEditFlight={(fl) => handleOpenEditFlight(fl)}
-            onNotify={(title, message, variant) => showToast(title, message, variant)}
-          />
-        </Suspense>
-      )}
+      <FlightPhotosModal
+        flight={previewFlightPhotos?.flight ?? null}
+        zones={zones}
+        initialFocusZoneId={previewFlightPhotos?.focusZoneId ?? null}
+        isAdmin={authenticatedRole === 'admin' && currentUserRole === 'admin'}
+        onClose={() => setPreviewFlightPhotos(null)}
+        onEditFlight={(fl) => handleOpenEditFlight(fl)}
+        onNotify={(title, message, variant) => showToast(title, message, variant)}
+      />
 
       {/* MODAL FOTOGRAFÍA DE ZONA */}
-      {previewZonePhoto && (
-        <Suspense fallback={null}>
-          <ZonePhotoModal
-            zone={previewZonePhoto}
-            quarry={quarryByIdMap.get(previewZonePhoto.quarryId) ?? null}
-            isAdmin={authenticatedRole === 'admin' && currentUserRole === 'admin'}
-            onClose={() => setPreviewZonePhoto(null)}
-            onEditZone={(zn) => handleOpenEditZone(zn)}
-            onNotify={(title, message, variant) => showToast(title, message, variant)}
-          />
-        </Suspense>
-      )}
+      <ZonePhotoModal
+        zone={previewZonePhoto}
+        quarry={
+          previewZonePhoto
+            ? quarries.find((q) => q.id === previewZonePhoto.quarryId) ?? null
+            : null
+        }
+        isAdmin={authenticatedRole === 'admin' && currentUserRole === 'admin'}
+        onClose={() => setPreviewZonePhoto(null)}
+        onEditZone={(zn) => handleOpenEditZone(zn)}
+        onNotify={(title, message, variant) => showToast(title, message, variant)}
+      />
 
       {/* MODAL CREAR / EDITAR VUELO */}
       {
@@ -7843,30 +7784,26 @@ export default function App() {
         </div>
       )}
 
-      {copyStockpilesModal.open && (
-        <Suspense fallback={null}>
-          <CopyStockpilesModal
-            isOpen={copyStockpilesModal.open}
-            onClose={() => setCopyStockpilesModal({ open: false })}
-            clients={clients}
-            quarries={quarries}
-            zones={zones}
-            surveys={surveys}
-            stockpiles={stockpiles}
-            initialClientId={copyStockpilesModal.clientId}
-            initialZoneId={copyStockpilesModal.zoneId}
-            initialSourceSurveyId={copyStockpilesModal.sourceSurveyId}
-            initialStockpileId={copyStockpilesModal.stockpileId}
-            onCopied={async ({ copied, sourceSurvey, targetSurvey, zone }) => {
-              await fetchData();
-              showToast(
-                'Acopios Copiados',
-                `Se copiaron ${copied.length} ${copied.length === 1 ? 'acopio' : 'acopios'} de ${sourceSurvey.flightCode} a ${targetSurvey.flightCode} (${zone.name}) con desmonte y terraplén a 0 m³.`
-              );
-            }}
-          />
-        </Suspense>
-      )}
+      <CopyStockpilesModal
+        isOpen={copyStockpilesModal.open}
+        onClose={() => setCopyStockpilesModal({ open: false })}
+        clients={clients}
+        quarries={quarries}
+        zones={zones}
+        surveys={surveys}
+        stockpiles={stockpiles}
+        initialClientId={copyStockpilesModal.clientId}
+        initialZoneId={copyStockpilesModal.zoneId}
+        initialSourceSurveyId={copyStockpilesModal.sourceSurveyId}
+        initialStockpileId={copyStockpilesModal.stockpileId}
+        onCopied={async ({ copied, sourceSurvey, targetSurvey, zone }) => {
+          await fetchData();
+          showToast(
+            'Acopios Copiados',
+            `Se copiaron ${copied.length} ${copied.length === 1 ? 'acopio' : 'acopios'} de ${sourceSurvey.flightCode} a ${targetSurvey.flightCode} (${zone.name}) con desmonte y terraplén a 0 m³.`
+          );
+        }}
+      />
     </div>
   );
 }
