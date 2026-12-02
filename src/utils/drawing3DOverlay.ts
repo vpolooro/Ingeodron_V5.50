@@ -4,7 +4,7 @@ import { formatEsInt, formatEsNumber } from './numberFormat.ts';
 import {
   MATERIALS_UPDATED_EVENT,
   formatMaterialDisplayName,
-  getMaterialDensityCatalog,
+  getClientMaterialDensityCatalog,
 } from './materialDensities.ts';
 
 export type DrawToolMode = 'orbit' | 'line' | 'polygon' | 'zone' | 'pin' | 'annotation';
@@ -61,37 +61,40 @@ export interface StockpileMaterialPreset {
   name: string;
   category: string;
   densityTonM3: number;
-  minDensity: number;
-  maxDensity: number;
   note: string;
   color: string;
 }
 
-export function getStockpileMaterialPresets(): StockpileMaterialPreset[] {
-  return getMaterialDensityCatalog().map((entry) => ({
+export function getStockpileMaterialPresets(
+  clientId?: number | null
+): StockpileMaterialPreset[] {
+  return getClientMaterialDensityCatalog(clientId).map((entry) => ({
     id: entry.id,
     name: formatMaterialDisplayName(entry),
     category: entry.category,
     densityTonM3: entry.defaultDensity,
-    minDensity: entry.minDensity,
-    maxDensity: entry.maxDensity,
     note: entry.note,
     color: entry.color,
   }));
 }
 
-export function useStockpileMaterialPresets(): StockpileMaterialPreset[] {
-  const [presets, setPresets] = useState<StockpileMaterialPreset[]>(() => getStockpileMaterialPresets());
+export function useStockpileMaterialPresets(
+  clientId?: number | null
+): StockpileMaterialPreset[] {
+  const [presets, setPresets] = useState<StockpileMaterialPreset[]>(() =>
+    getStockpileMaterialPresets(clientId)
+  );
 
   useEffect(() => {
-    const sync = () => setPresets(getStockpileMaterialPresets());
+    const sync = () => setPresets(getStockpileMaterialPresets(clientId));
+    sync();
     window.addEventListener(MATERIALS_UPDATED_EVENT, sync);
     window.addEventListener('storage', sync);
     return () => {
       window.removeEventListener(MATERIALS_UPDATED_EVENT, sync);
       window.removeEventListener('storage', sync);
     };
-  }, []);
+  }, [clientId]);
 
   return presets;
 }

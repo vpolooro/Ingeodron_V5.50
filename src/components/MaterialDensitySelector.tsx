@@ -3,16 +3,21 @@ import {
   MATERIALS_UPDATED_EVENT,
   MaterialDensityEntry,
   formatMaterialDisplayName,
+  getClientMaterialDensityCatalog,
   getMaterialCategories,
-  getMaterialDensityCatalog,
 } from '../utils/materialDensities.ts';
 import { formatEsNumber } from '../utils/numberFormat.ts';
 
 interface MaterialDensitySelectorProps {
+  clientId?: number | null;
   density: number;
   materialName?: string;
   canUpdateMaterial?: boolean;
-  onSelectDensity: (nextDensity: number, suggestedMaterial?: string) => void;
+  onSelectDensity: (
+    nextDensity: number,
+    suggestedMaterial?: string,
+    suggestedCostPerTonEur?: number
+  ) => void;
   onChangeCustomMaterial?: (customMaterial: string) => void;
 }
 
@@ -34,23 +39,27 @@ function findCatalogEntryByMaterial(
 }
 
 export const MaterialDensitySelector: React.FC<MaterialDensitySelectorProps> = ({
+  clientId = null,
   density,
   materialName,
   canUpdateMaterial = false,
   onSelectDensity,
   onChangeCustomMaterial,
 }) => {
-  const [catalog, setCatalog] = useState<MaterialDensityEntry[]>(() => getMaterialDensityCatalog());
+  const [catalog, setCatalog] = useState<MaterialDensityEntry[]>(() =>
+    getClientMaterialDensityCatalog(clientId)
+  );
 
   useEffect(() => {
-    const syncCatalog = () => setCatalog(getMaterialDensityCatalog());
+    const syncCatalog = () => setCatalog(getClientMaterialDensityCatalog(clientId));
+    syncCatalog();
     window.addEventListener(MATERIALS_UPDATED_EVENT, syncCatalog);
     window.addEventListener('storage', syncCatalog);
     return () => {
       window.removeEventListener(MATERIALS_UPDATED_EVENT, syncCatalog);
       window.removeEventListener('storage', syncCatalog);
     };
-  }, []);
+  }, [clientId]);
 
   const [selectedId, setSelectedId] = useState<string>(() => {
     const matched = findCatalogEntryByMaterial(catalog, materialName);
@@ -65,6 +74,8 @@ export const MaterialDensitySelector: React.FC<MaterialDensitySelectorProps> = (
       setSelectedId(matched.id);
     } else if (materialName && materialName.trim()) {
       setSelectedId(CUSTOM_MATERIAL_VALUE);
+    } else {
+      setSelectedId('');
     }
   }, [catalog, materialName]);
 
@@ -91,7 +102,8 @@ export const MaterialDensitySelector: React.FC<MaterialDensitySelectorProps> = (
     if (!entry) return;
     onSelectDensity(
       entry.defaultDensity,
-      canUpdateMaterial ? formatMaterialDisplayName(entry) : undefined
+      canUpdateMaterial ? formatMaterialDisplayName(entry) : undefined,
+      entry.costPerTonEur
     );
   };
 
@@ -113,7 +125,8 @@ export const MaterialDensitySelector: React.FC<MaterialDensitySelectorProps> = (
                 .filter((item) => item.category === category)
                 .map((item) => (
                   <option key={item.id} value={item.id}>
-                    {(item.displayName && item.displayName.trim()) || item.name} ({formatEsNumber(item.minDensity, 2)} – {formatEsNumber(item.maxDensity, 2)} t/m³)
+                    {(item.displayName && item.displayName.trim()) || item.name} ({formatEsNumber(item.defaultDensity, 2)} t/m³)
+                    {item.costPerTonEur !== undefined ? ` · ${formatEsNumber(item.costPerTonEur, 2)} €/t` : ''}
                   </option>
                 ))}
             </optgroup>
@@ -150,9 +163,16 @@ export const MaterialDensitySelector: React.FC<MaterialDensitySelectorProps> = (
             <span className="font-semibold text-amber-300">
               {selectedEntry.category}: {selectedEntry.name}
             </span>
-            <span className="font-mono text-gray-300">
-              Rango: {formatEsNumber(selectedEntry.minDensity, 2)} – {formatEsNumber(selectedEntry.maxDensity, 2)} t/m³
-            </span>
+            <div className="flex items-center gap-2">
+              {selectedEntry.costPerTonEur !== undefined && (
+                <span className="font-mono text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded px-1.5 py-0.5 text-[10px]">
+                  Ref: {formatEsNumber(selectedEntry.costPerTonEur, 2)} €/t
+                </span>
+              )}
+              <span className="font-mono text-gray-300">
+                Densidad aparente: {formatEsNumber(selectedEntry.defaultDensity, 2)} t/m³
+              </span>
+            </div>
           </div>
           {selectedEntry.note && (
             <p className="text-[11px] text-gray-400 leading-snug">
@@ -161,32 +181,22 @@ export const MaterialDensitySelector: React.FC<MaterialDensitySelectorProps> = (
           )}
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[10px] text-gray-400 mr-1">Aplicar densidad:</span>
-            {[
-              { label: 'Mín.', val: selectedEntry.minDensity },
-              { label: 'Media', val: selectedEntry.defaultDensity },
-              { label: 'Máx.', val: selectedEntry.maxDensity },
-            ].map((opt) => {
-              const isActive = Math.abs((density || 0) - opt.val) < 0.005;
-              return (
-                <button
-                  key={opt.label}
-                  type="button"
-                  onClick={() =>
-                    onSelectDensity(
-                      opt.val,
-                      canUpdateMaterial ? formatMaterialDisplayName(selectedEntry) : undefined
-                    )
-                  }
-                  className={`px-2 py-1 rounded border text-[11px] font-mono font-semibold transition cursor-pointer ${
-                    isActive
-                      ? 'bg-amber-600 border-amber-500 text-white'
-                      : 'bg-[#0b0f17] border-gray-700 text-amber-300 hover:border-amber-400'
-                  }`}
-                >
-                  {opt.label} {formatEsNumber(opt.val, 2)}
-                </button>
-              );
-            })}
+            <button
+              type="button"
+              onClick={() =>
+                onSelectDensity(
+                  selectedEntry.defaultDensity,
+                  canUpdateMaterial ? formatMaterialDisplayName(selectedEntry) : undefined
+                )
+              }
+              className={`px-2.5 py-1 rounded border text-[11px] font-mono font-semibold transition cursor-pointer ${
+                Math.abs((density || 0) - selectedEntry.defaultDensity) < 0.005
+                  ? 'bg-amber-600 border-amber-500 text-white'
+                  : 'bg-[#0b0f17] border-gray-700 text-amber-300 hover:border-amber-400'
+              }`}
+            >
+              Aparente {formatEsNumber(selectedEntry.defaultDensity, 2)} t/m³
+            </button>
           </div>
         </div>
       )}

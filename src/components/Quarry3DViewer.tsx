@@ -102,6 +102,7 @@ export interface External3DSource {
 
 interface Quarry3DViewerProps {
   quarry: Quarry | null;
+  clientId?: number | null;
   activeFlight?: Survey;
   terrain: QuarryTerrainData;
   external3DSource?: External3DSource | null;
@@ -206,6 +207,7 @@ const ELEVATION_STOPS = [
 
 export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
   quarry,
+  clientId = null,
   activeFlight,
   terrain,
   external3DSource = null,
@@ -281,7 +283,7 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
   const [isCssFullscreen, setIsCssFullscreen] = useState<boolean>(false);
   const isFullscreen = isNativeFullscreen || isCssFullscreen;
 
-  const materialPresets = useStockpileMaterialPresets();
+  const materialPresets = useStockpileMaterialPresets(quarry?.clientId ?? clientId);
   const defaultMaterialPreset = materialPresets[2] ??
     materialPresets[0] ?? { name: 'Caliza', densityTonM3: 1.65, color: '#eab308' };
   const [drawTool, setDrawTool] = useState<DrawToolMode>('orbit');

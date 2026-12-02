@@ -22,7 +22,7 @@ import {
   MATERIALS_UPDATED_EVENT,
   MaterialDensityEntry,
   formatMaterialDisplayName,
-  getMaterialDensityCatalog,
+  getClientMaterialDensityCatalog,
 } from '../utils/materialDensities.ts';
 import { localDataStore } from '../utils/localDataStore.ts';
 import { formatDateEu } from '../utils/dateUtils.ts';
@@ -108,8 +108,10 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
   onClose,
   onSuccess,
 }) => {
-  const [catalog, setCatalog] = useState<MaterialDensityEntry[]>(() => getMaterialDensityCatalog());
   const [selectedClientId, setSelectedClientId] = useState<number>(defaultClientId || clients[0]?.id || 0);
+  const [catalog, setCatalog] = useState<MaterialDensityEntry[]>(() =>
+    getClientMaterialDensityCatalog(defaultClientId || clients[0]?.id || 0)
+  );
   const [selectedSurveyId, setSelectedSurveyId] = useState<number>(defaultSurveyId || 0);
   const [defaultMaterialId, setDefaultMaterialId] = useState<string>('');
   const [defaultType, setDefaultType] = useState<Stockpile['stockpileType']>('stockpile');
@@ -127,17 +129,22 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
   const wasOpenRef = useRef<boolean>(false);
 
   useEffect(() => {
-    const sync = () => setCatalog(getMaterialDensityCatalog());
+    const sync = () => setCatalog(getClientMaterialDensityCatalog(selectedClientId));
+    sync();
     window.addEventListener(MATERIALS_UPDATED_EVENT, sync);
     window.addEventListener('storage', sync);
     return () => {
       window.removeEventListener(MATERIALS_UPDATED_EVENT, sync);
       window.removeEventListener('storage', sync);
     };
-  }, []);
+  }, [selectedClientId]);
 
   useEffect(() => {
-    if (!defaultMaterialId && catalog.length > 0) {
+    if (catalog.length === 0) {
+      if (defaultMaterialId) setDefaultMaterialId('');
+      return;
+    }
+    if (!defaultMaterialId || !catalog.some((m) => m.id === defaultMaterialId)) {
       setDefaultMaterialId(catalog[0].id);
     }
   }, [catalog, defaultMaterialId]);

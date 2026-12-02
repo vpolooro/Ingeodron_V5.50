@@ -54,6 +54,8 @@ import {
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { CopyStockpilesModal } from './CopyStockpilesModal.tsx';
 import { MaterialDensitySelector } from './MaterialDensitySelector.tsx';
+import { removeClientMaterialDensityCatalog } from '../utils/materialDensities.ts';
+import { InlineCostCell } from './InlineCostCell.tsx';
 import { MultiZonePicker } from './MultiZonePicker.tsx';
 import { FlightPhotosFormSection } from './FlightPhotosFormSection.tsx';
 import { FlightPhotosModal } from './FlightPhotosModal.tsx';
@@ -860,6 +862,12 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
           stockpiles: ownedStockpiles,
         });
         localDataStore.deleteClient(c.id);
+        removeClientMaterialDensityCatalog(c.id);
+        void fetch('/api/materials/sync', {
+          method: 'POST',
+          headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ deleteClientId: c.id }),
+        }).catch(() => {});
         await syncServerClients();
         await syncServerUsers();
         onNotify('Cliente Eliminado', `${c.name} y sus archivos eliminados del registro.`);
@@ -1692,6 +1700,32 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       await onRefreshData();
     } catch (err: any) {
       onNotify('Error en Acopio', err.message || 'No se pudo guardar el acopio.');
+    }
+  };
+
+  const handleQuickUpdateStockpileCost = async (
+    st: Stockpile,
+    nextCostPerTonEur: number | undefined
+  ) => {
+    try {
+      const updated = localDataStore.updateStockpile(st.id, {
+        costPerTonEur: nextCostPerTonEur,
+      });
+      await onRefreshData();
+      if (updated) {
+        if (nextCostPerTonEur !== undefined) {
+          const totalCostEur =
+            Math.round(Math.abs(updated.tonnageEst || 0) * nextCostPerTonEur * 100) / 100;
+          onNotify(
+            'Coste Actualizado',
+            `${st.name}: ${formatEsNumber(nextCostPerTonEur, 2)} €/t → ${formatEsNumber(totalCostEur, 2)} €`
+          );
+        } else {
+          onNotify('Coste Eliminado', `${st.name}: sin coste asignado`);
+        }
+      }
+    } catch (err: any) {
+      onNotify('Error de Coste', err.message || 'No se pudo actualizar el coste por tonelada.');
     }
   };
 
@@ -3183,32 +3217,36 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                                 <td className="p-2 md:p-3 text-right font-mono whitespace-nowrap">
                                   <div className="text-blue-400 font-bold">{formatEsNumber(st.netVolumeM3)} m³</div>
                                   <div className="text-[11px] md:text-xs text-cyan-300">{formatEsNumber(st.tonnageEst)} t</div>
-                                  {typeof st.costPerTonEur === 'number' &&
-                                    Number.isFinite(st.costPerTonEur) &&
-                                    st.costPerTonEur >= 0 && (
-                                      <div className="md:hidden text-[10px] text-emerald-300 font-semibold">
-                                        {formatEsNumber(
-                                          Math.round(Math.abs(st.tonnageEst || 0) * st.costPerTonEur * 100) /
-                                            100,
-                                          2
-                                        )}{' '}
-                                        € ({formatEsNumber(st.costPerTonEur, 2)} €/t)
-                                      </div>
-                                    )}
+                                  <div className="md:hidden mt-1 flex flex-col items-end gap-0.5">
+                                    <InlineCostCell
+                                      compact
+                                      value={st.costPerTonEur}
+                                      stockpileName={st.name}
+                                      onCommit={(nextCost) => handleQuickUpdateStockpileCost(st, nextCost)}
+                                    />
+                                    {typeof st.costPerTonEur === 'number' &&
+                                      Number.isFinite(st.costPerTonEur) &&
+                                      st.costPerTonEur >= 0 && (
+                                        <div className="text-[10px] text-emerald-300 font-semibold">
+                                          {formatEsNumber(
+                                            Math.round(Math.abs(st.tonnageEst || 0) * st.costPerTonEur * 100) /
+                                              100,
+                                            2
+                                          )}{' '}
+                                          €
+                                        </div>
+                                      )}
+                                  </div>
                                   <div className="hidden md:block text-xs text-purple-300">
                                     {formatEsNumber(st.areaM2 ?? Math.round(Math.max(Math.abs(st.fillVolumeM3), Math.abs(st.cutVolumeM3)) / 6.2))} m²
                                   </div>
                                 </td>
                                 <td className="hidden md:table-cell p-2.5 md:p-3 text-right font-mono whitespace-nowrap tabular-nums">
-                                  {typeof st.costPerTonEur === 'number' &&
-                                  Number.isFinite(st.costPerTonEur) &&
-                                  st.costPerTonEur >= 0 ? (
-                                    <span className="text-amber-200 font-semibold">
-                                      {formatEsNumber(st.costPerTonEur, 2)} €/t
-                                    </span>
-                                  ) : (
-                                    <span className="text-gray-500">—</span>
-                                  )}
+                                  <InlineCostCell
+                                    value={st.costPerTonEur}
+                                    stockpileName={st.name}
+                                    onCommit={(nextCost) => handleQuickUpdateStockpileCost(st, nextCost)}
+                                  />
                                 </td>
                                 <td className="hidden md:table-cell p-2.5 md:p-3 text-right font-mono whitespace-nowrap tabular-nums">
                                   {typeof st.costPerTonEur === 'number' &&
@@ -4364,24 +4402,47 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
               </div>
 
               <div className="bg-[#0b0f17]/80 border border-gray-800 rounded-xl p-3 space-y-2.5">
-                <MaterialDensitySelector
-                  density={stockpileForm.densityTonM3}
-                  materialName={stockpileForm.material}
-                  canUpdateMaterial={true}
-                  onSelectDensity={(nextDensity, suggestedMaterial) =>
-                    setStockpileForm((prev) => ({
-                      ...prev,
-                      densityTonM3: nextDensity,
-                      ...(suggestedMaterial ? { material: suggestedMaterial } : {}),
-                    }))
-                  }
-                  onChangeCustomMaterial={(customMaterial) =>
-                    setStockpileForm((prev) => ({
-                      ...prev,
-                      material: customMaterial,
-                    }))
-                  }
-                />
+                {(() => {
+                  const surveyMatch = surveys.find((s) => s.id === Number(stockpileForm.surveyId));
+                  const surveyZoneIds = surveyMatch ? getSurveyZoneIds(surveyMatch) : [];
+                  const linkedZone =
+                    surveyZoneIds.length > 0
+                      ? zones.find((z) => surveyZoneIds.includes(z.id))
+                      : undefined;
+                  const linkedQuarry = linkedZone
+                    ? quarries.find((q) => q.id === linkedZone.quarryId)
+                    : undefined;
+                  const modalStockpileClientId =
+                    linkedQuarry?.clientId ??
+                    effectiveHeaderClient?.id ??
+                    activeHeaderClient?.id ??
+                    null;
+
+                  return (
+                    <MaterialDensitySelector
+                      clientId={modalStockpileClientId}
+                      density={stockpileForm.densityTonM3}
+                      materialName={stockpileForm.material}
+                      canUpdateMaterial={true}
+                      onSelectDensity={(nextDensity, suggestedMaterial, suggestedCost) =>
+                        setStockpileForm((prev) => ({
+                          ...prev,
+                          densityTonM3: nextDensity,
+                          ...(suggestedMaterial ? { material: suggestedMaterial } : {}),
+                          ...(suggestedCost !== undefined
+                            ? { costPerTonEur: String(suggestedCost) }
+                            : {}),
+                        }))
+                      }
+                      onChangeCustomMaterial={(customMaterial) =>
+                        setStockpileForm((prev) => ({
+                          ...prev,
+                          material: customMaterial,
+                        }))
+                      }
+                    />
+                  );
+                })()}
                 {(() => {
                   const previewNet = (Number(stockpileForm.fillVolumeM3) || 0) - (Number(stockpileForm.cutVolumeM3) || 0);
                   const previewDensity = Math.max(0.1, Number(stockpileForm.densityTonM3) || 1.68);

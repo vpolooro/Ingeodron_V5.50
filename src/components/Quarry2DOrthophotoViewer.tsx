@@ -62,6 +62,7 @@ type ProfilePresetId = 'A' | 'B' | 'custom';
 
 interface Quarry2DOrthophotoViewerProps {
   quarry: Quarry | null;
+  clientId?: number | null;
   activeFlight?: Survey;
   terrain: QuarryTerrainData;
   customOrthoCanvas?: HTMLCanvasElement | null;
@@ -103,6 +104,7 @@ function hexToRgba(hex: string, alpha: number): string {
 
 export const Quarry2DOrthophotoViewer: React.FC<Quarry2DOrthophotoViewerProps> = ({
   quarry,
+  clientId = null,
   activeFlight,
   terrain,
   customOrthoCanvas = null,
@@ -221,7 +223,7 @@ export const Quarry2DOrthophotoViewer: React.FC<Quarry2DOrthophotoViewerProps> =
   });
 
   // Drawing, Volume, Polygon, Pin & Annotation Tools (matching Visor 3D)
-  const materialPresets = useStockpileMaterialPresets();
+  const materialPresets = useStockpileMaterialPresets(quarry?.clientId ?? clientId);
   const defaultMaterialPreset = materialPresets[2] ??
     materialPresets[0] ?? { name: 'Caliza', densityTonM3: 1.65, color: '#eab308' };
   const [drawTool, setDrawTool] = useState<DrawToolMode>('orbit');

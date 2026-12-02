@@ -10,17 +10,21 @@ import {
   CheckCircle,
   Layers,
   FileCode2,
+  Building2,
+  Copy,
 } from 'lucide-react';
 import {
   MATERIALS_UPDATED_EVENT,
   MaterialDensityEntry,
-  deleteMaterialDensityEntry,
+  copyClientMaterialDensityCatalog,
+  deleteClientMaterialDensityEntry,
   formatDefaultMaterialDisplayName,
   formatMaterialDisplayName,
+  getClientMaterialDensityCatalog,
   getMaterialCategories,
-  getMaterialDensityCatalog,
-  resetMaterialDensityCatalog,
-  upsertMaterialDensityEntry,
+  hasCustomClientMaterialCatalog,
+  resetClientMaterialDensityCatalog,
+  upsertClientMaterialDensityEntry,
 } from '../utils/materialDensities.ts';
 import { formatEsNumber } from '../utils/numberFormat.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
@@ -59,9 +63,8 @@ interface MaterialFormState {
   category: string;
   name: string;
   displayName: string;
-  minDensity: string;
   defaultDensity: string;
-  maxDensity: string;
+  costPerTonEur: string;
   note: string;
   color: string;
 }
@@ -70,9 +73,8 @@ const EMPTY_FORM: MaterialFormState = {
   category: 'Caliza',
   name: '',
   displayName: '',
-  minDensity: '1.50',
   defaultDensity: '1.58',
-  maxDensity: '1.65',
+  costPerTonEur: '',
   note: '',
   color: '#eab308',
 };
@@ -97,8 +99,37 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
     setActiveSubTab(initialSection);
   }, [initialSection]);
 
+  const [selectedClientId, setSelectedClientId] = useState<number>(
+    () => activeClient?.id || clients[0]?.id || 0
+  );
+
+  useEffect(() => {
+    if (clients.length === 0) {
+      setSelectedClientId(0);
+      return;
+    }
+    if (!clients.some((c) => c.id === selectedClientId)) {
+      setSelectedClientId(activeClient?.id && clients.some((c) => c.id === activeClient.id) ? activeClient.id : clients[0].id);
+    }
+  }, [clients, activeClient?.id, selectedClientId]);
+
+  const selectedClient = useMemo(
+    () => clients.find((c) => c.id === selectedClientId) || null,
+    [clients, selectedClientId]
+  );
+
+  const [copySourceClientId, setCopySourceClientId] = useState<number>(0);
+  useEffect(() => {
+    const other = clients.find((c) => c.id !== selectedClientId);
+    if (!other) {
+      setCopySourceClientId(0);
+    } else if (!clients.some((c) => c.id === copySourceClientId && c.id !== selectedClientId)) {
+      setCopySourceClientId(other.id);
+    }
+  }, [clients, selectedClientId, copySourceClientId]);
+
   const [materials, setMaterials] = useState<MaterialDensityEntry[]>(() =>
-    getMaterialDensityCatalog()
+    getClientMaterialDensityCatalog(activeClient?.id || clients[0]?.id || 0)
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -120,16 +151,22 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
   });
 
   useEffect(() => {
-    const sync = () => setMaterials(getMaterialDensityCatalog());
+    setMaterials(getClientMaterialDensityCatalog(selectedClientId));
+    setCategoryFilter('all');
+  }, [selectedClientId]);
+
+  useEffect(() => {
+    const sync = () => setMaterials(getClientMaterialDensityCatalog(selectedClientId));
     window.addEventListener(MATERIALS_UPDATED_EVENT, sync);
     window.addEventListener('storage', sync);
     return () => {
       window.removeEventListener(MATERIALS_UPDATED_EVENT, sync);
       window.removeEventListener('storage', sync);
     };
-  }, []);
+  }, [selectedClientId]);
 
-  const syncServerMaterials = async (nextList: MaterialDensityEntry[]) => {
+  const syncServerMaterials = async (clientId: number, nextList: MaterialDensityEntry[]) => {
+    if (!clientId || clientId <= 0) return;
     try {
       const token = typeof window !== 'undefined' ? localStorage.getItem('ingeodron_token') : null;
       await fetch('/api/materials/sync', {
@@ -138,7 +175,7 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
           'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ materials: nextList }),
+        body: JSON.stringify({ clientId, materials: nextList }),
       });
     } catch {
       // Non-blocking when offline
@@ -168,6 +205,10 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
   }, [materials]);
 
   const handleOpenCreate = () => {
+    if (!selectedClientId) {
+      onNotify('Cliente Requerido', 'Selecciona un cliente antes de crear materiales.', 'error');
+      return;
+    }
     setFormState({
       ...EMPTY_FORM,
       category: categoryFilter !== 'all' ? categoryFilter : categories[0] || 'Caliza',
@@ -181,26 +222,25 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
       category: entry.category,
       name: entry.name,
       displayName: formatMaterialDisplayName(entry),
-      minDensity: entry.minDensity.toFixed(2),
       defaultDensity: entry.defaultDensity.toFixed(2),
-      maxDensity: entry.maxDensity.toFixed(2),
+      costPerTonEur:
+        typeof entry.costPerTonEur === 'number' &&
+        Number.isFinite(entry.costPerTonEur) &&
+        entry.costPerTonEur >= 0
+          ? String(entry.costPerTonEur)
+          : '',
       note: entry.note,
       color: entry.color || '#eab308',
     });
     setShowModal(true);
   };
 
-  const handleAutoMidpoint = () => {
-    const minVal = parseFloat(formState.minDensity.replace(',', '.'));
-    const maxVal = parseFloat(formState.maxDensity.replace(',', '.'));
-    if (Number.isFinite(minVal) && Number.isFinite(maxVal) && maxVal >= minVal) {
-      const mid = Math.round(((minVal + maxVal) / 2) * 100) / 100;
-      setFormState((prev) => ({ ...prev, defaultDensity: mid.toFixed(2) }));
-    }
-  };
-
   const handleSaveMaterial = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedClientId) {
+      onNotify('Cliente Requerido', 'Selecciona un cliente antes de guardar materiales.', 'error');
+      return;
+    }
     const cleanCategory = formState.category.trim();
     const cleanName = formState.name.trim();
     if (!cleanCategory || !cleanName) {
@@ -212,37 +252,38 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
       return;
     }
 
-    const minVal = parseFloat(formState.minDensity.replace(',', '.'));
-    const maxVal = parseFloat(formState.maxDensity.replace(',', '.'));
     const defVal = parseFloat(formState.defaultDensity.replace(',', '.'));
 
-    if (!Number.isFinite(minVal) || minVal <= 0 || !Number.isFinite(maxVal) || maxVal <= 0) {
+    if (!Number.isFinite(defVal) || defVal <= 0) {
       onNotify(
-        'Densidades Inválidas',
-        'Introduce valores numéricos positivos válidos para la densidad mínima y máxima.',
+        'Densidad Inválida',
+        'Introduce un valor numérico positivo válido para la densidad aparente.',
         'error'
       );
       return;
     }
 
-    if (maxVal < minVal) {
+    const rawCost = String(formState.costPerTonEur ?? '').trim().replace(',', '.');
+    const parsedCost = rawCost === '' ? NaN : Number(rawCost);
+    if (rawCost !== '' && (!Number.isFinite(parsedCost) || parsedCost < 0)) {
       onNotify(
-        'Rango Incorrecto',
-        'La densidad máxima debe ser mayor o igual que la densidad mínima.',
+        'Coste Inválido',
+        'Introduce un coste válido mayor o igual que 0 €/t o deja el campo vacío.',
         'error'
       );
       return;
     }
+    const cleanCost =
+      rawCost !== '' && Number.isFinite(parsedCost) && parsedCost >= 0
+        ? Math.round(parsedCost * 100) / 100
+        : undefined;
 
-    const safeDefault =
-      Number.isFinite(defVal) && defVal >= minVal && defVal <= maxVal
-        ? defVal
-        : Math.round(((minVal + maxVal) / 2) * 100) / 100;
+    const safeDefault = Math.max(0.1, Math.min(10, Math.round(defVal * 100) / 100));
 
     const cleanDisplayName = formState.displayName.trim();
     const autoDefaultDisplayName = formatDefaultMaterialDisplayName(cleanCategory, cleanName);
 
-    const updatedList = upsertMaterialDensityEntry({
+    const updatedList = upsertClientMaterialDensityEntry(selectedClientId, {
       id: formState.id,
       category: cleanCategory,
       name: cleanName,
@@ -250,38 +291,40 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
         cleanDisplayName && cleanDisplayName !== autoDefaultDisplayName
           ? cleanDisplayName
           : undefined,
-      minDensity: minVal,
-      maxDensity: maxVal,
       defaultDensity: safeDefault,
+      costPerTonEur: cleanCost,
       note: formState.note.trim(),
       color: formState.color || '#eab308',
     });
 
     setMaterials(updatedList);
-    await syncServerMaterials(updatedList);
+    await syncServerMaterials(selectedClientId, updatedList);
     setShowModal(false);
 
+    const clientLabel = selectedClient ? selectedClient.name : `Cliente #${selectedClientId}`;
     onNotify(
       formState.id ? 'Material Actualizado' : 'Nuevo Material Creado',
-      `${cleanCategory} · ${cleanName} (${formatEsNumber(minVal, 2)} – ${formatEsNumber(maxVal, 2)} t/m³) ya está disponible para los clientes.`,
+      `${cleanCategory} · ${cleanName} guardado exclusivamente para ${clientLabel}.`,
       'success'
     );
   };
 
   const handleRequestDelete = (entry: MaterialDensityEntry) => {
+    if (!selectedClientId) return;
+    const clientLabel = selectedClient ? selectedClient.name : `Cliente #${selectedClientId}`;
     setConfirmState({
       open: true,
-      title: 'Eliminar Material del Catálogo',
-      message: `¿Eliminar "${entry.name}" (${entry.category}) del catálogo de densidades? Los acopios ya existentes mantendrán su valor actual, pero dejará de aparecer como opción para los clientes.`,
+      title: `Eliminar Material de ${clientLabel}`,
+      message: `¿Eliminar "${entry.name}" (${entry.category}) de la lista de materiales de "${clientLabel}"? Los acopios ya existentes mantendrán su valor actual y no afectará a otros clientes.`,
       confirmLabel: 'Eliminar material',
       onConfirm: async () => {
         setConfirmState((prev) => ({ ...prev, open: false }));
-        const updatedList = deleteMaterialDensityEntry(entry.id);
+        const updatedList = deleteClientMaterialDensityEntry(selectedClientId, entry.id);
         setMaterials(updatedList);
-        await syncServerMaterials(updatedList);
+        await syncServerMaterials(selectedClientId, updatedList);
         onNotify(
           'Material Eliminado',
-          `"${entry.name}" eliminado del catálogo de parámetros.`,
+          `"${entry.name}" eliminado del catálogo de ${clientLabel}.`,
           'success'
         );
       },
@@ -289,22 +332,49 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
   };
 
   const handleRequestResetDefaults = () => {
+    if (!selectedClientId) return;
+    const clientLabel = selectedClient ? selectedClient.name : `Cliente #${selectedClientId}`;
     setConfirmState({
       open: true,
-      title: 'Restaurar Catálogo de Materiales Base',
-      message:
-        '¿Restaurar los 23 materiales y densidades de referencia originales? Se perderán los materiales personalizados creados o modificados en esta tabla.',
-      confirmLabel: 'Restaurar catálogo',
+      title: `Restaurar Lista Base para ${clientLabel}`,
+      message: `¿Restaurar los 23 materiales y densidades de referencia originales únicamente para "${clientLabel}"? Se perderán los cambios propios de este cliente sin afectar a los demás.`,
+      confirmLabel: 'Restaurar para este cliente',
       onConfirm: async () => {
         setConfirmState((prev) => ({ ...prev, open: false }));
-        const restored = resetMaterialDensityCatalog();
+        const restored = resetClientMaterialDensityCatalog(selectedClientId);
         setMaterials(restored);
-        await syncServerMaterials(restored);
+        await syncServerMaterials(selectedClientId, restored);
         setCategoryFilter('all');
         setSearchQuery('');
         onNotify(
           'Catálogo Restaurado',
-          'Se han restaurado los 23 materiales de referencia por defecto.',
+          `Se han restaurado los 23 materiales de referencia para ${clientLabel}.`,
+          'success'
+        );
+      },
+    });
+  };
+
+  const handleCopyFromClient = () => {
+    if (!selectedClientId || !copySourceClientId || copySourceClientId === selectedClientId) return;
+    const sourceClient = clients.find((c) => c.id === copySourceClientId);
+    const targetName = selectedClient?.name || `Cliente #${selectedClientId}`;
+    const sourceName = sourceClient?.name || `Cliente #${copySourceClientId}`;
+    setConfirmState({
+      open: true,
+      title: `Copiar Materiales a ${targetName}`,
+      message: `¿Reemplazar la lista actual de materiales de "${targetName}" con una copia independiente de los materiales de "${sourceName}"?`,
+      confirmLabel: 'Copiar lista',
+      onConfirm: async () => {
+        setConfirmState((prev) => ({ ...prev, open: false }));
+        const copied = copyClientMaterialDensityCatalog(copySourceClientId, selectedClientId);
+        setMaterials(copied);
+        await syncServerMaterials(selectedClientId, copied);
+        setCategoryFilter('all');
+        setSearchQuery('');
+        onNotify(
+          'Materiales Copiados',
+          `Lista de "${sourceName}" copiada como catálogo propio de "${targetName}".`,
           'success'
         );
       },
@@ -358,33 +428,35 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
         />
       ) : (
         <>
-      {/* Cabecera y KPIs */}
+      {/* Cabecera y Selector de Cliente */}
       <div className="glass-panel p-4 sm:p-6 rounded-2xl border border-gray-800 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
             <h2 className="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
               <Sliders className="w-5 h-5 text-emerald-400 shrink-0" />
-              <span>6. Configuración de Parámetros y Materiales</span>
+              <span>6. Materiales y Densidades por Cliente</span>
             </h2>
             <p className="text-xs text-gray-400">
-              Crea, edita o elimina materiales y rangos de densidad (t/m³). Todos los cambios quedan disponibles inmediatamente para que los clientes los elijan en sus acopios y visores 2D/3D.
+              Cada cliente dispone de su propia lista única e independiente de materiales, densidades (t/m³) y costes de referencia (€/t). Los cambios aplicados aquí solo afectan al cliente seleccionado.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              disabled={!selectedClientId}
               onClick={handleRequestResetDefaults}
-              className="px-3 py-2 bg-[#0b0f17] hover:bg-gray-800 text-gray-300 border border-gray-700 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
-              title="Restaurar los 23 materiales de referencia iniciales"
+              className="px-3 py-2 bg-[#0b0f17] hover:bg-gray-800 disabled:opacity-50 text-gray-300 border border-gray-700 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+              title="Restaurar los 23 materiales de referencia iniciales para este cliente"
             >
               <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
               <span>Restaurar Base</span>
             </button>
             <button
               type="button"
+              disabled={!selectedClientId}
               onClick={handleOpenCreate}
-              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold shadow inline-flex items-center gap-1.5 transition cursor-pointer"
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-lg text-xs font-bold shadow inline-flex items-center gap-1.5 transition cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Nuevo Material</span>
@@ -392,12 +464,90 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
           </div>
         </div>
 
+        {/* Selector de Cliente Único + Copiar de otro cliente */}
+        <div className="bg-[#0b0f17]/90 border border-amber-500/35 rounded-xl p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex-1 min-w-0 space-y-1">
+            <label
+              htmlFor="admin-materials-client-select"
+              className="text-[11px] uppercase tracking-wider font-bold text-amber-300 flex items-center gap-1.5"
+            >
+              <Building2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Cliente seleccionado (catálogo exclusivo):</span>
+            </label>
+            {clients.length === 0 ? (
+              <p className="text-xs text-gray-400">
+                No hay clientes creados todavía. Crea un cliente en la pestaña Administración para asignarle su lista de materiales.
+              </p>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  id="admin-materials-client-select"
+                  value={selectedClientId}
+                  onChange={(e) => setSelectedClientId(parseInt(e.target.value, 10))}
+                  className="w-full sm:w-auto sm:min-w-[300px] bg-[#111827] border border-amber-500/40 focus:border-amber-400 rounded-lg px-3 py-2 text-xs font-semibold text-white outline-none cursor-pointer"
+                >
+                  {clients.map((c) => {
+                    const count = getClientMaterialDensityCatalog(c.id).length;
+                    const isCustom = hasCustomClientMaterialCatalog(c.id);
+                    return (
+                      <option key={c.id} value={c.id}>
+                        {c.code} — {c.name} ({count} mat.{isCustom ? ' · Personalizado' : ''})
+                      </option>
+                    );
+                  })}
+                </select>
+                {selectedClient && (
+                  <span
+                    className={`px-2 py-1 rounded-md text-[11px] font-semibold border ${
+                      hasCustomClientMaterialCatalog(selectedClient.id)
+                        ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                        : 'bg-gray-800 border-gray-700 text-gray-300'
+                    }`}
+                  >
+                    {hasCustomClientMaterialCatalog(selectedClient.id)
+                      ? 'Lista personalizada para este cliente'
+                      : 'Lista base inicial del cliente'}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          {clients.length > 1 && selectedClient && (
+            <div className="flex flex-wrap items-center gap-2 pt-2 lg:pt-0 border-t lg:border-t-0 border-gray-800">
+              <span className="text-[11px] text-gray-400">Importar lista de:</span>
+              <select
+                value={copySourceClientId}
+                onChange={(e) => setCopySourceClientId(parseInt(e.target.value, 10))}
+                className="bg-[#111827] border border-gray-700 rounded-lg px-2.5 py-1.5 text-xs text-gray-200 outline-none cursor-pointer max-w-[210px]"
+              >
+                {clients
+                  .filter((c) => c.id !== selectedClientId)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.code} — {c.name}
+                    </option>
+                  ))}
+              </select>
+              <button
+                type="button"
+                onClick={handleCopyFromClient}
+                className="px-2.5 py-1.5 bg-cyan-600/20 hover:bg-cyan-600/35 text-cyan-300 border border-cyan-500/40 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer"
+                title="Copiar la lista de materiales del cliente seleccionado como punto de partida"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copiar aquí</span>
+              </button>
+            </div>
+          )}
+        </div>
+
         {/* KPI Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="bg-[#0b0f17]/80 border border-gray-800 rounded-xl p-3 flex items-center justify-between">
             <div>
               <span className="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block">
-                Materiales Activos
+                Materiales de {selectedClient ? selectedClient.code : 'Cliente'}
               </span>
               <span className="text-lg font-extrabold text-white font-mono">
                 {materials.length}
@@ -421,7 +571,7 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
           <div className="bg-[#0b0f17]/80 border border-gray-800 rounded-xl p-3 flex items-center justify-between">
             <div>
               <span className="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block">
-                Densidad Media Catálogo
+                Densidad Aparente ({selectedClient ? selectedClient.code : 'Cliente'})
               </span>
               <span className="text-lg font-extrabold text-amber-300 font-mono">
                 {formatEsNumber(avgDensity, 2)} t/m³
@@ -514,22 +664,20 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 bg-[#0b0f17]/70 border border-gray-800 rounded-lg p-2 font-mono text-[11px]">
-                    <div>
-                      <span className="block text-[9px] text-gray-400 font-sans uppercase">Mínima</span>
-                      <span className="text-gray-200">{formatEsNumber(item.minDensity, 2)} t/m³</span>
-                    </div>
-                    <div>
-                      <span className="block text-[9px] text-gray-400 font-sans uppercase">Media</span>
-                      <span className="text-amber-300 font-bold">
-                        {formatEsNumber(item.defaultDensity, 2)} t/m³
-                      </span>
-                    </div>
-                    <div>
-                      <span className="block text-[9px] text-gray-400 font-sans uppercase">Máxima</span>
-                      <span className="text-gray-200">{formatEsNumber(item.maxDensity, 2)} t/m³</span>
-                    </div>
+                  <div className="flex items-center justify-between bg-[#0b0f17]/70 border border-gray-800 rounded-lg px-2.5 py-2 font-mono text-[11px]">
+                    <span className="text-[10px] text-gray-400 font-sans uppercase font-semibold">
+                      Densidad Aparente
+                    </span>
+                    <span className="text-amber-300 font-bold">
+                      {formatEsNumber(item.defaultDensity, 2)} t/m³
+                    </span>
                   </div>
+
+                  {item.costPerTonEur !== undefined && (
+                    <div className="text-[11px] font-mono text-emerald-300 font-semibold">
+                      Coste ref.: {formatEsNumber(item.costPerTonEur, 2)} €/t
+                    </div>
+                  )}
 
                   {item.note && <p className="text-[11px] text-gray-400">{item.note}</p>}
                 </div>
@@ -544,9 +692,8 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
                     <th className="p-3 font-semibold">Categoría</th>
                     <th className="p-3 font-semibold">Material / Granulometría</th>
                     <th className="p-3 font-semibold">Nombre en Desplegable Cliente</th>
-                    <th className="p-3 font-semibold text-right">Mín. (t/m³)</th>
-                    <th className="p-3 font-semibold text-right">Media (t/m³)</th>
-                    <th className="p-3 font-semibold text-right">Máx. (t/m³)</th>
+                    <th className="p-3 font-semibold text-right">Densidad Aparente (t/m³)</th>
+                    <th className="p-3 font-semibold text-right">Coste Ref.</th>
                     <th className="p-3 font-semibold">Observación / Nota Técnica</th>
                     <th className="p-3 font-semibold text-right">Acciones</th>
                   </tr>
@@ -569,17 +716,20 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
                           {formatMaterialDisplayName(item)}
                         </div>
                         <div className="text-xs text-gray-400 mt-0.5">
-                          Opción: {(item.displayName && item.displayName.trim()) || item.name} ({formatEsNumber(item.minDensity, 2)} – {formatEsNumber(item.maxDensity, 2)} t/m³)
+                          Opción: {(item.displayName && item.displayName.trim()) || item.name} ({formatEsNumber(item.defaultDensity, 2)} t/m³)
                         </div>
-                      </td>
-                      <td className="p-3 text-right font-mono text-gray-300 whitespace-nowrap">
-                        {formatEsNumber(item.minDensity, 2)}
                       </td>
                       <td className="p-3 text-right font-mono font-bold text-amber-300 whitespace-nowrap">
                         {formatEsNumber(item.defaultDensity, 2)}
                       </td>
-                      <td className="p-3 text-right font-mono text-gray-300 whitespace-nowrap">
-                        {formatEsNumber(item.maxDensity, 2)}
+                      <td className="p-3 text-right font-mono whitespace-nowrap">
+                        {item.costPerTonEur !== undefined ? (
+                          <span className="text-emerald-300 font-semibold">
+                            {formatEsNumber(item.costPerTonEur, 2)} €/t
+                          </span>
+                        ) : (
+                          <span className="text-gray-500">—</span>
+                        )}
                       </td>
                       <td className="p-3 text-gray-400 max-w-xs">{item.note || '—'}</td>
                       <td className="p-3 text-right whitespace-nowrap">
@@ -618,10 +768,17 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
           <div className="glass-panel w-full max-w-md p-4 sm:p-6 rounded-2xl border border-gray-700 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-gray-800 pb-3">
-              <h3 className="font-bold text-white text-base flex items-center gap-2">
-                <Sliders className="w-5 h-5 text-emerald-400" />
-                <span>{formState.id ? 'Editar Material del Catálogo' : 'Nuevo Material de Catálogo'}</span>
-              </h3>
+              <div>
+                <h3 className="font-bold text-white text-base flex items-center gap-2">
+                  <Sliders className="w-5 h-5 text-emerald-400" />
+                  <span>{formState.id ? 'Editar Material del Cliente' : 'Nuevo Material del Cliente'}</span>
+                </h3>
+                {selectedClient && (
+                  <p className="text-[11px] text-amber-300 font-medium mt-0.5">
+                    Cliente: {selectedClient.code} — {selectedClient.name}
+                  </p>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={() => setShowModal(false)}
@@ -699,61 +856,35 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
                 </p>
               </div>
 
-              <div className="bg-[#0b0f17]/80 border border-gray-800 rounded-xl p-3 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-amber-400 font-semibold">Rango de Densidad (t/m³)</span>
-                  <button
-                    type="button"
-                    onClick={handleAutoMidpoint}
-                    className="text-[10px] text-cyan-300 hover:text-cyan-200 underline cursor-pointer"
-                  >
-                    Calcular media automática
-                  </button>
-                </div>
+              <div>
+                <label className="block text-amber-300 font-medium mb-1">
+                  Densidad Aparente (t/m³):
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.1"
+                  max="10"
+                  required
+                  value={formState.defaultDensity}
+                  onChange={(e) => setFormState({ ...formState, defaultDensity: e.target.value })}
+                  className="w-full bg-[#0b0f17] border border-amber-500/50 focus:border-amber-400 rounded-lg p-2 text-right text-amber-300 font-mono font-bold outline-none"
+                />
+              </div>
 
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <label className="block text-[10px] text-gray-400 mb-1">Mínima</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0.1"
-                      max="10"
-                      required
-                      value={formState.minDensity}
-                      onChange={(e) => setFormState({ ...formState, minDensity: e.target.value })}
-                      className="w-full bg-[#111827] border border-gray-700 focus:border-amber-400 rounded-lg p-2 text-right text-white font-mono outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] text-amber-300 font-semibold mb-1">
-                      Media (defecto)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0.1"
-                      max="10"
-                      required
-                      value={formState.defaultDensity}
-                      onChange={(e) => setFormState({ ...formState, defaultDensity: e.target.value })}
-                      className="w-full bg-[#111827] border border-amber-500/50 focus:border-amber-400 rounded-lg p-2 text-right text-amber-300 font-mono font-bold outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] text-gray-400 mb-1">Máxima</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0.1"
-                      max="10"
-                      required
-                      value={formState.maxDensity}
-                      onChange={(e) => setFormState({ ...formState, maxDensity: e.target.value })}
-                      className="w-full bg-[#111827] border border-gray-700 focus:border-amber-400 rounded-lg p-2 text-right text-white font-mono outline-none"
-                    />
-                  </div>
-                </div>
+              <div>
+                <label className="block text-emerald-300 font-medium mb-1">
+                  Coste de Referencia (€/t) <span className="text-gray-400 font-normal">(opcional)</span>:
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={formState.costPerTonEur}
+                  onChange={(e) => setFormState({ ...formState, costPerTonEur: e.target.value })}
+                  placeholder="Ej. 12.50 (se sugerirá al elegir este material)"
+                  className="w-full bg-[#0b0f17] border border-emerald-500/40 focus:border-emerald-400 rounded-lg p-2 text-emerald-200 font-mono outline-none"
+                />
               </div>
 
               <div>

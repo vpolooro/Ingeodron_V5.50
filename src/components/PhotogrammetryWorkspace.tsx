@@ -47,6 +47,7 @@ import { formatDateEu } from '../utils/dateUtils.ts';
 
 interface PhotogrammetryWorkspaceProps {
   quarry: Quarry | null;
+  clientId?: number | null;
   zones: Zone[];
   stockpiles: Stockpile[];
   activeFlight?: Survey;
@@ -94,6 +95,7 @@ function sortDeliverablesForContext(items: Deliverable[], activeFlightId?: numbe
 
 export const PhotogrammetryWorkspace: React.FC<PhotogrammetryWorkspaceProps> = ({
   quarry,
+  clientId = null,
   zones,
   stockpiles,
   activeFlight,
@@ -982,6 +984,7 @@ export const PhotogrammetryWorkspace: React.FC<PhotogrammetryWorkspaceProps> = (
               <Quarry3DViewer
                 key={quarry?.id ?? 'single-quarry'}
                 quarry={quarry}
+                clientId={quarry?.clientId ?? clientId}
                 activeFlight={activeFlight}
                 terrain={terrain}
                 external3DSource={activeExternal3DSource}
@@ -1140,6 +1143,7 @@ export const PhotogrammetryWorkspace: React.FC<PhotogrammetryWorkspaceProps> = (
             <Quarry2DOrthophotoViewer
               key={quarry?.id ?? 'single-quarry'}
               quarry={quarry}
+              clientId={quarry?.clientId ?? clientId}
               activeFlight={activeFlight}
               terrain={terrain}
               customOrthoCanvas={loadedOrthophoto?.canvas ?? null}

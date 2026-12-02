@@ -92,12 +92,34 @@ let syncDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingSyncPromise: Promise<boolean> | null = null;
 let onSyncHook: (() => void) | null = null;
 
-// Helper to safely read from localStorage
+// In-memory cache to avoid repeated synchronous localStorage.getItem + JSON.parse reads
+const memoryStorageCache = new Map<string, unknown>();
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (ev) => {
+    if (ev.key === null) {
+      memoryStorageCache.clear();
+    } else {
+      memoryStorageCache.delete(ev.key);
+    }
+  });
+}
+
+function cloneCachedValue<T>(value: T): T {
+  return Array.isArray(value) ? ([...value] as unknown as T) : value;
+}
+
+// Helper to safely read from memory cache or localStorage
 function readStorage<T>(key: string, defaultValue: T): T {
+  if (memoryStorageCache.has(key)) {
+    return cloneCachedValue(memoryStorageCache.get(key) as T);
+  }
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return defaultValue;
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw) as T;
+    memoryStorageCache.set(key, cloneCachedValue(parsed));
+    return cloneCachedValue(parsed);
   } catch {
     return defaultValue;
   }
@@ -105,6 +127,7 @@ function readStorage<T>(key: string, defaultValue: T): T {
 
 // Helper to safely write to localStorage and schedule server persistence when admin is active
 function writeStorage<T>(key: string, value: T): void {
+  memoryStorageCache.set(key, cloneCachedValue(value));
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch (e) {
@@ -192,12 +215,14 @@ class LocalDataStore {
     suppressServerSync = true;
     try {
       for (const key of SYNCABLE_KEYS) {
+        memoryStorageCache.delete(key);
         try {
           localStorage.removeItem(key);
         } catch {
           // ignore
         }
       }
+      memoryStorageCache.delete(STORAGE_KEY_DELIVERABLES);
       try {
         localStorage.removeItem(STORAGE_KEY_DELIVERABLES);
       } catch {
