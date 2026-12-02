@@ -1354,18 +1354,22 @@ try {
 } catch {
   // Ignore startup chunk cleanup errors
 }
-ensureExampleAssetsSeeded({
-  storageDir: STORAGE_DIR,
-  deliverablesIndexPath: DELIVERABLES_INDEX_PATH,
-  flightDxfIndexPath: FLIGHT_DXF_INDEX_PATH,
-  readDeliverablesIndex,
-  writeDeliverablesIndex,
-  readFlightDxfIndex,
-  writeFlightDxfIndex,
-  ensureClientDirectoryOnDisk,
-  ensureFlightSubDirectory,
-  formatFileSize,
-});
+try {
+  ensureExampleAssetsSeeded({
+    storageDir: STORAGE_DIR,
+    deliverablesIndexPath: DELIVERABLES_INDEX_PATH,
+    flightDxfIndexPath: FLIGHT_DXF_INDEX_PATH,
+    readDeliverablesIndex,
+    writeDeliverablesIndex,
+    readFlightDxfIndex,
+    writeFlightDxfIndex,
+    ensureClientDirectoryOnDisk,
+    ensureFlightSubDirectory,
+    formatFileSize,
+  });
+} catch (err) {
+  console.error('[Startup] Warning seeding example assets:', err);
+}
 
 const MAX_DELIVERABLE_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB max per deliverable
 const CHUNK_UPLOAD_PART_BYTES = 8 * 1024 * 1024; // 8 MB per chunk (< 32 MB proxy limit)
@@ -4852,6 +4856,10 @@ async function startServer(): Promise<void> {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
+    const indexHtmlPath = path.join(distDir, 'index.html');
+    if (!fs.existsSync(indexHtmlPath)) {
+      console.error(`[Startup] Missing frontend build at ${indexHtmlPath}. Run "npm run build" before starting in production.`);
+    }
     app.use(
       express.static(distDir, {
         maxAge: '7d',
@@ -4870,15 +4878,25 @@ async function startServer(): Promise<void> {
         return;
       }
       res.setHeader('Cache-Control', 'no-cache');
-      res.sendFile(path.join(distDir, 'index.html'));
+      res.sendFile(indexHtmlPath);
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`INGEODRON server listening on http://0.0.0.0:${PORT}`);
     console.log(`Shared deliverables directory: ${STORAGE_DIR}`);
     console.log(`Client file isolation and authentication active.`);
   });
+
+  const shutdown = (signal: string) => {
+    console.log(`Received ${signal}, closing INGEODRON server...`);
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
 startServer().catch((err) => {

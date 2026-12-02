@@ -14,10 +14,6 @@
 #
 # Si el repositorio es privado, define GIT_BUILD_CONTEXT con tu token:
 #   GIT_BUILD_CONTEXT="https://<GITHUB_TOKEN>@github.com/vpolooro/Ingeodron_V5.50.git#main" docker compose up -d --build
-# (o usa docker-compose.git.yml pasando GITHUB_TOKEN como variable de entorno)
-#
-# (Opcional) Levantar con HTTPS automático (Caddy + Let's Encrypt):
-#   DOMAIN=portal.tudominio.es docker compose -f docker-compose.yml -f docker-compose.https.yml up -d --build
 #
 # Almacenamiento persistente en el host:
 #   ./storage/<Cliente>/<CodigoVuelo>-<NombreVuelo>/
@@ -25,10 +21,7 @@
 
 services:
   ingeodron-portal:
-    build:
-      context: ${GIT_BUILD_CONTEXT:-https://github.com/vpolooro/Ingeodron_V5.50.git#main}
-      dockerfile: Dockerfile
-    image: ${DOCKER_IMAGE:-ingeodron-portal:5.52}
+    build: ${GIT_BUILD_CONTEXT:-https://github.com/vpolooro/Ingeodron_V5.50.git#main}
     container_name: ingeodron-portal
     restart: unless-stopped
     ports:
