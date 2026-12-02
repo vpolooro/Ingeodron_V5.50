@@ -21,7 +21,6 @@
 services:
   ingeodron-portal:
     build: ${GIT_BUILD_CONTEXT:-.}
-    container_name: ingeodron-portal
     restart: unless-stopped
     ports:
       - "${APP_PORT:-3000}:3000"

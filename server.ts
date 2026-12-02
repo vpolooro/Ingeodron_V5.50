@@ -1408,10 +1408,11 @@ const uploadChunk = multer({
 
 const COMPRESSIBLE_CONTENT_TYPE_RE =
   /^(?:text\/|application\/(?:json|javascript|ecmascript|xml|x-javascript|dxf|x-dxf)|image\/svg\+xml|model\/obj)/i;
-const COMPRESSIBLE_FILE_EXT_RE = /\.(?:obj|dxf|mtl|ply|pcd|xyz|pts|txt|csv|json|gltf|js|css|html|svg)(?:$|\?)/i;
+const COMPRESSIBLE_FILE_EXT_RE = /\.(?:obj|dxf|mtl|ply|pcd|xyz|pts|txt|csv|json|gltf|m?js|css|html|svg)(?:$|\?)/i;
 const SKIP_COMPRESSION_EXT_RE = /\.(?:png|jpe?g|webp|gif|woff2?|zip|gz|laz|las|tif|tiff|pdf|glb)(?:$|\?)/i;
 
 function isCompressibleResponse(req: Request, res: Response): boolean {
+  if (res.headersSent) return false;
   if (req.method === 'HEAD' || req.headers.range) return false;
   const acceptEncoding = String(req.headers['accept-encoding'] || '');
   if (!/\bgzip\b/i.test(acceptEncoding)) return false;
@@ -1445,6 +1446,22 @@ function gzipCompressionMiddleware(req: Request, res: Response, next: NextFuncti
 
   let decided = false;
   let gzipStream: zlib.Gzip | null = null;
+  let waitingForSocketDrain = false;
+  let waitingForGzipDrain = false;
+
+  const onSocketDrain = () => {
+    if (waitingForSocketDrain && gzipStream && !gzipStream.destroyed) {
+      waitingForSocketDrain = false;
+      gzipStream.resume();
+    }
+  };
+
+  const cleanup = () => {
+    res.off('drain', onSocketDrain);
+    if (gzipStream && !gzipStream.destroyed) {
+      gzipStream.destroy();
+    }
+  };
 
   const decideCompression = (chunk?: unknown, encoding?: BufferEncoding, isSingleEnd?: boolean): boolean => {
     if (decided) return gzipStream !== null;
@@ -1477,23 +1494,35 @@ function gzipCompressionMiddleware(req: Request, res: Response, next: NextFuncti
     }
 
     gzipStream = zlib.createGzip({ level: 6 });
+    res.on('drain', onSocketDrain);
+
     gzipStream.on('data', (compressedChunk: Buffer) => {
-      origWrite(compressedChunk);
+      if (res.writableEnded || res.destroyed) return;
+      if (origWrite(compressedChunk) === false) {
+        waitingForSocketDrain = true;
+        gzipStream?.pause();
+      }
+    });
+    gzipStream.on('drain', () => {
+      if (waitingForGzipDrain) {
+        waitingForGzipDrain = false;
+        res.emit('drain');
+      }
     });
     gzipStream.on('end', () => {
-      origEnd();
-    });
-    gzipStream.on('error', () => {
-      gzipStream = null;
+      res.off('drain', onSocketDrain);
       if (!res.writableEnded) {
         origEnd();
       }
     });
-    res.on('close', () => {
-      if (gzipStream && !gzipStream.destroyed) {
-        gzipStream.destroy();
+    gzipStream.on('error', () => {
+      gzipStream = null;
+      res.off('drain', onSocketDrain);
+      if (!res.writableEnded) {
+        origEnd();
       }
     });
+    res.on('close', cleanup);
     return true;
   };
 
@@ -1506,10 +1535,13 @@ function gzipCompressionMiddleware(req: Request, res: Response, next: NextFuncti
     if (!gzipStream) {
       return origWrite(chunk, encodingOrCb, cb);
     }
-    if (enc) {
-      return gzipStream.write(chunk, enc, callback);
+    const ok = enc
+      ? gzipStream.write(chunk, enc, callback)
+      : gzipStream.write(chunk, callback);
+    if (!ok) {
+      waitingForGzipDrain = true;
     }
-    return gzipStream.write(chunk, callback);
+    return ok;
   }) as typeof res.write;
 
   res.end = ((chunk?: unknown, encodingOrCb?: BufferEncoding | (() => void), cb?: () => void) => {
