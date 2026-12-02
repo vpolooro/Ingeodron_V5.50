@@ -1,4 +1,4 @@
-# Manual de Instalación y Despliegue en Docker — Portal INGEODRON (v5.52)
+# Manual de Instalación y Despliegue en Docker — Portal INGEODRON (v6.20)
 
 Guía para instalar y ejecutar la aplicación en **Docker** directamente desde GitHub (`https://github.com/vpolooro/Ingeodron_V5.50.git`) mediante **Docker** y **Docker Compose**.
 
@@ -67,8 +67,8 @@ GIT_BUILD_CONTEXT=https://github.com/vpolooro/Ingeodron_V5.50.git#main docker co
 O con `docker build` directamente:
 
 ```bash
-docker build --pull --no-cache -t ingeodron-portal:5.52 https://github.com/vpolooro/Ingeodron_V5.50.git#main
-docker run -d --name ingeodron-portal -p 3000:3000 -v $(pwd)/storage:/app/storage --restart unless-stopped ingeodron-portal:5.52
+docker build --pull --no-cache -t ingeodron-portal:6.20 https://github.com/vpolooro/Ingeodron_V5.50.git#main
+docker run -d --name ingeodron-portal -p 3000:3000 -v $(pwd)/storage:/app/storage --restart unless-stopped ingeodron-portal:6.20
 ```
 
 ---

@@ -1,9 +1,9 @@
 # ==============================================================================
-# DOCKERFILE MULTI-STAGE — PORTAL INGEODRON (v5.52)
+# DOCKERFILE MULTI-STAGE — PORTAL INGEODRON (v6.20)
 # Compilación directa desde GitHub:
-#   docker build -t ingeodron-portal:5.52 https://github.com/vpolooro/Ingeodron_V5.50.git#main
+#   docker build -t ingeodron-portal:6.20 https://github.com/vpolooro/Ingeodron_V5.50.git#main
 # Compilación local:
-#   docker build -t ingeodron-portal:5.52 .
+#   docker build -t ingeodron-portal:6.20 .
 # ==============================================================================
 
 # ------------------------------------------------------------------------------

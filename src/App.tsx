@@ -3930,7 +3930,7 @@ export default function App() {
                 >
                   {(loggedUserName || 'ID').slice(0, 2)}
                 </div>
-                <span className="text-[10px] font-mono text-cyan-400 font-semibold">v5.52</span>
+                <span className="text-[10px] font-mono text-cyan-400 font-semibold">v6.20</span>
               </div>
             ) : (
               <>
@@ -3955,7 +3955,7 @@ export default function App() {
                     <span className="text-blue-500">INGEO</span>
                     <span className="text-amber-500">DRON</span>
                   </span>
-                  <span className="text-cyan-400 font-semibold">v5.52</span>
+                  <span className="text-cyan-400 font-semibold">v6.20</span>
                 </div>
               </>
             )}
