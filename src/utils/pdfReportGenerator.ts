@@ -2961,24 +2961,24 @@ export async function generateFlightsListPdfReport(
     totalCut += flightCut;
     totalTonnage = Math.round((totalTonnage + flightTons) * 10) / 10;
 
+    const flightName = flight.notes?.trim() || `Misión ${flight.flightCode}`;
+
     return [
       formatDateEu(flight.surveyDate),
-      flight.flightCode,
+      `${flight.flightCode}\n${flightName}`,
       formatZonesCell(flight),
       `${flightStockpiles.length}`,
-      `+${formatEsNumber(flightFill)} m³`,
-      `-${formatEsNumber(flightCut)} m³`,
+      `+${formatEsNumber(flightFill)} m³\n-${formatEsNumber(flightCut)} m³`,
       `${formatEsNumber(flightTons, 1)} t`,
     ];
   });
 
   const headRow = [
     'Fecha Vuelo',
-    'Código',
+    'Código / Nombre del Vuelo',
     'Zonas',
     'Nº Acopios',
-    'Relleno Total',
-    'Desmonte Total',
+    'Relleno (+) /\nDesmonte (-)',
     'Toneladas Totales',
   ];
 
@@ -2987,20 +2987,20 @@ export async function generateFlightsListPdfReport(
     `${sortedSurveys.length} ${sortedSurveys.length === 1 ? 'vuelo' : 'vuelos'}`,
     `${distinctZoneIds.size} ${distinctZoneIds.size === 1 ? 'zona' : 'zonas'}`,
     `${totalStockpilesCount}`,
-    `+${formatEsNumber(totalFill)} m³`,
-    `-${formatEsNumber(totalCut)} m³`,
+    `+${formatEsNumber(totalFill)} m³\n-${formatEsNumber(totalCut)} m³`,
     `${formatEsNumber(totalTonnage, 1)} t`,
   ];
 
   const columnStyles: Record<number, Record<string, unknown>> = {
     0: { cellWidth: 22, halign: 'center', fontStyle: 'bold' },
-    1: { cellWidth: 28, halign: 'left', fontStyle: 'bold' },
-    2: { cellWidth: 46, halign: 'left' },
-    3: { cellWidth: 20, halign: 'center', fontStyle: 'bold' },
-    4: { cellWidth: 23, halign: 'right', fontStyle: 'bold' },
-    5: { cellWidth: 23, halign: 'right', fontStyle: 'bold' },
-    6: { cellWidth: 20, halign: 'right', fontStyle: 'bold' },
+    1: { cellWidth: 54, halign: 'left', fontStyle: 'bold' },
+    2: { cellWidth: 40, halign: 'left' },
+    3: { cellWidth: 16, halign: 'center', fontStyle: 'bold' },
+    4: { cellWidth: 29, halign: 'right', fontStyle: 'bold' },
+    5: { cellWidth: 21, halign: 'right', fontStyle: 'bold' },
   };
+
+  const fillCutCellLines = new WeakMap<object, string[]>();
 
   autoTable(doc, {
     startY: curY,
@@ -3013,13 +3013,13 @@ export async function generateFlightsListPdfReport(
       fillColor: [37, 54, 87], // #253657
       textColor: [255, 255, 255],
       fontStyle: 'bold',
-      fontSize: 7.2,
+      fontSize: 7.1,
       halign: 'center',
       valign: 'middle',
-      cellPadding: { top: 2.3, bottom: 2.3, left: 1.6, right: 1.6 },
+      cellPadding: { top: 2.2, bottom: 2.2, left: 1.6, right: 1.6 },
     },
     bodyStyles: {
-      fontSize: 7.2,
+      fontSize: 7.1,
       textColor: [30, 41, 59],
       valign: 'middle',
       cellPadding: { top: 2.0, bottom: 2.0, left: 1.6, right: 1.6 },
@@ -3031,31 +3031,66 @@ export async function generateFlightsListPdfReport(
       fillColor: [224, 242, 254],
       textColor: [15, 23, 42],
       fontStyle: 'bold',
-      fontSize: 7.2,
+      fontSize: 7.1,
       valign: 'middle',
-      cellPadding: { top: 2.3, bottom: 2.3, left: 1.6, right: 1.6 },
+      cellPadding: { top: 2.2, bottom: 2.2, left: 1.6, right: 1.6 },
     },
     columnStyles,
     didParseCell: (hookData) => {
       if (hookData.section === 'body') {
-        if (hookData.column.index === 0) {
+        if (hookData.column.index === 0 || hookData.column.index === 4 || hookData.column.index === 5) {
           hookData.cell.styles.textColor = [15, 23, 42];
         } else if (hookData.column.index === 1) {
           hookData.cell.styles.textColor = [14, 116, 144];
-        } else if (hookData.column.index === 4) {
-          hookData.cell.styles.textColor = [16, 149, 93];
-        } else if (hookData.column.index === 5) {
-          hookData.cell.styles.textColor = [220, 38, 38];
-        } else if (hookData.column.index === 6) {
-          hookData.cell.styles.textColor = [15, 23, 42];
         }
       }
-      if (hookData.section === 'foot') {
-        if (hookData.column.index === 4) {
-          hookData.cell.styles.textColor = [16, 149, 93];
-        } else if (hookData.column.index === 5) {
-          hookData.cell.styles.textColor = [220, 38, 38];
-        }
+    },
+    willDrawCell: (hookData) => {
+      if (
+        (hookData.section === 'body' || hookData.section === 'foot') &&
+        hookData.column.index === 4
+      ) {
+        const lines =
+          Array.isArray(hookData.cell.text) && hookData.cell.text.length > 0
+            ? [...hookData.cell.text]
+            : String(hookData.cell.raw ?? '').split('\n');
+        fillCutCellLines.set(hookData.cell, lines);
+        hookData.cell.text = [];
+      }
+    },
+    didDrawCell: (hookData) => {
+      if (
+        (hookData.section === 'body' || hookData.section === 'foot') &&
+        hookData.column.index === 4
+      ) {
+        const lines = fillCutCellLines.get(hookData.cell);
+        if (!lines || lines.length === 0) return;
+
+        hookData.doc.setFont('helvetica', 'bold');
+        hookData.doc.setFontSize(7.1);
+
+        const k = hookData.doc.internal.scaleFactor;
+        const fontSizeMm = hookData.doc.getFontSize() / k;
+        const lineHeightFactor = hookData.doc.getLineHeightFactor();
+        const lineHeight = fontSizeMm * lineHeightFactor;
+        const textPos = hookData.cell.getTextPos();
+        const startY = textPos.y + fontSizeMm * (2 - 1.15) - (lines.length / 2) * lineHeight;
+
+        lines.forEach((line, idx) => {
+          if (idx === 0 || line.trim().startsWith('+')) {
+            hookData.doc.setTextColor(5, 150, 105); // Emerald green for Relleno (+)
+          } else {
+            // High-contrast amber for Desmonte (-), deeper shade on light-blue footer
+            if (hookData.section === 'foot') {
+              hookData.doc.setTextColor(180, 83, 9);
+            } else {
+              hookData.doc.setTextColor(217, 119, 6);
+            }
+          }
+          hookData.doc.text(line, textPos.x, startY + idx * lineHeight, { align: 'right' });
+        });
+
+        hookData.doc.setTextColor(15, 23, 42);
       }
     },
   });
