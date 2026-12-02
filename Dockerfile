@@ -1,9 +1,9 @@
 # ==============================================================================
-# DOCKERFILE MULTI-STAGE — PORTAL INGEODRON (v5.50)
+# DOCKERFILE MULTI-STAGE — PORTAL INGEODRON (v5.52)
 # Compilación directa desde GitHub:
-#   docker build -t ingeodron-portal:5.50 https://github.com/vpolooro/Ingeodron_V5.50.git#main
+#   docker build -t ingeodron-portal:5.52 https://github.com/vpolooro/Ingeodron_V5.50.git#main
 # Compilación local:
-#   docker build -t ingeodron-portal:5.50 .
+#   docker build -t ingeodron-portal:5.52 .
 # ==============================================================================
 
 # ------------------------------------------------------------------------------
@@ -16,12 +16,13 @@ WORKDIR /app
 # Copiar manifiestos para aprovechar la caché de capas de Docker
 COPY package.json package-lock.json* bun.lock* .npmrc* ./
 
-# Instalar dependencias (incluye devDependencies necesarias para Vite y tsx)
+# Instalar dependencias (incluye devDependencies necesarias para compilar con Vite)
 RUN npm install --include=dev --legacy-peer-deps --no-audit --no-fund
 
-# Copiar el código fuente y compilar el frontend en dist/
+# Copiar el código fuente, compilar el frontend en dist/ y eliminar devDependencies
 COPY . .
-RUN NODE_ENV=production npm run build
+RUN NODE_ENV=production npm run build \
+ && npm prune --omit=dev --legacy-peer-deps
 
 # ------------------------------------------------------------------------------
 # Etapa 2: Imagen final de producción (Express + SPA + Almacenamiento)

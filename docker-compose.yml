@@ -1,5 +1,5 @@
 # ==============================================================================
-# DOCKER COMPOSE — PORTAL INGEODRON v5.50
+# DOCKER COMPOSE — PORTAL INGEODRON v5.52
 # Instalación y compilación directa desde GitHub usando Dockerfile
 # Repositorio: https://github.com/vpolooro/Ingeodron_V5.50.git
 # ==============================================================================
@@ -28,7 +28,7 @@ services:
     build:
       context: ${GIT_BUILD_CONTEXT:-https://github.com/vpolooro/Ingeodron_V5.50.git#main}
       dockerfile: Dockerfile
-    image: ${DOCKER_IMAGE:-ingeodron-portal:5.50}
+    image: ${DOCKER_IMAGE:-ingeodron-portal:5.52}
     container_name: ingeodron-portal
     restart: unless-stopped
     ports:
@@ -38,7 +38,7 @@ services:
       - PORT=3000
       - FILES_ROOT_DIR=/app/storage
       - APP_URL=${APP_URL:-http://localhost:3000}
-      - SESSION_SECRET=${SESSION_SECRET:-ingeodron_production_secure_secret_2026_topografia_v5}
+      - SESSION_SECRET=${SESSION_SECRET:-}
       - NODE_OPTIONS=--max-old-space-size=1536
     volumes:
       - ./storage:/app/storage

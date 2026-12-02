@@ -1,4 +1,4 @@
-# Manual de Instalación y Despliegue en Docker — Portal INGEODRON (v5.50)
+# Manual de Instalación y Despliegue en Docker — Portal INGEODRON (v5.52)
 
 Guía completa para instalar y ejecutar la aplicación en **Docker** directamente desde GitHub (`https://github.com/vpolooro/Ingeodron_V5.50.git`) mediante **Docker** y **Docker Compose**.
 
@@ -7,15 +7,15 @@ Guía completa para instalar y ejecutar la aplicación en **Docker** directament
 ## 1. Archivos Docker Incluidos
 
 - **`Dockerfile`** (Multi-stage):
-  1. **Etapa 1 (`builder`)**: Instala dependencias y compila el frontend React con Vite (`dist/`).
+  1. **Etapa 1 (`builder`)**: Instala dependencias, compila el frontend React con Vite (`dist/`) y elimina `devDependencies` para aligerar la imagen final.
   2. **Etapa 2 (`runner`)**: Imagen ligera con Node 22 que ejecuta el servidor Express (`server.ts`), sirve la SPA compilada y gestiona `/api/*`, `/files/*` y `/app/storage`.
-- **`.dockerignore`**: Excluye `node_modules`, `dist`, `.git`, `.env` y `storage` para acelerar la compilación.
-- **`docker-compose.yml`**: Construye la imagen `ingeodron-portal:5.50` directamente desde GitHub (`https://github.com/vpolooro/Ingeodron_V5.50.git#main`) usando el `Dockerfile`, expone el puerto `3000`, monta el volumen persistente `./storage:/app/storage` y configura `healthcheck`.
+- **`.dockerignore`**: Excluye `node_modules`, `dist`, `.git`, `.env`, `.aistudio` y `storage` para acelerar la compilación.
+- **`docker-compose.yml`**: Construye la imagen `ingeodron-portal:5.52` directamente desde GitHub (`https://github.com/vpolooro/Ingeodron_V5.50.git#main`) usando el `Dockerfile`, expone el puerto `3000`, monta el volumen persistente `./storage:/app/storage` y configura `healthcheck`.
 - **`docker-compose.git.yml`**: Alternativa pensada para **Portainer / Synology / repositorios privados**, que clona y compila al arrancar usando la variable `GITHUB_TOKEN` y soporta `AUTO_UPDATE=true`.
 - **`docker-compose.https.yml`**: Extensión opcional con proxy inverso **Caddy** y HTTPS automático (Let's Encrypt).
-- **`.env.example`**: Plantilla de variables de entorno (`APP_PORT`, `APP_URL`, `SESSION_SECRET`, etc.).
+- **`.env.example`**: Plantilla de variables de entorno (`APP_PORT`, `APP_URL`, `SESSION_SECRET`, etc.). Si no se define `SESSION_SECRET`, el servidor genera y persiste automáticamente una clave aleatoria en `./storage/.session-secret`.
 
-> **Persistencia de datos:** Todos los entregables, clientes y usuarios se guardan en el host en `./storage/`.
+> **Persistencia de datos:** Todos los entregables, logos de clientes, clientes y usuarios se guardan en el host en `./storage/`.
 
 ---
 
@@ -57,8 +57,8 @@ GIT_BUILD_CONTEXT=. docker compose up -d --build
 ### Opción B: Compilación directa con `docker build` desde GitHub
 
 ```bash
-docker build -t ingeodron-portal:5.50 https://github.com/vpolooro/Ingeodron_V5.50.git#main
-docker run -d --name ingeodron-portal -p 3000:3000 -v $(pwd)/storage:/app/storage --restart unless-stopped ingeodron-portal:5.50
+docker build -t ingeodron-portal:5.52 https://github.com/vpolooro/Ingeodron_V5.50.git#main
+docker run -d --name ingeodron-portal -p 3000:3000 -v $(pwd)/storage:/app/storage --restart unless-stopped ingeodron-portal:5.52
 ```
 
 ---

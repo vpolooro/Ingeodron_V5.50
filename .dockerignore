@@ -6,7 +6,10 @@ dist
 .env.*
 !.env.example
 *.log
+.aistudio
 storage
 docker-compose*.yml
 DOCKER.md
 README.md
+modos_visor.md
+nginx.conf
