@@ -17,7 +17,6 @@ export interface ParsedFlightPreviewRow {
   missionName: string;
   surveyDate: string;
   status: SurveyStatus;
-  groundResolutionCm: number;
   droneModel: string;
   operator: string;
   notes: string;
@@ -260,10 +259,6 @@ export function previewFlightsCsvImport(
       pickField(record, ['fecha_levantamiento', 'fecha', 'survey_date', 'fecha_vuelo'])
     );
     const status = parseSurveyStatus(pickField(record, ['estado', 'status', 'estado_vuelo']));
-    const gsd = Math.max(
-      0.2,
-      parseFlexibleNumber(pickField(record, ['gsd_cm_px', 'gsd', 'ground_resolution_cm']), 1.8)
-    );
     const droneModel =
       pickField(record, ['dron_modelo', 'dron', 'drone_model', 'sensor']) || 'DJI Matrice 4E RTK';
     const operator =
@@ -282,7 +277,6 @@ export function previewFlightsCsvImport(
         missionName,
         surveyDate,
         status,
-        groundResolutionCm: gsd,
         droneModel,
         operator,
         notes: missionName,
@@ -305,7 +299,6 @@ export function previewFlightsCsvImport(
         missionName,
         surveyDate,
         status,
-        groundResolutionCm: gsd,
         droneModel,
         operator,
         notes: missionName,
@@ -362,7 +355,6 @@ export function previewFlightsCsvImport(
         missionName,
         surveyDate,
         status,
-        groundResolutionCm: gsd,
         droneModel,
         operator,
         notes: missionName,
@@ -388,7 +380,6 @@ export function previewFlightsCsvImport(
       missionName: missionName || `Misión ${flightCode}`,
       surveyDate,
       status,
-      groundResolutionCm: gsd,
       droneModel,
       operator,
       notes: missionName || `Misión ${flightCode}`,
@@ -597,7 +588,6 @@ export function commitFlightsCsvImport(rows: ParsedFlightPreviewRow[]): {
         flightCode: row.flightCode,
         surveyDate: row.surveyDate,
         status: row.status,
-        groundResolutionCm: row.groundResolutionCm,
         droneModel: row.droneModel,
         operator: row.operator,
         notes: row.notes,
@@ -610,7 +600,6 @@ export function commitFlightsCsvImport(rows: ParsedFlightPreviewRow[]): {
         flightCode: row.flightCode,
         surveyDate: row.surveyDate,
         status: row.status,
-        groundResolutionCm: row.groundResolutionCm,
         droneModel: row.droneModel,
         operator: row.operator,
         notes: row.notes,
@@ -704,7 +693,6 @@ export function downloadFlightsCsvTemplate(options?: {
     'codigo_vuelo',
     'mision',
     'fecha_levantamiento',
-    'gsd_cm_px',
     'dron_modelo',
     'operador',
   ].join(';');
@@ -715,7 +703,6 @@ export function downloadFlightsCsvTemplate(options?: {
     'VUE-MOD-001',
     'Levantamiento Mensual Acopios',
     today,
-    '1.8',
     'DJI Matrice 4E RTK',
     'INGEODRON',
   ].join(';');
@@ -726,7 +713,6 @@ export function downloadFlightsCsvTemplate(options?: {
     'VUE-MOD-002',
     'Control Frente Norte',
     today,
-    '2.0',
     'DJI Matrice 4E RTK',
     'INGEODRON',
   ].join(';');
@@ -770,7 +756,7 @@ export function downloadStockpilesCsvTemplate(options?: {
     '4250',
     '28400',
     '0',
-    'Medicion fotogrametrica RTK',
+    'Medicion fotogrametrica',
   ].join(';');
 
   const sample2 = [

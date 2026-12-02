@@ -12,6 +12,7 @@ import {
   normalizeSurveyZoneIds,
   surveyHasZone,
 } from './surveyZones.ts';
+import { normalizeFlightWebUrl } from './urlUtils.ts';
 
 export { estimateStockpileAreaM2 };
 
@@ -280,6 +281,7 @@ class LocalDataStore {
       notes: data.notes || '',
       logoUrl: data.logoUrl,
       viewer3dEnabled: data.viewer3dEnabled ?? false,
+      webViewerEnabled: data.webViewerEnabled ?? false,
       trialNoticeEnabled: data.trialNoticeEnabled ?? false,
       createdAt: new Date().toISOString(),
     };
@@ -384,6 +386,8 @@ class LocalDataStore {
       name: z.name,
       code: z.code,
       status: z.status || 'active',
+      ...(z.photoUrl ? { photoUrl: z.photoUrl } : {}),
+      ...(z.photoFileName ? { photoFileName: z.photoFileName } : {}),
       createdAt: z.createdAt,
     }));
   }
@@ -403,6 +407,8 @@ class LocalDataStore {
       name: data.name || 'Nueva Zona',
       code: data.code || `ZON-${newId}`,
       status: data.status || 'active',
+      ...(data.photoUrl ? { photoUrl: data.photoUrl } : {}),
+      ...(data.photoFileName ? { photoFileName: data.photoFileName } : {}),
       createdAt: new Date().toISOString(),
     };
     zones.push(zone);
@@ -425,13 +431,20 @@ class LocalDataStore {
       nextQuarryId = candidateQuarryId;
     }
 
-    zones[idx] = {
+    const nextZone: Zone = {
       ...zones[idx],
       ...(data.name !== undefined ? { name: data.name } : {}),
       ...(data.code !== undefined ? { code: data.code } : {}),
       ...(data.status !== undefined ? { status: data.status } : {}),
+      ...(data.photoUrl !== undefined ? { photoUrl: data.photoUrl } : {}),
+      ...(data.photoFileName !== undefined ? { photoFileName: data.photoFileName } : {}),
       quarryId: nextQuarryId,
     };
+    if (!nextZone.photoUrl) {
+      delete nextZone.photoUrl;
+      delete nextZone.photoFileName;
+    }
+    zones[idx] = nextZone;
     writeStorage(STORAGE_KEY_ZONES, zones);
     return zones[idx];
   }
@@ -523,8 +536,11 @@ class LocalDataStore {
         netVolumeM3: legacy.netVolumeM3,
         tonnageEst: legacy.tonnageEst,
         ...(legacy.pointCount !== undefined ? { pointCount: legacy.pointCount } : {}),
-        ...(legacy.groundResolutionCm !== undefined ? { groundResolutionCm: legacy.groundResolutionCm } : {}),
         ...(legacy.notes !== undefined ? { notes: legacy.notes } : {}),
+        ...(normalizeFlightWebUrl(legacy.webUrl) ? { webUrl: normalizeFlightWebUrl(legacy.webUrl) } : {}),
+        ...(legacy.photoUrl !== undefined ? { photoUrl: legacy.photoUrl } : {}),
+        ...(legacy.photoFileName !== undefined ? { photoFileName: legacy.photoFileName } : {}),
+        ...(legacy.zonePhotos !== undefined ? { zonePhotos: legacy.zonePhotos } : {}),
         ...(legacy.rawPointDataJson !== undefined ? { rawPointDataJson: legacy.rawPointDataJson } : {}),
         ...(legacy.createdAt !== undefined ? { createdAt: legacy.createdAt } : {}),
       };
@@ -558,6 +574,8 @@ class LocalDataStore {
     const cutVol = data.cutVolumeM3 ?? 0;
     const netVol = data.netVolumeM3 ?? fillVol - cutVol;
 
+    const normalizedWebUrl = normalizeFlightWebUrl(data.webUrl);
+
     const survey: Survey = {
       id: newId,
       zoneId: validZoneIds[0],
@@ -574,8 +592,11 @@ class LocalDataStore {
       netVolumeM3: netVol,
       tonnageEst: data.tonnageEst ?? Math.round(Math.abs(netVol) * defaultDensity * 10) / 10,
       pointCount: data.pointCount || 320000,
-      groundResolutionCm: data.groundResolutionCm || 1.8,
       notes: data.notes || 'Levantamiento fotogramétrico procesado en cliente',
+      ...(normalizedWebUrl ? { webUrl: normalizedWebUrl } : {}),
+      ...(data.photoUrl ? { photoUrl: data.photoUrl } : {}),
+      ...(data.photoFileName ? { photoFileName: data.photoFileName } : {}),
+      ...(data.zonePhotos ? { zonePhotos: data.zonePhotos } : {}),
       createdAt: new Date().toISOString(),
     };
     surveys.push(survey);
@@ -672,7 +693,12 @@ class LocalDataStore {
         ? Number(data.tonnageEst)
         : Math.round(Math.abs(nextNet) * density * 10) / 10;
 
-    surveys[idx] = {
+    const resolvedWebUrl =
+      data.webUrl !== undefined
+        ? normalizeFlightWebUrl(data.webUrl)
+        : normalizeFlightWebUrl(current.webUrl);
+
+    const nextSurvey: Survey = {
       ...current,
       ...data,
       zoneId: nextZoneId,
@@ -682,6 +708,22 @@ class LocalDataStore {
       netVolumeM3: nextNet,
       tonnageEst: nextTonnage,
     };
+    if (resolvedWebUrl) {
+      nextSurvey.webUrl = resolvedWebUrl;
+    } else {
+      delete nextSurvey.webUrl;
+    }
+    if (data.photoUrl === undefined && current.photoUrl) {
+      nextSurvey.photoUrl = current.photoUrl;
+    } else if (!nextSurvey.photoUrl) {
+      delete nextSurvey.photoUrl;
+      delete nextSurvey.photoFileName;
+    }
+    if ('zonePhotos' in data && (!data.zonePhotos || Object.keys(data.zonePhotos).length === 0)) {
+      delete nextSurvey.zonePhotos;
+    }
+
+    surveys[idx] = nextSurvey;
     writeStorage(STORAGE_KEY_SURVEYS, surveys);
 
     // Keep child stockpile / survey totals strictly consistent
@@ -814,6 +856,13 @@ class LocalDataStore {
     const netVol = fillVol - cutVol;
     const tonnage = Math.round(Math.abs(netVol) * density * 10) / 10;
 
+    const costPerTonEur =
+      typeof data.costPerTonEur === 'number' &&
+      Number.isFinite(data.costPerTonEur) &&
+      data.costPerTonEur >= 0
+        ? Math.round(data.costPerTonEur * 100) / 100
+        : undefined;
+
     const stockpile: Stockpile = {
       id: newId,
       surveyId: ownerSurveyId,
@@ -831,6 +880,7 @@ class LocalDataStore {
       fillVolumeM3: fillVol,
       netVolumeM3: netVol,
       tonnageEst: tonnage,
+      ...(costPerTonEur !== undefined ? { costPerTonEur } : {}),
       notes: data.notes,
       photoUrl: data.photoUrl,
       photoFileName: data.photoFileName,
@@ -874,7 +924,16 @@ class LocalDataStore {
         ? Math.max(0, Math.round(Number(data.areaM2) || 0))
         : current.areaM2 ?? estimateStockpileAreaM2(nextFill, nextCut);
 
-    stockpiles[idx] = {
+    const nextCostPerTonEur =
+      'costPerTonEur' in data
+        ? typeof data.costPerTonEur === 'number' &&
+          Number.isFinite(data.costPerTonEur) &&
+          data.costPerTonEur >= 0
+          ? Math.round(data.costPerTonEur * 100) / 100
+          : undefined
+        : current.costPerTonEur;
+
+    const updatedRecord: Stockpile = {
       ...current,
       ...data,
       surveyId: nextSurveyId,
@@ -885,6 +944,13 @@ class LocalDataStore {
       netVolumeM3: nextNet,
       tonnageEst: nextTonnage,
     };
+    if (nextCostPerTonEur !== undefined) {
+      updatedRecord.costPerTonEur = nextCostPerTonEur;
+    } else {
+      delete updatedRecord.costPerTonEur;
+    }
+
+    stockpiles[idx] = updatedRecord;
     writeStorage(STORAGE_KEY_STOCKPILES, stockpiles);
     this.syncSurveyTotalsFromStockpiles(nextSurveyId);
     if (oldSurveyId !== nextSurveyId) {
@@ -1009,6 +1075,11 @@ class LocalDataStore {
       fillVolumeM3: 0,
       netVolumeM3: 0,
       tonnageEst: 0,
+      ...(typeof st.costPerTonEur === 'number' &&
+      Number.isFinite(st.costPerTonEur) &&
+      st.costPerTonEur >= 0
+        ? { costPerTonEur: Math.round(st.costPerTonEur * 100) / 100 }
+        : {}),
       notes: st.notes,
       createdAt: nowIso,
     }));

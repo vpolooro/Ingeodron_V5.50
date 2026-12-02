@@ -29,6 +29,7 @@ export interface ComparativeStockpileCell {
   fillM3: number;
   cutM3: number;
   tons: number;
+  totalCostEur: number | null;
   hasData: boolean;
 }
 
@@ -39,6 +40,7 @@ export interface ComparativeStockpileRow {
   bySurveyId: Map<number, ComparativeStockpileCell>;
   diffNetM3: number | null;
   diffTons: number | null;
+  diffCostEur: number | null;
   pctChange: number | null;
 }
 
@@ -57,6 +59,7 @@ export function buildZoneComparativeStockpiles(
         fillM3: s.fillVolumeM3 || 0,
         cutM3: s.cutVolumeM3 || 0,
         tons: s.tonnageEst || 0,
+        totalCostEur: null,
         hasData: true,
       });
     });
@@ -74,6 +77,7 @@ export function buildZoneComparativeStockpiles(
         bySurveyId,
         diffNetM3,
         diffTons,
+        diffCostEur: null,
         pctChange,
       },
     ];
@@ -120,12 +124,17 @@ export function buildZoneComparativeStockpiles(
       fillM3: 0,
       cutM3: 0,
       tons: 0,
+      totalCostEur: null,
       hasData: false,
     };
     existing.netM3 += st.netVolumeM3 || 0;
     existing.fillM3 += st.fillVolumeM3 || 0;
     existing.cutM3 += st.cutVolumeM3 || 0;
     existing.tons = Math.round((existing.tons + (st.tonnageEst || 0)) * 10) / 10;
+    if (typeof st.costPerTonEur === 'number' && Number.isFinite(st.costPerTonEur) && st.costPerTonEur >= 0) {
+      const stCost = Math.round(Math.abs(st.tonnageEst || 0) * st.costPerTonEur * 100) / 100;
+      existing.totalCostEur = Math.round(((existing.totalCostEur ?? 0) + stCost) * 100) / 100;
+    }
     existing.hasData = true;
     cluster.bySurveyId.set(st.surveyId, existing);
   });
@@ -138,12 +147,16 @@ export function buildZoneComparativeStockpiles(
         .filter((cell): cell is ComparativeStockpileCell => Boolean(cell && cell.hasData));
       let diffNetM3: number | null = null;
       let diffTons: number | null = null;
+      let diffCostEur: number | null = null;
       let pctChange: number | null = null;
       if (presentCells.length >= 2) {
         const first = presentCells[0];
         const last = presentCells[presentCells.length - 1];
         diffNetM3 = last.netM3 - first.netM3;
         diffTons = Math.round((last.tons - first.tons) * 10) / 10;
+        if (first.totalCostEur !== null && last.totalCostEur !== null) {
+          diffCostEur = Math.round((last.totalCostEur - first.totalCostEur) * 100) / 100;
+        }
         pctChange =
           Math.abs(first.netM3) > 0.01 ? (diffNetM3 / Math.abs(first.netM3)) * 100 : null;
       }
@@ -151,6 +164,7 @@ export function buildZoneComparativeStockpiles(
         ...cluster,
         diffNetM3,
         diffTons,
+        diffCostEur,
         pctChange,
       };
     });

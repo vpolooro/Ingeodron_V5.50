@@ -22,6 +22,7 @@ export interface Client {
   notes?: string;
   logoUrl?: string;
   viewer3dEnabled?: boolean;
+  webViewerEnabled?: boolean;
   trialNoticeEnabled?: boolean;
   createdAt?: string;
 }
@@ -42,10 +43,18 @@ export interface Zone {
   name: string;
   code: string;
   status: 'active' | 'inactive';
+  photoUrl?: string;
+  photoFileName?: string;
   createdAt?: string;
 }
 
 export type SurveyStatus = 'active' | 'archived' | 'pending';
+
+export interface FlightZonePhoto {
+  zoneId: number;
+  photoUrl: string;
+  photoFileName?: string;
+}
 
 export interface Survey {
   id: number;
@@ -61,8 +70,11 @@ export interface Survey {
   netVolumeM3: number;
   tonnageEst: number;
   pointCount?: number;
-  groundResolutionCm?: number;
   notes?: string;
+  webUrl?: string;
+  photoUrl?: string;
+  photoFileName?: string;
+  zonePhotos?: Record<number, FlightZonePhoto>;
   rawPointDataJson?: string;
   createdAt?: string;
 }
@@ -81,6 +93,7 @@ export interface Stockpile {
   fillVolumeM3: number;
   netVolumeM3: number;
   tonnageEst: number;
+  costPerTonEur?: number;
   notes?: string;
   photoUrl?: string;
   photoFileName?: string;

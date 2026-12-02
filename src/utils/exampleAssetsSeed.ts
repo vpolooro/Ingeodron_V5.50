@@ -919,7 +919,7 @@ export function ensureExampleAssetsSeeded(params: EnsureSeedParams): void {
     clientCode: 'C101',
     clientName: 'Áridos y Canteras del Sur S.A.',
     flightCode: 'VUE-106-NOV-PEND',
-    flightNotes: 'Misión Reciente - Pendiente de validación de puntos de apoyo GNSS',
+    flightNotes: 'Misión Reciente - Pendiente de validación técnica',
     uploadDate: '2026-11-20',
   };
 
@@ -976,7 +976,7 @@ export function ensureExampleAssetsSeeded(params: EnsureSeedParams): void {
       [
         'Vuelo de referencia: VUE-106-NOV-PEND (20/11/2026)',
         'Sistema de Coordenadas: ETRS89 UTM Huso 30N (EPSG:25830)',
-        'Sensor: DJI Matrice 350 RTK / Zenmuse P1 | GSD: 1.5 cm/px',
+        'Sensor: DJI Matrice 350 RTK / Zenmuse P1',
         'Volumen Acopio Sector Norte (ACO-106-A): 50.400,0 m3',
         'Desmonte registrado: 280,0 m3 | Volumen Neto: 50.120,0 m3',
         'Tonelaje estimado (1,68 t/m3): 84.672,0 t',
@@ -1094,7 +1094,7 @@ export function ensureExampleAssetsSeeded(params: EnsureSeedParams): void {
     18,
     1,
     'VUE-106-NOV-PEND',
-    'Misión Reciente - Pendiente de validación de puntos de apoyo GNSS',
+    'Misión Reciente - Pendiente de validación técnica',
     'Perimetros_Acopios_VUE106_Nov2026.dxf',
     SEED_STOCKPILES_PENDING
   );

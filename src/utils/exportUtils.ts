@@ -107,7 +107,7 @@ function applyTableSheetStyling(
         fillRgb = isOdd ? 'BAE6FD' : 'E0F2FE';
         fontRgb = '075985';
         bold = true;
-      } else if (/Fecha|Estado|GSD|N[º°] Acopios/i.test(headerName)) {
+      } else if (/Fecha|Estado|N[º°] Acopios/i.test(headerName)) {
         horizontal = 'center';
       }
 
@@ -119,7 +119,7 @@ function applyTableSheetStyling(
       };
 
       if (isNumber) {
-        cell.z = /Densidad|GSD/i.test(headerName) ? '#,##0.00' : '#,##0.0';
+        cell.z = /Densidad/i.test(headerName) ? '#,##0.00' : '#,##0.0';
       }
     }
   }
@@ -425,7 +425,6 @@ export function exportQuarryToExcel(
       'Volumen Neto (m³)': rowNet,
       'Masa Estimada (t)': rowTon,
       'Densidad Usada (t/m³)': flightDensity,
-      'GSD (cm/px)': s.groundResolutionCm || 1.8,
       'Dron / Sensor': s.droneModel || 'DJI Matrice 4E RTK',
       'Topógrafo / Operador': s.operator || 'INGEODRON',
       'Observaciones': s.notes || '',
@@ -453,7 +452,6 @@ export function exportQuarryToExcel(
       'Volumen Neto (m³)': surveysNetSum,
       'Masa Estimada (t)': Math.round(surveysTonSum * 10) / 10,
       'Densidad Usada (t/m³)': '-',
-      'GSD (cm/px)': '-',
       'Dron / Sensor': '-',
       'Topógrafo / Operador': '-',
       'Observaciones': 'Total de levantamientos exportados',
@@ -476,7 +474,6 @@ export function exportQuarryToExcel(
     { wch: 18 },
     { wch: 18 },
     { wch: 20 },
-    { wch: 14 },
     { wch: 28 },
     { wch: 24 },
     { wch: 40 },

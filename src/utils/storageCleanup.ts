@@ -20,6 +20,7 @@ interface CleanupScopePayload {
   clientFolder?: string;
   altClientFolder?: string;
   quarryIds?: number[];
+  zoneIds?: number[];
   surveyIds?: number[];
   stockpileIds?: number[];
   flights?: FlightCleanupTarget[];
@@ -122,7 +123,7 @@ export async function cleanupZoneStorage(params: {
   surveys: Survey[];
   stockpiles: Stockpile[];
 }): Promise<void> {
-  const { quarry, client, surveys, stockpiles } = params;
+  const { zone, quarry, client, surveys, stockpiles } = params;
   const { clientFolder, altClientFolder } = buildClientFolderPair(client);
   await postCleanupScope({
     scope: 'zone',
@@ -131,6 +132,7 @@ export async function cleanupZoneStorage(params: {
     clientName: client?.name,
     clientFolder,
     altClientFolder,
+    zoneIds: [zone.id],
     surveyIds: surveys.map((s) => s.id),
     stockpileIds: stockpiles.map((st) => st.id),
     flights: surveys.map((s) => ({

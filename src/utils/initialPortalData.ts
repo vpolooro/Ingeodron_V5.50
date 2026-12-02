@@ -10,8 +10,9 @@ export const INITIAL_CLIENTS: Client[] = [
     contactName: 'Carlos M. Morales (Jefe de Explotación)',
     contactEmail: 'cmorales@aridosdelsur.es',
     phone: '+34 954 123 456',
-    notes: 'Contrato de control fotogramétrico mensual y cubicación RTK con dron.',
+    notes: 'Contrato de control fotogramétrico mensual y cubicación con dron.',
     viewer3dEnabled: true,
+    webViewerEnabled: true,
     createdAt: '2026-01-15T08:00:00.000Z',
   },
   {
@@ -24,6 +25,7 @@ export const INITIAL_CLIENTS: Client[] = [
     phone: '+34 918 765 432',
     notes: 'Control volumétrico bimensual de pilas de machaqueo.',
     viewer3dEnabled: false,
+    webViewerEnabled: false,
     createdAt: '2026-03-10T09:30:00.000Z',
   },
   {
@@ -36,6 +38,7 @@ export const INITIAL_CLIENTS: Client[] = [
     phone: '+34 965 998 877',
     notes: 'Explotación a cielo abierto con frentes escalonados.',
     viewer3dEnabled: false,
+    webViewerEnabled: false,
     createdAt: '2026-04-22T10:15:00.000Z',
   },
 ];
@@ -156,7 +159,6 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: 31080.0,
     tonnageEst: 52214.4,
     pointCount: 310000,
-    groundResolutionCm: 1.8,
     notes: 'Levantamiento fotogramétrico mensual ordinario Junio',
   },
   {
@@ -172,7 +174,6 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: 35640.0,
     tonnageEst: 59875.2,
     pointCount: 335000,
-    groundResolutionCm: 1.8,
     notes: 'Control estival tras campaña de trituración Julio',
   },
   {
@@ -188,7 +189,6 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: 39305.0,
     tonnageEst: 66032.4,
     pointCount: 350000,
-    groundResolutionCm: 1.7,
     notes: 'Incremento acopio por mantenimiento planta Agosto',
   },
   {
@@ -204,7 +204,6 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: 41890.0,
     tonnageEst: 70375.2,
     pointCount: 360000,
-    groundResolutionCm: 1.8,
     notes: 'Campaña Septiembre - Pico de acopio',
   },
   {
@@ -220,7 +219,6 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: 45150.0,
     tonnageEst: 75852.0,
     pointCount: 375000,
-    groundResolutionCm: 1.7,
     notes: 'Control Octubre - Despacho continuo de árido',
   },
   {
@@ -236,7 +234,6 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: 48580.0,
     tonnageEst: 81614.4,
     pointCount: 388000,
-    groundResolutionCm: 1.6,
     notes: 'Misión Ordinaria Noviembre - Vuelo actual de referencia',
   },
 
@@ -254,7 +251,6 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: -15200.0,
     tonnageEst: 40280.0,
     pointCount: 290000,
-    groundResolutionCm: 1.8,
     notes: 'Inicio banqueo banco 3 frente norte',
   },
   {
@@ -270,7 +266,6 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: -18750.0,
     tonnageEst: 49687.5,
     pointCount: 310000,
-    groundResolutionCm: 1.8,
     notes: 'Extracción regular mes de Julio',
   },
   {
@@ -286,7 +281,6 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: -22290.0,
     tonnageEst: 59068.5,
     pointCount: 325000,
-    groundResolutionCm: 1.7,
     notes: 'Avance frente con voladura controlada',
   },
   {
@@ -302,7 +296,6 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: -25920.0,
     tonnageEst: 68688.0,
     pointCount: 340000,
-    groundResolutionCm: 1.7,
     notes: 'Profundización de banco escalonado',
   },
   {
@@ -318,7 +311,6 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: -29580.0,
     tonnageEst: 78387.0,
     pointCount: 355000,
-    groundResolutionCm: 1.8,
     notes: 'Control Octubre - Desmonte consolidado',
   },
 
@@ -336,7 +328,6 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: 16420.0,
     tonnageEst: 28242.4,
     pointCount: 220000,
-    groundResolutionCm: 1.9,
     notes: 'Acopio inicial zahorra clasificada',
   },
   {
@@ -352,7 +343,6 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: 18790.0,
     tonnageEst: 32318.8,
     pointCount: 235000,
-    groundResolutionCm: 1.8,
     notes: 'Incremento acopio zahorra',
   },
   {
@@ -368,7 +358,6 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: 21210.0,
     tonnageEst: 36481.2,
     pointCount: 245000,
-    groundResolutionCm: 1.8,
     notes: 'Medición bimensual zahorra',
   },
   {
@@ -384,7 +373,6 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: 23270.0,
     tonnageEst: 40024.4,
     pointCount: 255000,
-    groundResolutionCm: 1.7,
     notes: 'Control estacional de acopio',
   },
   {
@@ -400,7 +388,6 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: 25630.0,
     tonnageEst: 44083.6,
     pointCount: 270000,
-    groundResolutionCm: 1.7,
     notes: 'Campaña Octubre acopio zahorra',
   },
   {
@@ -416,7 +403,6 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: 27750.0,
     tonnageEst: 47730.0,
     pointCount: 285000,
-    groundResolutionCm: 1.6,
     notes: 'Vuelo Noviembre zahorra consolidada',
   },
 
@@ -434,8 +420,7 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: 50120.0,
     tonnageEst: 84672.0,
     pointCount: 395000,
-    groundResolutionCm: 1.5,
-    notes: 'Misión Reciente - Pendiente de validación de puntos de apoyo GNSS',
+    notes: 'Misión Reciente - Pendiente de validación técnica',
   },
 
   // Zone 4 flights (Quarry 3 - Hormigones y Gravas Madrid S.L.)
@@ -452,7 +437,6 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: 22310.0,
     tonnageEst: 34580.5,
     pointCount: 275000,
-    groundResolutionCm: 1.7,
     notes: 'Control mensual Octubre - Gravilla lavada 4/8mm',
   },
   {
@@ -468,7 +452,6 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: 26025.0,
     tonnageEst: 40338.8,
     pointCount: 298000,
-    groundResolutionCm: 1.5,
     notes: 'Vuelo Noviembre - Acopio consolidado para planta de hormigón',
   },
 
@@ -486,7 +469,6 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: -19220.0,
     tonnageEst: 34596.0,
     pointCount: 312000,
-    groundResolutionCm: 1.6,
     notes: 'Control de excavación en vaso Fase II',
   },
 
@@ -504,7 +486,6 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: 19690.0,
     tonnageEst: 34457.5,
     pointCount: 245000,
-    groundResolutionCm: 1.7,
     notes: 'Acopio subbase caliza 0/40mm',
   },
 
@@ -522,7 +503,6 @@ export const INITIAL_SURVEYS: Survey[] = [
     netVolumeM3: 33260.0,
     tonnageEst: 57872.4,
     pointCount: 290000,
-    groundResolutionCm: 1.6,
     notes: 'Control volumétrico Noviembre - Dolomía clasificada Sierra del Levante',
   },
 ];

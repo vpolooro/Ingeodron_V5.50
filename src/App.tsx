@@ -36,6 +36,9 @@ import {
   Copy,
   GitCompareArrows,
   Printer,
+  Globe,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react';
 import { IngeodronLogo } from './components/IngeodronLogo.tsx';
 import { LoginPage } from './components/LoginPage.tsx';
@@ -49,7 +52,7 @@ import { MultiZoneSelect } from './components/MultiZoneSelect.tsx';
 import { MaterialDensitySelector } from './components/MaterialDensitySelector.tsx';
 import { buildZoneComparativeStockpiles } from './utils/stockpileComparison.ts';
 import { saveMaterialDensityCatalog } from './utils/materialDensities.ts';
-import { AppUser, Client, Quarry, Zone, Survey, Stockpile, Deliverable, FlightDxfOverlay } from './types.ts';
+import { AppUser, Client, Quarry, Zone, Survey, Stockpile, Deliverable, FlightDxfOverlay, FlightZonePhoto } from './types.ts';
 import type { PdfReportType } from './utils/pdfReportGenerator.ts';
 import { localDataStore } from './utils/localDataStore.ts';
 import { buildClientFolderName, buildFlightSubFolderName } from './utils/folderUtils.ts';
@@ -63,6 +66,19 @@ import {
   surveyHasZone,
   surveyIntersectsZones,
 } from './utils/surveyZones.ts';
+import { FlightWebViewer } from './components/FlightWebViewer.tsx';
+import { FlightPhotosFormSection } from './components/FlightPhotosFormSection.tsx';
+import { FlightPhotosModal } from './components/FlightPhotosModal.tsx';
+import { ZonePhotoFormSection } from './components/ZonePhotoFormSection.tsx';
+import { ZonePhotoModal } from './components/ZonePhotoModal.tsx';
+import { StockpilePhotoModal } from './components/StockpilePhotoModal.tsx';
+import { fetchServerFlightPhotos, syncFlightPhotosOnSave } from './utils/flightPhotoUtils.ts';
+import {
+  deleteZonePhotoServer,
+  fetchServerZonePhotos,
+  uploadZonePhoto,
+} from './utils/zonePhotoUtils.ts';
+import { normalizeFlightWebUrl } from './utils/urlUtils.ts';
 
 const ClientsUsersAdminPanel = lazy(() =>
   import('./components/ClientsUsersAdminPanel.tsx').then((m) => ({ default: m.ClientsUsersAdminPanel }))
@@ -234,8 +250,30 @@ export default function App() {
 
   // Navigation Tabs matching INGEODRON
   const [activeTab, setActiveTab] = useState<
-    'tab-flights' | 'tab-dashboard' | 'tab-viewer3d' | 'tab-downloads' | 'tab-clients-admin' | 'tab-settings'
+    | 'tab-flights'
+    | 'tab-dashboard'
+    | 'tab-viewer3d'
+    | 'tab-downloads'
+    | 'tab-web-viewer'
+    | 'tab-clients-admin'
+    | 'tab-settings'
   >('tab-flights');
+  const [selectedWebFlightId, setSelectedWebFlightId] = useState<number | null>(null);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('ingeodron_sidebar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ingeodron_sidebar_collapsed', isSidebarCollapsed ? 'true' : 'false');
+    } catch {
+      // ignore storage failure
+    }
+  }, [isSidebarCollapsed]);
 
   // Light / Dark Theme preference (persisted)
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
@@ -311,6 +349,11 @@ export default function App() {
     code: '',
     status: 'active' as Zone['status'],
   });
+  const [modalZoneExistingPhotoUrl, setModalZoneExistingPhotoUrl] = useState<string | undefined>(undefined);
+  const [modalZoneExistingPhotoFileName, setModalZoneExistingPhotoFileName] = useState<string | undefined>(undefined);
+  const [pendingZonePhotoFile, setPendingZonePhotoFile] = useState<File | null>(null);
+  const [removeZonePhoto, setRemoveZonePhoto] = useState<boolean>(false);
+  const [previewZonePhoto, setPreviewZonePhoto] = useState<Zone | null>(null);
 
   // Stockpile (Acopio) Create/Edit form state
   const [modalStockpileData, setModalStockpileData] = useState({
@@ -323,6 +366,7 @@ export default function App() {
     areaM2: 2900,
     material: 'Grava 20/40',
     densidad: 1.68,
+    costPerTonEur: '',
     relleno: 18000,
     desmonte: 0,
     notes: '',
@@ -353,8 +397,19 @@ export default function App() {
     operator: 'INGEODRON',
     fillVolumeM3: 42000,
     cutVolumeM3: 150,
-    gsd: 1.8,
+    webUrl: '',
   });
+  const [modalFlightExistingPhotoUrl, setModalFlightExistingPhotoUrl] = useState<string | undefined>(undefined);
+  const [modalFlightExistingPhotoFileName, setModalFlightExistingPhotoFileName] = useState<string | undefined>(undefined);
+  const [modalFlightExistingZonePhotos, setModalFlightExistingZonePhotos] = useState<Record<number, FlightZonePhoto>>({});
+  const [pendingFlightGeneralFile, setPendingFlightGeneralFile] = useState<File | null>(null);
+  const [removeFlightGeneralPhoto, setRemoveFlightGeneralPhoto] = useState<boolean>(false);
+  const [pendingFlightZoneFiles, setPendingFlightZoneFiles] = useState<Record<number, File | null>>({});
+  const [removedFlightZonePhotoIds, setRemovedFlightZonePhotoIds] = useState<Set<number>>(new Set());
+  const [previewFlightPhotos, setPreviewFlightPhotos] = useState<{
+    flight: Survey;
+    focusZoneId?: number | null;
+  } | null>(null);
 
   const [modalFlightStockpiles, setModalFlightStockpiles] = useState<
     Array<{
@@ -643,14 +698,23 @@ export default function App() {
 
       const authHeaders = getAuthHeaders();
 
-      const [portalResult, deliverablesResult, materialsResult, dxfResult, photosResult] =
-        await Promise.allSettled([
-          fetch('/api/portal-data', { headers: authHeaders }),
-          fetch('/api/deliverables', { headers: authHeaders }),
-          fetch('/api/materials', { headers: authHeaders }),
-          fetch('/api/flights/dxf-overlays', { headers: authHeaders }),
-          fetchServerStockpilePhotos(),
-        ]);
+      const [
+        portalResult,
+        deliverablesResult,
+        materialsResult,
+        dxfResult,
+        photosResult,
+        flightPhotosResult,
+        zonePhotosResult,
+      ] = await Promise.allSettled([
+        fetch('/api/portal-data', { headers: authHeaders }),
+        fetch('/api/deliverables', { headers: authHeaders }),
+        fetch('/api/materials', { headers: authHeaders }),
+        fetch('/api/flights/dxf-overlays', { headers: authHeaders }),
+        fetchServerStockpilePhotos(),
+        fetchServerFlightPhotos(),
+        fetchServerZonePhotos(),
+      ]);
 
       try {
         if (portalResult.status === 'fulfilled') {
@@ -751,11 +815,93 @@ export default function App() {
         return st;
       });
 
+      const serverFlightPhotos = flightPhotosResult.status === 'fulfilled' ? flightPhotosResult.value : [];
+      const flightGeneralPhotoMap = new Map<number, (typeof serverFlightPhotos)[number]>();
+      const flightZonePhotoMap = new Map<number, Record<number, FlightZonePhoto>>();
+      for (const fp of serverFlightPhotos) {
+        if (fp.zoneId != null && Number.isInteger(fp.zoneId) && fp.zoneId > 0) {
+          const existingMap = flightZonePhotoMap.get(fp.surveyId) || {};
+          existingMap[fp.zoneId] = {
+            zoneId: fp.zoneId,
+            photoUrl: fp.photoUrl,
+            photoFileName: fp.fileName,
+          };
+          flightZonePhotoMap.set(fp.surveyId, existingMap);
+        } else {
+          flightGeneralPhotoMap.set(fp.surveyId, fp);
+        }
+      }
+
+      const mergedSurveys = sData.map((sv) => {
+        const srvGeneral = flightGeneralPhotoMap.get(sv.id);
+        const srvZones = flightZonePhotoMap.get(sv.id);
+
+        let nextPhotoUrl = sv.photoUrl;
+        let nextPhotoFileName = sv.photoFileName;
+        if (srvGeneral) {
+          nextPhotoUrl = srvGeneral.photoUrl;
+          nextPhotoFileName = srvGeneral.fileName;
+        } else if (sv.photoUrl && sv.photoUrl.startsWith('/api/')) {
+          nextPhotoUrl = undefined;
+          nextPhotoFileName = undefined;
+        }
+
+        const mergedZones: Record<number, FlightZonePhoto> = {};
+        if (sv.zonePhotos) {
+          for (const [zIdStr, zp] of Object.entries(sv.zonePhotos)) {
+            const zId = Number(zIdStr);
+            if (zp?.photoUrl && !zp.photoUrl.startsWith('/api/')) {
+              mergedZones[zId] = zp;
+            }
+          }
+        }
+        if (srvZones) {
+          for (const [zIdStr, zp] of Object.entries(srvZones)) {
+            mergedZones[Number(zIdStr)] = zp;
+          }
+        }
+
+        const nextSurvey: Survey = {
+          ...sv,
+          photoUrl: nextPhotoUrl,
+          photoFileName: nextPhotoFileName,
+          zonePhotos: Object.keys(mergedZones).length > 0 ? mergedZones : undefined,
+        };
+        if (!nextSurvey.photoUrl) {
+          delete nextSurvey.photoUrl;
+          delete nextSurvey.photoFileName;
+        }
+        if (!nextSurvey.zonePhotos) {
+          delete nextSurvey.zonePhotos;
+        }
+        return nextSurvey;
+      });
+
+      const serverZonePhotos = zonePhotosResult.status === 'fulfilled' ? zonePhotosResult.value : [];
+      const zonePhotoMap = new Map(serverZonePhotos.map((zp) => [zp.zoneId, zp]));
+      const mergedZones = zData.map((zn) => {
+        const srvZonePhoto = zonePhotoMap.get(zn.id);
+        if (srvZonePhoto) {
+          return {
+            ...zn,
+            photoUrl: srvZonePhoto.photoUrl,
+            photoFileName: srvZonePhoto.fileName,
+          };
+        }
+        if (zn.photoUrl && zn.photoUrl.startsWith('/api/')) {
+          const cloned = { ...zn };
+          delete cloned.photoUrl;
+          delete cloned.photoFileName;
+          return cloned;
+        }
+        return zn;
+      });
+
       setClients(cData);
       setUsers(uData);
       setQuarries(qData);
-      setZones(zData);
-      setSurveys(sData);
+      setZones(mergedZones);
+      setSurveys(mergedSurveys);
       setStockpiles(mergedStockpiles);
       setDeliverables(dData);
 
@@ -986,6 +1132,7 @@ export default function App() {
     if (!flight) return;
 
     setActiveFlightId(flightSelection);
+    setSelectedWebFlightId(flightSelection);
     const targetZone = getSurveyZones(flight, currentQuarryZones)[0];
     if (targetZone) {
       setActiveZone(targetZone);
@@ -994,6 +1141,36 @@ export default function App() {
     if (navigateToTab) {
       setActiveTab(navigateToTab);
     }
+  };
+
+  const handleOpenFlightWeb = (flight: Survey) => {
+    if (!canAccessWebViewer) {
+      showToast('Visor Web Desactivado', 'El acceso al Visor Web no está habilitado para este cliente.', 'error');
+      return;
+    }
+    const flightZones = getSurveyZones(flight, zones);
+    const flightQuarry = flightZones[0]
+      ? quarries.find((q) => q.id === flightZones[0].quarryId)
+      : undefined;
+    if (flightQuarry) {
+      if (
+        authenticatedRole === 'admin' &&
+        adminSelectedClientId !== 'all' &&
+        adminSelectedClientId !== flightQuarry.clientId
+      ) {
+        setAdminSelectedClientId(flightQuarry.clientId);
+      }
+      if (selectedQuarryId !== 'all' && selectedQuarryId !== flightQuarry.id) {
+        setSelectedQuarryId(flightQuarry.id);
+      }
+    }
+    setSelectedWebFlightId(flight.id);
+    setActiveFlightId(flight.id);
+    setSelectedHeaderFlightIds([]);
+    if (flightZones[0]) {
+      setActiveZone(flightZones[0]);
+    }
+    setActiveTab('tab-web-viewer');
   };
 
   // Toggle one or multiple flights in the header selector (disabled in Visor 3D where only 1 flight is allowed)
@@ -1245,8 +1422,6 @@ export default function App() {
           return formatSurveyZonesLabel(flight, currentQuarryZones);
         case 'volume':
           return flight.fillVolumeM3;
-        case 'gsd':
-          return flight.groundResolutionCm || 1.8;
         default:
           return '';
       }
@@ -1382,6 +1557,18 @@ export default function App() {
     return Boolean(activeClient?.viewer3dEnabled);
   }, [authenticatedRole, currentUserRole, activeClient]);
 
+  const canAccessWebViewer = useMemo(() => {
+    if (authenticatedRole === 'admin' && currentUserRole === 'admin') {
+      return true;
+    }
+    return Boolean(activeClient?.webViewerEnabled);
+  }, [authenticatedRole, currentUserRole, activeClient]);
+
+  const deliverablesTabNum = canAccessViewer3d ? 4 : 3;
+  const webViewerTabNum = deliverablesTabNum + 1;
+  const clientsTabNum = deliverablesTabNum + (canAccessWebViewer ? 2 : 1);
+  const settingsTabNum = clientsTabNum + 1;
+
   const trialNoticeClient = useMemo(() => {
     if (authenticatedRole !== 'client') return null;
     if (loggedClientId) {
@@ -1398,7 +1585,7 @@ export default function App() {
     }
   }, [isLoggedIn, authenticatedRole, trialNoticeClient]);
 
-  // Prevent unauthorized access to Admin tabs or disabled Visor 3D tab
+  // Prevent unauthorized access to Admin tabs or disabled Visor 3D / Visor Web tabs
   useEffect(() => {
     if (
       authenticatedRole !== 'admin' &&
@@ -1407,8 +1594,10 @@ export default function App() {
       setActiveTab('tab-flights');
     } else if (!canAccessViewer3d && activeTab === 'tab-viewer3d') {
       setActiveTab('tab-flights');
+    } else if (!canAccessWebViewer && activeTab === 'tab-web-viewer') {
+      setActiveTab('tab-flights');
     }
-  }, [authenticatedRole, canAccessViewer3d, activeTab]);
+  }, [authenticatedRole, canAccessViewer3d, canAccessWebViewer, activeTab]);
 
   const consolidatedQuarryForExport = useMemo<Quarry | null>(() => {
     if (activeQuarry) return activeQuarry;
@@ -1625,6 +1814,18 @@ export default function App() {
           return r.st.cutVolumeM3;
         case 'net':
           return r.st.netVolumeM3;
+        case 'costPerTon':
+          return typeof r.st.costPerTonEur === 'number' &&
+            Number.isFinite(r.st.costPerTonEur) &&
+            r.st.costPerTonEur >= 0
+            ? r.st.costPerTonEur
+            : null;
+        case 'totalCost':
+          return typeof r.st.costPerTonEur === 'number' &&
+            Number.isFinite(r.st.costPerTonEur) &&
+            r.st.costPerTonEur >= 0
+            ? Math.round(Math.abs(r.st.tonnageEst || 0) * r.st.costPerTonEur * 100) / 100
+            : null;
         default:
           return '';
       }
@@ -1701,6 +1902,10 @@ export default function App() {
       code: `ZON-${Math.floor(100 + Math.random() * 900)}`,
       status: 'active',
     });
+    setModalZoneExistingPhotoUrl(undefined);
+    setModalZoneExistingPhotoFileName(undefined);
+    setPendingZonePhotoFile(null);
+    setRemoveZonePhoto(false);
     setShowZoneModal(true);
   };
 
@@ -1712,6 +1917,10 @@ export default function App() {
       code: zone.code,
       status: zone.status || 'active',
     });
+    setModalZoneExistingPhotoUrl(zone.photoUrl);
+    setModalZoneExistingPhotoFileName(zone.photoFileName);
+    setPendingZonePhotoFile(null);
+    setRemoveZonePhoto(false);
     setShowZoneModal(true);
   };
 
@@ -1722,28 +1931,86 @@ export default function App() {
       activeQuarry ||
       scopedQuarries[0];
     if (!targetQuarry) return;
+    const ownerClient = clients.find((c) => c.id === targetQuarry.clientId);
 
     try {
       if (currentUserRole !== 'admin') {
         showToast('Acceso Limitado', 'Solo el administrador puede crear o editar zonas.');
         return;
       } else if (modalZoneData.id === 'new') {
-        localDataStore.createZone({
+        const createdZone = localDataStore.createZone({
           quarryId: targetQuarry.id,
           name: modalZoneData.name.trim(),
           code: modalZoneData.code.trim() || `ZON-${Math.floor(100 + Math.random() * 900)}`,
           status: modalZoneData.status,
         });
-        showToast('Zona Creada', `Zona "${modalZoneData.name.trim()}" registrada en ${targetQuarry.name}.`);
+        if (pendingZonePhotoFile) {
+          try {
+            const uploaded = await uploadZonePhoto({
+              zoneId: createdZone.id,
+              file: pendingZonePhotoFile,
+              zoneCode: createdZone.code,
+              zoneName: createdZone.name,
+              quarryId: targetQuarry.id,
+              clientId: ownerClient?.id,
+              clientCode: ownerClient?.code,
+              clientName: ownerClient?.name,
+            });
+            localDataStore.updateZone(createdZone.id, {
+              photoUrl: uploaded.photoUrl,
+              photoFileName: uploaded.photoFileName,
+            });
+          } catch (photoErr: any) {
+            showToast(
+              'Zona Creada (Aviso de Foto)',
+              photoErr?.message || 'La zona se creó, pero no se pudo subir su fotografía.'
+            );
+          }
+        } else {
+          showToast('Zona Creada', `Zona "${modalZoneData.name.trim()}" registrada en ${targetQuarry.name}.`);
+        }
       } else {
         const zId = parseInt(modalZoneData.id, 10);
+        const zoneCode = modalZoneData.code.trim();
+        const zoneName = modalZoneData.name.trim();
         localDataStore.updateZone(zId, {
-          name: modalZoneData.name.trim(),
-          code: modalZoneData.code.trim(),
+          name: zoneName,
+          code: zoneCode,
           status: modalZoneData.status,
         });
-        showToast('Zona Actualizada', `Zona "${modalZoneData.name.trim()}" guardada correctamente.`);
+        if (pendingZonePhotoFile) {
+          try {
+            const uploaded = await uploadZonePhoto({
+              zoneId: zId,
+              file: pendingZonePhotoFile,
+              zoneCode,
+              zoneName,
+              quarryId: targetQuarry.id,
+              clientId: ownerClient?.id,
+              clientCode: ownerClient?.code,
+              clientName: ownerClient?.name,
+            });
+            localDataStore.updateZone(zId, {
+              photoUrl: uploaded.photoUrl,
+              photoFileName: uploaded.photoFileName,
+            });
+          } catch (photoErr: any) {
+            showToast(
+              'Aviso de Fotografía',
+              photoErr?.message || 'Se guardaron los datos de la zona, pero falló la subida de la foto.'
+            );
+          }
+        } else if (removeZonePhoto) {
+          await deleteZonePhotoServer(zId);
+          localDataStore.updateZone(zId, {
+            photoUrl: undefined,
+            photoFileName: undefined,
+          });
+        }
+        showToast('Zona Actualizada', `Zona "${zoneName}" guardada correctamente.`);
       }
+      setPendingZonePhotoFile(null);
+      setRemoveZonePhoto(false);
       setShowZoneModal(false);
       await fetchData();
     } catch (err: any) {
@@ -1913,6 +2180,7 @@ export default function App() {
       areaM2: 2980,
       material: 'Grava 20/40',
       densidad: 1.68,
+      costPerTonEur: '',
       relleno: 18500,
       desmonte: 0,
       notes: '',
@@ -1938,6 +2206,12 @@ export default function App() {
       areaM2: stockpile.areaM2 ?? fallbackArea,
       material: stockpile.material,
       densidad: stockpile.densityTonM3 || 1.68,
+      costPerTonEur:
+        typeof stockpile.costPerTonEur === 'number' &&
+        Number.isFinite(stockpile.costPerTonEur) &&
+        stockpile.costPerTonEur >= 0
+          ? String(stockpile.costPerTonEur)
+          : '',
       relleno: stockpile.fillVolumeM3,
       desmonte: stockpile.cutVolumeM3,
       notes: stockpile.notes || '',
@@ -1974,6 +2248,13 @@ export default function App() {
     const netVol = fillVol - cutVol;
     const calculatedTonnage = Math.round(Math.abs(netVol) * density * 10) / 10;
 
+    const rawCostStr = String(modalStockpileData.costPerTonEur ?? '').trim().replace(',', '.');
+    const parsedCostVal = rawCostStr === '' ? NaN : Number(rawCostStr);
+    const nextCostPerTonEur =
+      rawCostStr !== '' && Number.isFinite(parsedCostVal) && parsedCostVal >= 0
+        ? Math.round(parsedCostVal * 100) / 100
+        : undefined;
+
     try {
       if (currentUserRole !== 'admin') {
         if (modalStockpileData.id === 'new') {
@@ -1985,11 +2266,19 @@ export default function App() {
         const updated = localDataStore.updateStockpile(stId, {
           material: nextMaterial,
           densityTonM3: density,
+          costPerTonEur: nextCostPerTonEur,
         });
         const finalTons = updated?.tonnageEst ?? calculatedTonnage;
+        const costInfo =
+          nextCostPerTonEur !== undefined
+            ? ` · Coste: ${formatEsNumber(nextCostPerTonEur, 2)} €/t (Total ${formatEsNumber(
+                Math.round(Math.abs(finalTons) * nextCostPerTonEur * 100) / 100,
+                2
+              )} €)`
+            : '';
         showToast(
           'Material y Densidad Actualizados',
-          `${modalStockpileData.zoneName}: ${nextMaterial} (${formatEsNumber(density, 2)} t/m³) → ${formatEsNumber(finalTons, 1)} t.`
+          `${modalStockpileData.zoneName}: ${nextMaterial} (${formatEsNumber(density, 2)} t/m³) → ${formatEsNumber(finalTons, 1)} t${costInfo}.`
         );
       } else if (modalStockpileData.id === 'new') {
         const targetSurveyId = Number(modalStockpileData.surveyId);
@@ -2002,6 +2291,7 @@ export default function App() {
           stockpileType: modalStockpileData.stockpileType,
           material: modalStockpileData.material.trim(),
           densityTonM3: density,
+          costPerTonEur: nextCostPerTonEur,
           baseElevationM: baseElev,
           areaM2: Math.max(0, Math.round(Number(modalStockpileData.areaM2) || 0)),
           fillVolumeM3: fillVol,
@@ -2059,6 +2349,7 @@ export default function App() {
           areaM2: Math.max(0, Math.round(Number(modalStockpileData.areaM2) || 0)),
           material: modalStockpileData.material.trim(),
           densityTonM3: density,
+          costPerTonEur: nextCostPerTonEur,
           fillVolumeM3: fillVol,
           cutVolumeM3: cutVol,
           notes: modalStockpileData.notes.trim(),
@@ -2118,7 +2409,7 @@ export default function App() {
       operator: 'INGEODRON',
       fillVolumeM3: 0,
       cutVolumeM3: 0,
-      gsd: 1.8,
+      webUrl: '',
     });
     setModalFlightStockpiles([
       {
@@ -2130,6 +2421,13 @@ export default function App() {
         cutVolumeM3: 0,
       },
     ]);
+    setModalFlightExistingPhotoUrl(undefined);
+    setModalFlightExistingPhotoFileName(undefined);
+    setModalFlightExistingZonePhotos({});
+    setPendingFlightGeneralFile(null);
+    setRemoveFlightGeneralPhoto(false);
+    setPendingFlightZoneFiles({});
+    setRemovedFlightZonePhotoIds(new Set());
     setShowAddFlightModal(true);
   };
 
@@ -2152,8 +2450,15 @@ export default function App() {
       operator: flight.operator || 'INGEODRON',
       fillVolumeM3: flight.fillVolumeM3,
       cutVolumeM3: flight.cutVolumeM3,
-      gsd: flight.groundResolutionCm || 1.8,
+      webUrl: flight.webUrl || '',
     });
+    setModalFlightExistingPhotoUrl(flight.photoUrl);
+    setModalFlightExistingPhotoFileName(flight.photoFileName);
+    setModalFlightExistingZonePhotos(flight.zonePhotos ? { ...flight.zonePhotos } : {});
+    setPendingFlightGeneralFile(null);
+    setRemoveFlightGeneralPhoto(false);
+    setPendingFlightZoneFiles({});
+    setRemovedFlightZonePhotoIds(new Set());
     setShowAddFlightModal(true);
   };
 
@@ -2171,12 +2476,20 @@ export default function App() {
       showToast('Zona Requerida', 'Selecciona al menos una zona para guardar el vuelo.', 'error');
       return;
     }
+    const rawWebUrl = (modalFlightData.webUrl || '').trim();
+    const normalizedWebUrl = rawWebUrl ? normalizeFlightWebUrl(rawWebUrl) : undefined;
+    if (rawWebUrl && !normalizedWebUrl) {
+      showToast('Enlace Web Inválido', 'Introduce una URL válida (por ejemplo, https://ejemplo.com/vuelo).', 'error');
+      return;
+    }
+
     const targetZoneId = selectedZoneIds[0];
 
-    const gsd = Number(modalFlightData.gsd) || 1.8;
-
     try {
-      if (modalFlightData.id === 'new') {
+      let savedSurvey: Survey | null = null;
+      const isCreating = modalFlightData.id === 'new';
+
+      if (isCreating) {
         const sanitizedStockpiles =
           modalFlightStockpiles.length > 0
             ? modalFlightStockpiles.map((st, idx) => ({
@@ -2198,7 +2511,7 @@ export default function App() {
           ? sanitizedStockpiles.reduce((acc, st) => acc + st.cutVolumeM3, 0)
           : Number(modalFlightData.cutVolumeM3) || 0;
 
-        localDataStore.createSurvey(
+        savedSurvey = localDataStore.createSurvey(
           {
             zoneId: targetZoneId,
             zoneIds: selectedZoneIds,
@@ -2210,22 +2523,17 @@ export default function App() {
             cutVolumeM3: cutTotal,
             fillVolumeM3: fillTotal,
             pointCount: 320000,
-            groundResolutionCm: gsd,
             notes: modalFlightData.title.trim(),
+            webUrl: normalizedWebUrl,
           },
           sanitizedStockpiles
-        );
-
-        showToast(
-          'Vuelo Creado',
-          `Nuevo vuelo ${modalFlightData.code} registrado con ${sanitizedStockpiles?.length || 1} acopio(s).`
         );
       } else {
         const flightId = parseInt(modalFlightData.id, 10);
         const childCount = currentStockpiles.filter((st) => st.surveyId === flightId).length;
         const fill = Number(modalFlightData.fillVolumeM3) || 0;
         const cut = Number(modalFlightData.cutVolumeM3) || 0;
-        const updated = localDataStore.updateSurvey(flightId, {
+        savedSurvey = localDataStore.updateSurvey(flightId, {
           zoneId: targetZoneId,
           zoneIds: selectedZoneIds,
           surveyDate: modalFlightData.date,
@@ -2233,20 +2541,101 @@ export default function App() {
           droneModel: modalFlightData.droneModel.trim(),
           operator: modalFlightData.operator.trim(),
           ...(childCount <= 1 ? { cutVolumeM3: cut, fillVolumeM3: fill } : {}),
-          groundResolutionCm: gsd,
           notes: modalFlightData.title.trim(),
+          webUrl: normalizedWebUrl ?? '',
         });
 
-        if (updated && updated.id === activeFlightId) {
-          const z = getSurveyZones(updated, currentQuarryZones)[0];
+        if (savedSurvey && savedSurvey.id === activeFlightId) {
+          const z = getSurveyZones(savedSurvey, currentQuarryZones)[0];
           if (z) {
             setActiveZone(z);
           }
         }
+      }
 
+      const hasPendingPhotoChanges =
+        Boolean(pendingFlightGeneralFile) ||
+        removeFlightGeneralPhoto ||
+        Object.values(pendingFlightZoneFiles).some(Boolean) ||
+        removedFlightZonePhotoIds.size > 0;
+
+      if (savedSurvey && hasPendingPhotoChanges) {
+        const ownerZone = zones.find((z) => z.id === targetZoneId);
+        const ownerQuarry = ownerZone ? quarries.find((q) => q.id === ownerZone.quarryId) : activeQuarry;
+        const ownerClient =
+          (ownerQuarry ? clients.find((c) => c.id === ownerQuarry.clientId) : null) ||
+          activeClient ||
+          undefined;
+
+        const syncedPhotos = await syncFlightPhotosOnSave({
+          survey: {
+            ...savedSurvey,
+            photoUrl: modalFlightExistingPhotoUrl ?? savedSurvey.photoUrl,
+            photoFileName: modalFlightExistingPhotoFileName ?? savedSurvey.photoFileName,
+            zonePhotos: modalFlightExistingZonePhotos,
+          },
+          selectedZoneIds,
+          client: ownerClient,
+          zones,
+          pendingGeneralFile: pendingFlightGeneralFile,
+          removeGeneralPhoto: removeFlightGeneralPhoto,
+          pendingZoneFiles: pendingFlightZoneFiles,
+          removedZoneIds: removedFlightZonePhotoIds,
+        });
+
+        localDataStore.updateSurvey(savedSurvey.id, {
+          photoUrl: syncedPhotos.photoUrl ?? '',
+          photoFileName: syncedPhotos.photoFileName ?? '',
+          zonePhotos: syncedPhotos.zonePhotos,
+        });
+
+        // If the flight only covers 1 zone, use the same photo for the flight and the zone
+        if (selectedZoneIds.length === 1 && ownerZone) {
+          if (pendingFlightGeneralFile) {
+            try {
+              const uploadedZone = await uploadZonePhoto({
+                zoneId: ownerZone.id,
+                file: pendingFlightGeneralFile,
+                zoneCode: ownerZone.code,
+                zoneName: ownerZone.name,
+                quarryId: ownerZone.quarryId,
+                clientId: ownerClient?.id,
+                clientCode: ownerClient?.code,
+                clientName: ownerClient?.name,
+              });
+              localDataStore.updateZone(ownerZone.id, {
+                photoUrl: uploadedZone.photoUrl,
+                photoFileName: uploadedZone.photoFileName,
+              });
+            } catch {
+              // Keep flight photo even if zone sync fails
+            }
+          } else if (
+            removeFlightGeneralPhoto &&
+            surveys.filter((s) => s.id !== savedSurvey!.id && surveyHasZone(s, ownerZone.id)).length === 0
+          ) {
+            await deleteZonePhotoServer(ownerZone.id);
+            localDataStore.updateZone(ownerZone.id, {
+              photoUrl: undefined,
+              photoFileName: undefined,
+            });
+          }
+        }
+      }
+
+      if (isCreating) {
+        showToast(
+          'Vuelo Creado',
+          `Nuevo vuelo ${modalFlightData.code} registrado con ${modalFlightStockpiles.length || 1} acopio(s).`
+        );
+      } else {
         showToast('Vuelo Actualizado', `Cambios guardados en ${modalFlightData.code}.`);
       }
 
+      setPendingFlightGeneralFile(null);
+      setRemoveFlightGeneralPhoto(false);
+      setPendingFlightZoneFiles({});
+      setRemovedFlightZonePhotoIds(new Set());
       setShowAddFlightModal(false);
       await fetchData();
     } catch (err: any) {
@@ -3179,8 +3568,22 @@ export default function App() {
               }`}
           >
             <Download className="w-3.5 h-3.5 shrink-0 text-rose-400" />
-            <span>{canAccessViewer3d ? '4.' : '3.'} Entregables</span>
+            <span>{deliverablesTabNum}. Entregables</span>
           </button>
+
+          {canAccessWebViewer && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('tab-web-viewer')}
+              className={`px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition shrink-0 ${activeTab === 'tab-web-viewer'
+                ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                : 'bg-[#0b0f17]/70 text-gray-400 border border-gray-800 hover:text-white'
+                }`}
+            >
+              <Globe className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
+              <span>{webViewerTabNum}. Visor Web</span>
+            </button>
+          )}
 
           {authenticatedRole === 'admin' && currentUserRole === 'admin' && (
             <>
@@ -3193,7 +3596,7 @@ export default function App() {
                   }`}
               >
                 <Users className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-                <span>{canAccessViewer3d ? '5.' : '4.'} Clientes</span>
+                <span>{clientsTabNum}. Clientes</span>
               </button>
 
               <button
@@ -3205,123 +3608,215 @@ export default function App() {
                   }`}
               >
                 <Sliders className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
-                <span>{canAccessViewer3d ? '6.' : '5.'} Parámetros</span>
+                <span>{settingsTabNum}. Parámetros</span>
               </button>
             </>
           )}
         </nav>
 
-        {/* DESKTOP/TABLET ASIDE BAR (>= md) */}
-        <aside className="hidden md:flex md:w-56 lg:w-64 border-r border-gray-800 bg-[#101724] flex-col justify-between shrink-0">
-          <nav className="p-3 lg:p-4 space-y-1">
-            <button
-              type="button"
-              onClick={() => setActiveTab('tab-flights')}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition text-left cursor-pointer ${activeTab === 'tab-flights'
-                ? 'bg-blue-500/15 text-blue-400 border border-blue-500/30'
-                : 'text-gray-400 hover:bg-gray-800 hover:text-white'
-                }`}
+        {/* DESKTOP/TABLET ASIDE BAR (>= md, laterally minimizable) */}
+        <aside
+          className={`hidden md:flex border-r border-gray-800 bg-[#101724] flex-col justify-between shrink-0 ${
+            isSidebarCollapsed ? 'w-[68px]' : 'md:w-56 lg:w-64'
+          }`}
+        >
+          <div className="flex flex-col min-w-0">
+            <div
+              className={`flex items-center border-b border-gray-800/80 ${
+                isSidebarCollapsed ? 'justify-center px-2 py-2.5' : 'justify-start px-3 lg:px-4 py-2.5'
+              }`}
             >
-              <Plane className="w-5 h-5 shrink-0 text-center text-sky-400" />
-              <span className="truncate">1. Listado de Vuelos</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('tab-dashboard')}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition text-left cursor-pointer ${activeTab === 'tab-dashboard'
-                ? 'bg-blue-500/15 text-blue-400 border border-blue-500/30'
-                : 'text-gray-400 hover:bg-gray-800 hover:text-white'
-                }`}
-            >
-              <CubesIcon className="w-5 h-5 shrink-0 text-center text-violet-400" />
-              <span className="truncate">2. Volúmenes de Acopios</span>
-            </button>
-
-            {canAccessViewer3d && (
               <button
                 type="button"
-                onClick={() => setActiveTab('tab-viewer3d')}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition text-left cursor-pointer ${activeTab === 'tab-viewer3d'
-                  ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
+                onClick={() => setIsSidebarCollapsed((prev) => !prev)}
+                className="p-1.5 rounded-lg bg-[#0b0f17]/80 hover:bg-gray-800 text-gray-300 hover:text-white border border-gray-800 transition cursor-pointer shrink-0"
+                title={isSidebarCollapsed ? 'Expandir menú lateral' : 'Minimizar menú lateral'}
+                aria-label={isSidebarCollapsed ? 'Expandir menú lateral' : 'Minimizar menú lateral'}
+              >
+                {isSidebarCollapsed ? (
+                  <PanelLeftOpen className="w-4 h-4" />
+                ) : (
+                  <PanelLeftClose className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+
+            <nav className={`${isSidebarCollapsed ? 'p-2' : 'p-3 lg:p-4'} space-y-1`}>
+              <button
+                type="button"
+                onClick={() => setActiveTab('tab-flights')}
+                title="1. Listado de Vuelos"
+                aria-label="1. Listado de Vuelos"
+                className={`w-full flex items-center ${
+                  isSidebarCollapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2.5 text-left'
+                } rounded-lg text-sm font-medium transition cursor-pointer ${activeTab === 'tab-flights'
+                  ? 'bg-blue-500/15 text-blue-400 border border-blue-500/30'
                   : 'text-gray-400 hover:bg-gray-800 hover:text-white'
                   }`}
               >
-                <Box className="w-5 h-5 shrink-0 text-center text-cyan-400" />
-                <span className="truncate">3. Visor 3D &amp; Planos</span>
+                <Plane className="w-5 h-5 shrink-0 text-center text-sky-400" />
+                {!isSidebarCollapsed && <span className="truncate">1. Listado de Vuelos</span>}
               </button>
-            )}
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('tab-downloads')}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition text-left cursor-pointer ${activeTab === 'tab-downloads'
-                ? 'bg-blue-500/15 text-blue-400 border border-blue-500/30'
-                : 'text-gray-400 hover:bg-gray-800 hover:text-white'
-                }`}
-            >
-              <Download className="w-5 h-5 shrink-0 text-center text-rose-400" />
-              <span className="truncate">{canAccessViewer3d ? '4.' : '3.'} Entregables Oficiales</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('tab-dashboard')}
+                title="2. Volúmenes de Acopios"
+                aria-label="2. Volúmenes de Acopios"
+                className={`w-full flex items-center ${
+                  isSidebarCollapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2.5 text-left'
+                } rounded-lg text-sm font-medium transition cursor-pointer ${activeTab === 'tab-dashboard'
+                  ? 'bg-blue-500/15 text-blue-400 border border-blue-500/30'
+                  : 'text-gray-400 hover:bg-gray-800 hover:text-white'
+                  }`}
+              >
+                <CubesIcon className="w-5 h-5 shrink-0 text-center text-violet-400" />
+                {!isSidebarCollapsed && <span className="truncate">2. Volúmenes de Acopios</span>}
+              </button>
 
-            {authenticatedRole === 'admin' && currentUserRole === 'admin' && (
-              <>
+              {canAccessViewer3d && (
                 <button
                   type="button"
-                  onClick={() => setActiveTab('tab-clients-admin')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition text-left cursor-pointer ${activeTab === 'tab-clients-admin'
-                    ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
+                  onClick={() => setActiveTab('tab-viewer3d')}
+                  title="3. Visor 3D & Planos"
+                  aria-label="3. Visor 3D & Planos"
+                  className={`w-full flex items-center ${
+                    isSidebarCollapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2.5 text-left'
+                  } rounded-lg text-sm font-medium transition cursor-pointer ${activeTab === 'tab-viewer3d'
+                    ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
                     : 'text-gray-400 hover:bg-gray-800 hover:text-white'
                     }`}
                 >
-                  <Users className="w-5 h-5 shrink-0 text-amber-400 text-center" />
-                  <span className="truncate">{canAccessViewer3d ? '5.' : '4.'} Clientes y Usuarios</span>
+                  <Box className="w-5 h-5 shrink-0 text-center text-cyan-400" />
+                  {!isSidebarCollapsed && <span className="truncate">3. Visor 3D &amp; Planos</span>}
                 </button>
+              )}
 
+              <button
+                type="button"
+                onClick={() => setActiveTab('tab-downloads')}
+                title={`${deliverablesTabNum}. Entregables Oficiales`}
+                aria-label={`${deliverablesTabNum}. Entregables Oficiales`}
+                className={`w-full flex items-center ${
+                  isSidebarCollapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2.5 text-left'
+                } rounded-lg text-sm font-medium transition cursor-pointer ${activeTab === 'tab-downloads'
+                  ? 'bg-blue-500/15 text-blue-400 border border-blue-500/30'
+                  : 'text-gray-400 hover:bg-gray-800 hover:text-white'
+                  }`}
+              >
+                <Download className="w-5 h-5 shrink-0 text-center text-rose-400" />
+                {!isSidebarCollapsed && (
+                  <span className="truncate">{deliverablesTabNum}. Entregables Oficiales</span>
+                )}
+              </button>
+
+              {canAccessWebViewer && (
                 <button
                   type="button"
-                  onClick={() => setActiveTab('tab-settings')}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition text-left cursor-pointer ${activeTab === 'tab-settings'
-                    ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                  onClick={() => setActiveTab('tab-web-viewer')}
+                  title={`${webViewerTabNum}. Visor Web`}
+                  aria-label={`${webViewerTabNum}. Visor Web`}
+                  className={`w-full flex items-center ${
+                    isSidebarCollapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2.5 text-left'
+                  } rounded-lg text-sm font-medium transition cursor-pointer ${activeTab === 'tab-web-viewer'
+                    ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
                     : 'text-gray-400 hover:bg-gray-800 hover:text-white'
                     }`}
                 >
-                  <Sliders className="w-5 h-5 shrink-0 text-emerald-400 text-center" />
-                  <span className="truncate">{canAccessViewer3d ? '6.' : '5.'} Configuración Parámetros</span>
+                  <Globe className="w-5 h-5 shrink-0 text-center text-cyan-400" />
+                  {!isSidebarCollapsed && (
+                    <span className="truncate">{webViewerTabNum}. Visor Web</span>
+                  )}
                 </button>
-              </>
-            )}
-          </nav>
+              )}
+
+              {authenticatedRole === 'admin' && currentUserRole === 'admin' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('tab-clients-admin')}
+                    title={`${clientsTabNum}. Clientes y Usuarios`}
+                    aria-label={`${clientsTabNum}. Clientes y Usuarios`}
+                    className={`w-full flex items-center ${
+                      isSidebarCollapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2.5 text-left'
+                    } rounded-lg text-sm font-medium transition cursor-pointer ${activeTab === 'tab-clients-admin'
+                      ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
+                      : 'text-gray-400 hover:bg-gray-800 hover:text-white'
+                      }`}
+                  >
+                    <Users className="w-5 h-5 shrink-0 text-amber-400 text-center" />
+                    {!isSidebarCollapsed && (
+                      <span className="truncate">{clientsTabNum}. Clientes y Usuarios</span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('tab-settings')}
+                    title={`${settingsTabNum}. Configuración Parámetros`}
+                    aria-label={`${settingsTabNum}. Configuración Parámetros`}
+                    className={`w-full flex items-center ${
+                      isSidebarCollapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2.5 text-left'
+                    } rounded-lg text-sm font-medium transition cursor-pointer ${activeTab === 'tab-settings'
+                      ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                      : 'text-gray-400 hover:bg-gray-800 hover:text-white'
+                      }`}
+                  >
+                    <Sliders className="w-5 h-5 shrink-0 text-emerald-400 text-center" />
+                    {!isSidebarCollapsed && (
+                      <span className="truncate">{settingsTabNum}. Configuración Parámetros</span>
+                    )}
+                  </button>
+                </>
+              )}
+            </nav>
+          </div>
 
           {/* Sidebar Footer User Box */}
           <div className="p-3 border-t border-gray-800 bg-[#0b0f17]/40 space-y-2">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-full bg-blue-600 flex items-center justify-center font-bold text-white text-xs shrink-0 uppercase">
-                {(loggedUserName || 'ID').slice(0, 2)}
+            {isSidebarCollapsed ? (
+              <div className="flex flex-col items-center gap-1.5">
+                <div
+                  className="w-9 h-9 rounded-full bg-blue-600 flex items-center justify-center font-bold text-white text-xs shrink-0 uppercase"
+                  title={`${loggedUserName} (${userEmail || (currentUserRole === 'admin' ? 'admin@ingeodron.es' : 'cliente@portal.es')})`}
+                >
+                  {(loggedUserName || 'ID').slice(0, 2)}
+                </div>
+                <span className="text-[10px] font-mono text-cyan-400 font-semibold">v5.52</span>
               </div>
-              <div className="overflow-hidden">
-                <p className="text-xs font-semibold text-white truncate" title={loggedUserName}>
-                  {loggedUserName}
-                </p>
-                <p className="text-[10px] text-blue-400 font-mono truncate" title={userEmail}>
-                  {userEmail || (currentUserRole === 'admin' ? 'admin@ingeodron.es' : 'cliente@portal.es')}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center justify-between text-[10px] font-mono text-gray-500 pt-1 border-t border-gray-800/60">
-              <span className="font-extrabold tracking-wide">
-                <span className="text-blue-500">INGEO</span>
-                <span className="text-amber-500">DRON</span>
-              </span>
-              <span className="text-cyan-400 font-semibold">v5.52</span>
-            </div>
+            ) : (
+              <>
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-full bg-blue-600 flex items-center justify-center font-bold text-white text-xs shrink-0 uppercase">
+                    {(loggedUserName || 'ID').slice(0, 2)}
+                  </div>
+                  <div className="overflow-hidden">
+                    <p className="text-xs font-semibold text-white truncate" title={loggedUserName}>
+                      {loggedUserName}
+                    </p>
+                    <p className="text-[10px] text-blue-400 font-mono truncate" title={userEmail}>
+                      {userEmail || (currentUserRole === 'admin' ? 'admin@ingeodron.es' : 'cliente@portal.es')}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between text-[10px] font-mono text-gray-500 pt-1 border-t border-gray-800/60">
+                  <span className="font-extrabold tracking-wide">
+                    <span className="text-blue-500">INGEO</span>
+                    <span className="text-amber-500">DRON</span>
+                  </span>
+                  <span className="text-cyan-400 font-semibold">v5.52</span>
+                </div>
+              </>
+            )}
           </div>
         </aside>
 
         {/* CONTENIDO PRINCIPAL */}
         <main
           className={`flex-1 min-w-0 w-full overflow-y-auto p-3 sm:p-4 md:p-6 bg-[#070a10] ${
-            activeTab === 'tab-viewer3d' ? 'flex flex-col' : 'space-y-4 sm:space-y-6'
+            activeTab === 'tab-viewer3d' || activeTab === 'tab-web-viewer'
+              ? 'flex flex-col'
+              : 'space-y-4 sm:space-y-6'
           }`}
         >
 
@@ -3524,17 +4019,11 @@ export default function App() {
                           onSort={(key) => setFlightsTableSort((prev) => toggleSortState(prev, key))}
                           className="px-2 py-2.5 md:p-2.5 lg:p-3"
                         />
-                        <SortableTh
-                          label="GSD & Precisión GNSS"
-                          sortKey="gsd"
-                          sortState={flightsTableSort}
-                          onSort={(key) => setFlightsTableSort((prev) => toggleSortState(prev, key))}
-                          className="hidden md:table-cell p-2.5 lg:p-3"
-                        />
                         <th className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">
                           <span className="md:hidden">Acción</span>
                           <span className="hidden md:inline">{isAdminView ? 'Acciones' : 'Cubicación'}</span>
                         </th>
+                        <th className="px-1.5 py-2.5 md:p-2.5 lg:p-3 text-center">Foto</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-800/60">
@@ -3557,6 +4046,22 @@ export default function App() {
                             ).values()
                           );
                           const flightStockpiles = currentStockpiles.filter((st) => st.surveyId === flight.id);
+                          const isSingleZoneFlight = linkedZoneIds.length <= 1;
+                          const zonePhotoEntries = Object.values(flight.zonePhotos || {}).filter((zp) =>
+                            Boolean(zp?.photoUrl)
+                          );
+                          const linkedZoneBasePhotos = linkedZones.filter((z) => Boolean(z.photoUrl));
+                          const rowThumbUrl =
+                            flight.photoUrl ||
+                            zonePhotoEntries[0]?.photoUrl ||
+                            linkedZoneBasePhotos[0]?.photoUrl;
+                          const totalFlightPhotosCount = isSingleZoneFlight
+                            ? rowThumbUrl
+                              ? 1
+                              : 0
+                            : (flight.photoUrl ? 1 : 0) +
+                              zonePhotoEntries.length +
+                              linkedZoneBasePhotos.length;
 
                           return (
                             <tr
@@ -3641,23 +4146,57 @@ export default function App() {
                                           </span>
                                         ))}
                                       {linkedZones.length > 0 ? (
-                                        linkedZones.map((z) => (
-                                          <span
-                                            key={`flight-z-${flight.id}-${z.id}`}
-                                            className="inline-block px-2 py-0.5 rounded bg-[#0b0f17] border border-gray-700 text-cyan-300 text-xs font-medium"
-                                          >
-                                            {z.name}
-                                          </span>
-                                        ))
+                                        linkedZones.map((z) => {
+                                          const hasZonePhoto =
+                                            !isSingleZoneFlight && Boolean(flight.zonePhotos?.[z.id]?.photoUrl);
+                                          return hasZonePhoto ? (
+                                            <button
+                                              type="button"
+                                              key={`flight-z-${flight.id}-${z.id}`}
+                                              onClick={() =>
+                                                setPreviewFlightPhotos({ flight, focusZoneId: z.id })
+                                              }
+                                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#0b0f17] hover:bg-cyan-950/60 border border-cyan-500/40 text-cyan-300 text-xs font-medium transition cursor-pointer"
+                                              title={`Ver fotografía de la zona ${z.name}`}
+                                            >
+                                              <span>{z.name}</span>
+                                              <Camera className="w-3 h-3 text-sky-400 shrink-0" />
+                                            </button>
+                                          ) : (
+                                            <span
+                                              key={`flight-z-${flight.id}-${z.id}`}
+                                              className="inline-block px-2 py-0.5 rounded bg-[#0b0f17] border border-gray-700 text-cyan-300 text-xs font-medium"
+                                            >
+                                              {z.name}
+                                            </span>
+                                          );
+                                        })
                                       ) : (
-                                        linkedZoneIds.map((zId) => (
-                                          <span
-                                            key={`flight-z-${flight.id}-${zId}`}
-                                            className="inline-block px-2 py-0.5 rounded bg-[#0b0f17] border border-gray-700 text-cyan-300 text-xs font-medium"
-                                          >
-                                            Zona #{zId}
-                                          </span>
-                                        ))
+                                        linkedZoneIds.map((zId) => {
+                                          const hasZonePhoto =
+                                            !isSingleZoneFlight && Boolean(flight.zonePhotos?.[zId]?.photoUrl);
+                                          return hasZonePhoto ? (
+                                            <button
+                                              type="button"
+                                              key={`flight-z-${flight.id}-${zId}`}
+                                              onClick={() =>
+                                                setPreviewFlightPhotos({ flight, focusZoneId: zId })
+                                              }
+                                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#0b0f17] hover:bg-cyan-950/60 border border-cyan-500/40 text-cyan-300 text-xs font-medium transition cursor-pointer"
+                                              title={`Ver fotografía de Zona #${zId}`}
+                                            >
+                                              <span>Zona #{zId}</span>
+                                              <Camera className="w-3 h-3 text-sky-400 shrink-0" />
+                                            </button>
+                                          ) : (
+                                            <span
+                                              key={`flight-z-${flight.id}-${zId}`}
+                                              className="inline-block px-2 py-0.5 rounded bg-[#0b0f17] border border-gray-700 text-cyan-300 text-xs font-medium"
+                                            >
+                                              Zona #{zId}
+                                            </span>
+                                          );
+                                        })
                                       )}
                                     </div>
                                     <div className="flex flex-wrap items-center gap-1">
@@ -3689,12 +4228,19 @@ export default function App() {
                                   <span className="text-red-400 font-bold">-{formatEsNumber(flight.cutVolumeM3)} m³</span>
                                 </div>
                               </td>
-                              <td className="hidden md:table-cell p-2.5 lg:p-3 text-blue-400 font-mono text-[13px]">
-                                <div>GSD: {formatEsNumber(flight.groundResolutionCm || 1.8, { minDecimals: 1, maxDecimals: 2 })} cm/px</div>
-                                <div className="text-emerald-400 text-xs">RTK Fijo (Centimétrico)</div>
-                              </td>
                               <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">
                                 <div className="flex items-center justify-end gap-1 md:gap-1.5">
+                                  {canAccessWebViewer && flight.webUrl && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenFlightWeb(flight)}
+                                      className="px-2 py-1 md:px-2.5 md:py-1.5 bg-cyan-600/20 hover:bg-cyan-600/35 text-cyan-300 rounded-lg text-[11px] md:text-[13px] font-semibold border border-cyan-500/40 inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
+                                      title={`Abrir enlace web del vuelo en la aplicación (${flight.webUrl})`}
+                                    >
+                                      <Globe className="w-3.5 h-3.5 shrink-0" />
+                                      <span>Web</span>
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => handleActivateFlight(flight.id, 'tab-dashboard')}
@@ -3747,6 +4293,29 @@ export default function App() {
                                     </>
                                   )}
                                 </div>
+                              </td>
+                              <td className="px-1.5 py-2.5 md:p-2.5 lg:p-3 text-center">
+                                {rowThumbUrl ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setPreviewFlightPhotos({ flight })}
+                                    className="relative inline-flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-lg overflow-hidden border border-gray-700 hover:border-sky-400 transition shrink-0 cursor-pointer bg-[#0b0f17]"
+                                    title={`Ver fotografías de ${flight.flightCode} (${totalFlightPhotosCount})`}
+                                  >
+                                    <img
+                                      src={getAuthenticatedPhotoSrc(rowThumbUrl)}
+                                      alt={`Foto ${flight.flightCode}`}
+                                      className="w-full h-full object-cover"
+                                    />
+                                    {totalFlightPhotosCount > 1 && (
+                                      <span className="absolute bottom-0 right-0 px-1 bg-black/80 text-[9px] font-mono font-bold text-sky-300 rounded-tl">
+                                        +{totalFlightPhotosCount - 1}
+                                      </span>
+                                    )}
+                                  </button>
+                                ) : (
+                                  <span className="text-xs text-gray-500">—</span>
+                                )}
                               </td>
                             </tr>
                           );
@@ -3811,8 +4380,6 @@ export default function App() {
                       ) : (
                         <>
                           <span>Dron: <strong className="text-gray-200">{activeFlight?.droneModel || 'DJI Matrice 4E RTK'}</strong></span>
-                          <span className="hidden sm:inline">•</span>
-                          <span>GSD: <strong className="text-emerald-400">{formatEsNumber(activeFlight?.groundResolutionCm || 1.8, { minDecimals: 1, maxDecimals: 2 })} cm/px</strong></span>
                           <span className="hidden sm:inline">•</span>
                           <span>Operador: <strong className="text-cyan-400">{activeFlight?.operator || 'INGEODRON'}</strong></span>
                         </>
@@ -4257,7 +4824,17 @@ export default function App() {
                                       </td>
                                     </tr>
                                   ) : (
-                                    zoneBlocks.map((block) => (
+                                    zoneBlocks.map((block) => {
+                                      const flightZoneThumb = block.zSurveys.find((s) =>
+                                        Boolean(s.zonePhotos?.[block.zone.id]?.photoUrl || s.photoUrl)
+                                      );
+                                      const flightZoneThumbUrl = flightZoneThumb
+                                        ? flightZoneThumb.zonePhotos?.[block.zone.id]?.photoUrl || flightZoneThumb.photoUrl
+                                        : undefined;
+                                      const areSingleZoneSurveys = block.zSurveys.every(
+                                        (s) => getSurveyZoneIds(s).length <= 1
+                                      );
+                                      return (
                                       <React.Fragment key={`comp-zone-${block.zone.id}`}>
                                         <tr className="bg-cyan-950/30 border-y border-cyan-800/60">
                                           <td colSpan={compColCount} className="px-2.5 py-2 lg:px-3">
@@ -4280,13 +4857,48 @@ export default function App() {
                                                   </>
                                                 )}
                                               </div>
-                                              <div className="text-[11px] font-mono text-gray-300 tabular-nums">
-                                                {block.compRows.length}{' '}
-                                                {block.compRows.length === 1 ? 'acopio comparado' : 'acopios comparados'}
-                                                <span className="text-gray-500 mx-1.5" aria-hidden="true">·</span>
+                                              <div className="flex items-center gap-2 text-[11px] font-mono text-gray-300 tabular-nums">
+                                                <span>
+                                                  {block.compRows.length}{' '}
+                                                  {block.compRows.length === 1 ? 'acopio comparado' : 'acopios comparados'}
+                                                </span>
+                                                <span className="text-gray-500" aria-hidden="true">·</span>
                                                 <span className="text-cyan-300">
                                                   {block.zSurveys.length} {block.zSurveys.length === 1 ? 'vuelo' : 'vuelos'}
                                                 </span>
+                                                {block.zone.photoUrl && !(areSingleZoneSurveys && flightZoneThumbUrl) && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => setPreviewZonePhoto(block.zone)}
+                                                    className="w-7 h-7 rounded-md overflow-hidden border border-cyan-500/40 hover:border-cyan-300 transition shrink-0 cursor-pointer bg-[#0b0f17]"
+                                                    title={`Ver fotografía de la zona ${block.zone.name}`}
+                                                  >
+                                                    <img
+                                                      src={getAuthenticatedPhotoSrc(block.zone.photoUrl)}
+                                                      alt={`Foto zona ${block.zone.name}`}
+                                                      className="w-full h-full object-cover"
+                                                    />
+                                                  </button>
+                                                )}
+                                                {flightZoneThumb && flightZoneThumbUrl && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      setPreviewFlightPhotos({
+                                                        flight: flightZoneThumb,
+                                                        focusZoneId: block.zone.id,
+                                                      })
+                                                    }
+                                                    className="w-7 h-7 rounded-md overflow-hidden border border-sky-500/40 hover:border-sky-300 transition shrink-0 cursor-pointer bg-[#0b0f17]"
+                                                    title={`Ver fotografía del vuelo ${flightZoneThumb.flightCode} en ${block.zone.name}`}
+                                                  >
+                                                    <img
+                                                      src={getAuthenticatedPhotoSrc(flightZoneThumbUrl)}
+                                                      alt={`Foto vuelo ${flightZoneThumb.flightCode}`}
+                                                      className="w-full h-full object-cover"
+                                                    />
+                                                  </button>
+                                                )}
                                               </div>
                                             </div>
                                           </td>
@@ -4343,6 +4955,11 @@ export default function App() {
                                                       <div className="text-[11px] text-cyan-300">
                                                         {formatEsNumber(cell.tons, 1)} t
                                                       </div>
+                                                      {cell.totalCostEur !== null && (
+                                                        <div className="text-[11px] text-emerald-300 font-semibold">
+                                                          {formatEsNumber(cell.totalCostEur, 2)} €
+                                                        </div>
+                                                      )}
                                                       <div className="hidden lg:block text-[10px] text-gray-400">
                                                         +{formatEsNumber(cell.fillM3)} / -{formatEsNumber(cell.cutM3)}
                                                       </div>
@@ -4375,13 +4992,28 @@ export default function App() {
                                                       ? ` (${cRow.pctChange > 0 ? '+' : ''}${formatEsNumber(cRow.pctChange, 1)}%)`
                                                       : ''}
                                                   </div>
+                                                  {cRow.diffCostEur !== null && (
+                                                    <div
+                                                      className={`text-[11px] font-semibold ${
+                                                        cRow.diffCostEur > 0
+                                                          ? 'text-emerald-300'
+                                                          : cRow.diffCostEur < 0
+                                                            ? 'text-rose-300'
+                                                            : 'text-gray-300'
+                                                      }`}
+                                                    >
+                                                      {cRow.diffCostEur > 0 ? '+' : ''}
+                                                      {formatEsNumber(cRow.diffCostEur, 2)} €
+                                                    </div>
+                                                  )}
                                                 </div>
                                               )}
                                             </td>
                                           </tr>
                                         ))}
                                       </React.Fragment>
-                                    ))
+                                      );
+                                    })
                                   )}
                                 </tbody>
                               </table>
@@ -4390,7 +5022,7 @@ export default function App() {
                         })()
                       ) : (() => {
                         const rows = tableSortedStockpileRows;
-                        const tableColCount = currentUserRole === 'admin' ? 11 : 10;
+                        const tableColCount = currentUserRole === 'admin' ? 13 : 12;
 
                         const sumFill = rows.reduce((acc, r) => acc + r.st.fillVolumeM3, 0);
                         const sumCut = rows.reduce((acc, r) => acc + r.st.cutVolumeM3, 0);
@@ -4403,6 +5035,25 @@ export default function App() {
                             );
                           return acc + area;
                         }, 0);
+                        const hasAnyCost = rows.some(
+                          (r) =>
+                            typeof r.st.costPerTonEur === 'number' &&
+                            Number.isFinite(r.st.costPerTonEur) &&
+                            r.st.costPerTonEur >= 0
+                        );
+                        const sumTotalCost =
+                          Math.round(
+                            rows.reduce((acc, r) => {
+                              if (
+                                typeof r.st.costPerTonEur === 'number' &&
+                                Number.isFinite(r.st.costPerTonEur) &&
+                                r.st.costPerTonEur >= 0
+                              ) {
+                                return acc + Math.abs(r.st.tonnageEst || 0) * r.st.costPerTonEur;
+                              }
+                              return acc;
+                            }, 0) * 100
+                          ) / 100;
 
                         interface ZoneTableGroup {
                           key: string;
@@ -4411,6 +5062,7 @@ export default function App() {
                           codeLabel: string;
                           quarryLabel: string;
                           sortKey: string;
+                          zones: Zone[];
                           rows: typeof rows;
                         }
 
@@ -4454,6 +5106,7 @@ export default function App() {
                               sortKey: hasZone
                                 ? sortedLinked.map((z) => `${z.code} ${z.name}`).join(' ')
                                 : 'zzzz-unassigned',
+                              zones: sortedLinked,
                               rows: [],
                             };
                             groupsMap.set(key, grp);
@@ -4474,7 +5127,7 @@ export default function App() {
 
                         return (
                           <div className="overflow-x-auto -mx-1 px-1 sm:mx-0 sm:px-0">
-                            <table className="w-full md:min-w-[820px] lg:min-w-[880px] text-left text-xs md:text-sm border-collapse">
+                            <table className="w-full md:min-w-[980px] lg:min-w-[1060px] text-left text-xs md:text-sm border-collapse">
                               <thead>
                                 <tr className="bg-[#253657] border-y border-slate-500/70 border-b-2 border-b-blue-400/70 text-white uppercase font-bold tracking-wider text-[11px] md:text-xs">
                                   <SortableTh
@@ -4549,13 +5202,29 @@ export default function App() {
                                     align="right"
                                     className="px-2 py-2.5 md:p-2.5 lg:p-3 text-cyan-300"
                                   />
-                                  <th className="px-1.5 py-2.5 md:p-2.5 lg:p-3 text-center">Foto</th>
+                                  <SortableTh
+                                    label="Coste / t"
+                                    sortKey="costPerTon"
+                                    sortState={stockpilesTableSort}
+                                    onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
+                                    align="right"
+                                    className="hidden md:table-cell p-2.5 lg:p-3 text-amber-200"
+                                  />
+                                  <SortableTh
+                                    label="Coste Total"
+                                    sortKey="totalCost"
+                                    sortState={stockpilesTableSort}
+                                    onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
+                                    align="right"
+                                    className="hidden md:table-cell p-2.5 lg:p-3 text-emerald-300"
+                                  />
                                   {currentUserRole === 'admin' && (
                                     <th className="px-2 py-2.5 md:p-2.5 lg:p-3 text-center">
                                       <span className="md:hidden">Acc.</span>
                                       <span className="hidden md:inline">Acciones</span>
                                     </th>
                                   )}
+                                  <th className="px-1.5 py-2.5 md:p-2.5 lg:p-3 text-center">Foto</th>
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-gray-800/60">
@@ -4585,6 +5254,59 @@ export default function App() {
                                         );
                                       return acc + area;
                                     }, 0);
+                                    const gHasCost = group.rows.some(
+                                      (r) =>
+                                        typeof r.st.costPerTonEur === 'number' &&
+                                        Number.isFinite(r.st.costPerTonEur) &&
+                                        r.st.costPerTonEur >= 0
+                                    );
+                                    const gTotalCost =
+                                      Math.round(
+                                        group.rows.reduce((acc, r) => {
+                                          if (
+                                            typeof r.st.costPerTonEur === 'number' &&
+                                            Number.isFinite(r.st.costPerTonEur) &&
+                                            r.st.costPerTonEur >= 0
+                                          ) {
+                                            return (
+                                              acc +
+                                              Math.abs(r.st.tonnageEst || 0) * r.st.costPerTonEur
+                                            );
+                                          }
+                                          return acc;
+                                        }, 0) * 100
+                                      ) / 100;
+
+                                    const groupZonesWithPhoto = group.zones.filter((z) => Boolean(z.photoUrl));
+                                    const isSingleZoneGroup =
+                                      group.zones.length <= 1 &&
+                                      group.rows.every((r) => !r.survey || getSurveyZoneIds(r.survey).length <= 1);
+                                    const firstGroupFlightThumb = (() => {
+                                      for (const r of group.rows) {
+                                        if (!r.survey) continue;
+                                        const matchedZonePhoto = group.zones
+                                          .map((z) => ({
+                                            zoneId: z.id,
+                                            url: r.survey?.zonePhotos?.[z.id]?.photoUrl,
+                                          }))
+                                          .find((item) => Boolean(item.url));
+                                        if (matchedZonePhoto?.url) {
+                                          return {
+                                            survey: r.survey,
+                                            url: matchedZonePhoto.url,
+                                            focusZoneId: matchedZonePhoto.zoneId,
+                                          };
+                                        }
+                                        if (r.survey.photoUrl) {
+                                          return {
+                                            survey: r.survey,
+                                            url: r.survey.photoUrl,
+                                            focusZoneId: undefined,
+                                          };
+                                        }
+                                      }
+                                      return null;
+                                    })();
 
                                     return (
                                       <React.Fragment key={`zone-group-${group.key}`}>
@@ -4621,7 +5343,43 @@ export default function App() {
                                                   <span className="text-gray-500" aria-hidden="true">·</span>
                                                   <span className="text-cyan-300 font-semibold">
                                                     {formatEsNumber(gNet)} m³ ({formatEsNumber(gTon, 1)} t)
+                                                    {gHasCost ? ` · ${formatEsNumber(gTotalCost, 2)} €` : ''}
                                                   </span>
+                                                  {!(isSingleZoneGroup && firstGroupFlightThumb) &&
+                                                    groupZonesWithPhoto.map((gz) => (
+                                                      <button
+                                                        key={`grp-zone-thumb-${gz.id}`}
+                                                        type="button"
+                                                        onClick={() => setPreviewZonePhoto(gz)}
+                                                        className="w-7 h-7 rounded-md overflow-hidden border border-cyan-500/40 hover:border-cyan-300 transition shrink-0 cursor-pointer bg-[#0b0f17]"
+                                                        title={`Ver fotografía de la zona ${gz.name}`}
+                                                      >
+                                                        <img
+                                                          src={getAuthenticatedPhotoSrc(gz.photoUrl!)}
+                                                          alt={`Foto zona ${gz.name}`}
+                                                          className="w-full h-full object-cover"
+                                                        />
+                                                      </button>
+                                                    ))}
+                                                  {firstGroupFlightThumb && (
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                        setPreviewFlightPhotos({
+                                                          flight: firstGroupFlightThumb.survey,
+                                                          focusZoneId: firstGroupFlightThumb.focusZoneId ?? null,
+                                                        })
+                                                      }
+                                                      className="w-7 h-7 rounded-md overflow-hidden border border-sky-500/40 hover:border-sky-300 transition shrink-0 cursor-pointer bg-[#0b0f17]"
+                                                      title={`Ver fotografía del vuelo ${firstGroupFlightThumb.survey.flightCode}`}
+                                                    >
+                                                      <img
+                                                        src={getAuthenticatedPhotoSrc(firstGroupFlightThumb.url)}
+                                                        alt={`Foto vuelo ${firstGroupFlightThumb.survey.flightCode}`}
+                                                        className="w-full h-full object-cover"
+                                                      />
+                                                    </button>
+                                                  )}
                                                 </div>
                                               </div>
                                             </td>
@@ -4754,10 +5512,92 @@ export default function App() {
                                                 <div className="text-[11px] md:text-[13px] text-cyan-300 font-bold">
                                                   {formatEsNumber(st.tonnageEst, 1)} t
                                                 </div>
+                                                {typeof st.costPerTonEur === 'number' &&
+                                                  Number.isFinite(st.costPerTonEur) &&
+                                                  st.costPerTonEur >= 0 && (
+                                                    <div className="md:hidden text-[10px] text-emerald-300 font-semibold">
+                                                      {formatEsNumber(
+                                                        Math.round(Math.abs(st.tonnageEst || 0) * st.costPerTonEur * 100) /
+                                                          100,
+                                                        2
+                                                      )}{' '}
+                                                      € ({formatEsNumber(st.costPerTonEur, 2)} €/t)
+                                                    </div>
+                                                  )}
                                                 <div className="hidden md:block text-xs text-purple-300">
                                                   {formatEsNumber(areaVal)} m²
                                                 </div>
                                               </td>
+                                              <td className="hidden md:table-cell p-2.5 lg:p-3 text-right font-mono whitespace-nowrap tabular-nums">
+                                                {typeof st.costPerTonEur === 'number' &&
+                                                Number.isFinite(st.costPerTonEur) &&
+                                                st.costPerTonEur >= 0 ? (
+                                                  <span className="text-amber-200 font-semibold">
+                                                    {formatEsNumber(st.costPerTonEur, 2)} €/t
+                                                  </span>
+                                                ) : (
+                                                  <span className="text-gray-500">—</span>
+                                                )}
+                                              </td>
+                                              <td className="hidden md:table-cell p-2.5 lg:p-3 text-right font-mono whitespace-nowrap tabular-nums">
+                                                {typeof st.costPerTonEur === 'number' &&
+                                                Number.isFinite(st.costPerTonEur) &&
+                                                st.costPerTonEur >= 0 ? (
+                                                  <span className="text-emerald-300 font-bold">
+                                                    {formatEsNumber(
+                                                      Math.round(Math.abs(st.tonnageEst || 0) * st.costPerTonEur * 100) /
+                                                        100,
+                                                      2
+                                                    )}{' '}
+                                                    €
+                                                  </span>
+                                                ) : (
+                                                  <span className="text-gray-500">—</span>
+                                                )}
+                                              </td>
+                                              {currentUserRole === 'admin' && (
+                                                <td className="px-1.5 py-2.5 md:p-2.5 lg:p-3 text-center">
+                                                  <div className="inline-flex items-center gap-1">
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => {
+                                                        const firstZone = linkedZones[0];
+                                                        const linkedQ = firstZone
+                                                          ? quarries.find((q) => q.id === firstZone.quarryId)
+                                                          : activeQuarry;
+                                                        setCopyStockpilesModal({
+                                                          open: true,
+                                                          clientId: linkedQ?.clientId ?? activeClient?.id,
+                                                          zoneId: firstZone?.id,
+                                                          sourceSurveyId: st.surveyId,
+                                                          stockpileId: st.id,
+                                                        });
+                                                      }}
+                                                      className="p-1.5 md:px-2 md:py-1 bg-cyan-600/15 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 rounded text-[13px] transition cursor-pointer"
+                                                      title="Copiar este acopio a otro vuelo de la misma zona y cliente (sin desmonte ni terraplén)"
+                                                    >
+                                                      <Copy className="w-3.5 h-3.5" />
+                                                    </button>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => handleOpenEditStockpile(st)}
+                                                      className="p-1.5 md:px-2 md:py-1 bg-gray-800 hover:bg-gray-700 text-blue-400 rounded text-[13px] font-medium transition inline-flex items-center gap-1 cursor-pointer"
+                                                      title="Editar acopio, vuelo, densidad, superficie y cubicación"
+                                                    >
+                                                      <Edit className="w-3.5 h-3.5" />
+                                                      <span className="hidden xl:inline">Editar</span>
+                                                    </button>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => handleDeleteStockpile(st)}
+                                                      className="hidden sm:inline-flex p-1.5 md:px-2 md:py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded text-[13px] transition cursor-pointer"
+                                                      title="Borrar Acopio"
+                                                    >
+                                                      <Trash2 className="w-3.5 h-3.5" />
+                                                    </button>
+                                                  </div>
+                                                </td>
+                                              )}
                                               <td className="px-1.5 py-2.5 md:p-2.5 lg:p-3 text-center">
                                                 <div className="inline-flex items-center justify-center gap-1 md:gap-1.5">
                                                   {st.photoUrl ? (
@@ -4810,49 +5650,6 @@ export default function App() {
                                                   )}
                                                 </div>
                                               </td>
-                                              {currentUserRole === 'admin' && (
-                                                <td className="px-1.5 py-2.5 md:p-2.5 lg:p-3 text-center">
-                                                  <div className="inline-flex items-center gap-1">
-                                                    <button
-                                                      type="button"
-                                                      onClick={() => {
-                                                        const firstZone = linkedZones[0];
-                                                        const linkedQ = firstZone
-                                                          ? quarries.find((q) => q.id === firstZone.quarryId)
-                                                          : activeQuarry;
-                                                        setCopyStockpilesModal({
-                                                          open: true,
-                                                          clientId: linkedQ?.clientId ?? activeClient?.id,
-                                                          zoneId: firstZone?.id,
-                                                          sourceSurveyId: st.surveyId,
-                                                          stockpileId: st.id,
-                                                        });
-                                                      }}
-                                                      className="p-1.5 md:px-2 md:py-1 bg-cyan-600/15 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 rounded text-[13px] transition cursor-pointer"
-                                                      title="Copiar este acopio a otro vuelo de la misma zona y cliente (sin desmonte ni terraplén)"
-                                                    >
-                                                      <Copy className="w-3.5 h-3.5" />
-                                                    </button>
-                                                    <button
-                                                      type="button"
-                                                      onClick={() => handleOpenEditStockpile(st)}
-                                                      className="p-1.5 md:px-2 md:py-1 bg-gray-800 hover:bg-gray-700 text-blue-400 rounded text-[13px] font-medium transition inline-flex items-center gap-1 cursor-pointer"
-                                                      title="Editar acopio, vuelo, densidad, superficie y cubicación"
-                                                    >
-                                                      <Edit className="w-3.5 h-3.5" />
-                                                      <span className="hidden xl:inline">Editar</span>
-                                                    </button>
-                                                    <button
-                                                      type="button"
-                                                      onClick={() => handleDeleteStockpile(st)}
-                                                      className="hidden sm:inline-flex p-1.5 md:px-2 md:py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded text-[13px] transition cursor-pointer"
-                                                      title="Borrar Acopio"
-                                                    >
-                                                      <Trash2 className="w-3.5 h-3.5" />
-                                                    </button>
-                                                  </div>
-                                                </td>
-                                              )}
                                             </tr>
                                           );
                                         })}
@@ -4873,7 +5670,18 @@ export default function App() {
                                             <td className="px-2 py-2 md:p-2.5 lg:px-3 text-right font-mono text-xs whitespace-nowrap">
                                               <div className="text-blue-400">{formatEsNumber(gNet)} m³</div>
                                               <div className="text-[11px] text-cyan-300">{formatEsNumber(gTon, 1)} t</div>
+                                              {gHasCost && (
+                                                <div className="md:hidden text-[10px] text-emerald-300 font-semibold">
+                                                  {formatEsNumber(gTotalCost, 2)} €
+                                                </div>
+                                              )}
                                               <div className="hidden md:block text-[11px] text-purple-300">{formatEsNumber(gArea)} m²</div>
+                                            </td>
+                                            <td className="hidden md:table-cell p-2.5 lg:px-3 text-right font-mono text-xs text-gray-500">
+                                              —
+                                            </td>
+                                            <td className="hidden md:table-cell p-2.5 lg:px-3 text-right font-mono text-xs text-emerald-300 font-semibold whitespace-nowrap tabular-nums">
+                                              {gHasCost ? `${formatEsNumber(gTotalCost, 2)} €` : '—'}
                                             </td>
                                             <td />
                                             {currentUserRole === 'admin' && <td />}
@@ -4905,9 +5713,20 @@ export default function App() {
                                     <div className="text-[11px] md:text-[13px] text-cyan-300">
                                       {formatEsNumber(sumTon, 1)} t
                                     </div>
+                                    {hasAnyCost && (
+                                      <div className="md:hidden text-[11px] text-emerald-300 font-semibold">
+                                        {formatEsNumber(sumTotalCost, 2)} €
+                                      </div>
+                                    )}
                                     <div className="hidden md:block text-xs text-purple-300">
                                       {formatEsNumber(sumArea)} m²
                                     </div>
+                                  </td>
+                                  <td className="hidden md:table-cell p-2.5 lg:p-3 text-right font-mono text-xs md:text-sm text-gray-500">
+                                    —
+                                  </td>
+                                  <td className="hidden md:table-cell p-2.5 lg:p-3 text-right font-mono text-xs md:text-sm text-emerald-300 whitespace-nowrap tabular-nums">
+                                    {hasAnyCost ? `${formatEsNumber(sumTotalCost, 2)} €` : '—'}
                                   </td>
                                   <td />
                                   {currentUserRole === 'admin' && <td />}
@@ -5416,6 +6235,30 @@ export default function App() {
             </section>
           )}
 
+          {/* TAB 5: VISOR WEB INTEGRADO DEL VUELO */}
+          {hasQuarryScope && activeTab === 'tab-web-viewer' && canAccessWebViewer && (
+            <AppErrorBoundary compact title="Error al cargar el visor web del vuelo">
+              <FlightWebViewer
+                surveys={headerSortedSurveys}
+                zones={currentQuarryZones}
+                quarries={quarries}
+                activeFlight={activeFlight}
+                selectedWebFlightId={selectedWebFlightId}
+                onSelectFlight={(flightId) => {
+                  const target = currentSurveys.find((s) => s.id === flightId);
+                  if (target) {
+                    handleOpenFlightWeb(target);
+                  } else {
+                    setSelectedWebFlightId(flightId);
+                  }
+                }}
+                isAdmin={authenticatedRole === 'admin' && currentUserRole === 'admin'}
+                onEditFlight={(flight) => handleOpenEditFlight(flight)}
+                onBackToFlights={() => setActiveTab('tab-flights')}
+              />
+            </AppErrorBoundary>
+          )}
+
           {/* TAB 6: ADMINISTRACIÓN GLOBAL DE CLIENTES, USUARIOS Y EXPLOTACIONES (Admin Only) */}
           {authenticatedRole === 'admin' && currentUserRole === 'admin' && activeTab === 'tab-clients-admin' && (
             <AppErrorBoundary compact title="Error en Administración de Clientes">
@@ -5452,6 +6295,7 @@ export default function App() {
                     setActiveTab('tab-flights');
                   }}
                   onNotify={showToast}
+                  onOpenFlightWeb={handleOpenFlightWeb}
                   onCurrentUserEdited={(updated) => {
                     setUserEmail(updated.email);
                     setLoggedUserName(updated.displayName || updated.email);
@@ -5591,6 +6435,24 @@ export default function App() {
                   </select>
                 </div>
 
+                {currentUserRole === 'admin' && (
+                  <ZonePhotoFormSection
+                    photoUrl={modalZoneExistingPhotoUrl}
+                    photoFileName={modalZoneExistingPhotoFileName}
+                    pendingFile={pendingZonePhotoFile}
+                    removePhoto={removeZonePhoto}
+                    onChangeFile={(file) => {
+                      setPendingZonePhotoFile(file);
+                      setRemoveZonePhoto(false);
+                    }}
+                    onRemovePhoto={() => {
+                      setPendingZonePhotoFile(null);
+                      setRemoveZonePhoto(true);
+                    }}
+                    onError={(title, message) => showToast(title, message, 'error')}
+                  />
+                )}
+
                 <div className="pt-3 flex justify-between items-center gap-2">
                   {modalZoneData.id !== 'new' && currentUserRole === 'admin' ? (
                     <button
@@ -5598,6 +6460,8 @@ export default function App() {
                       onClick={() => {
                         const z = currentQuarryZones.find((item) => item.id === parseInt(modalZoneData.id, 10));
                         if (z) {
+                          setPendingZonePhotoFile(null);
+                          setRemoveZonePhoto(false);
                           setShowZoneModal(false);
                           handleDeleteZone(z);
                         }
@@ -5612,7 +6476,11 @@ export default function App() {
                   <div className="flex gap-2">
                     <button
                       type="button"
-                      onClick={() => setShowZoneModal(false)}
+                      onClick={() => {
+                        setPendingZonePhotoFile(null);
+                        setRemoveZonePhoto(false);
+                        setShowZoneModal(false);
+                      }}
                       className="px-4 py-2 bg-gray-800 text-gray-300 rounded-lg cursor-pointer"
                     >
                       Cancelar
@@ -5794,6 +6662,59 @@ export default function App() {
                       }))
                     }
                   />
+                  {(() => {
+                    const previewNet = (Number(modalStockpileData.relleno) || 0) - (Number(modalStockpileData.desmonte) || 0);
+                    const previewDensity = Math.max(0.1, Math.min(10, Number(modalStockpileData.densidad) || 1.68));
+                    const previewTons = Math.round(Math.abs(previewNet) * previewDensity * 10) / 10;
+                    const rawCost = String(modalStockpileData.costPerTonEur ?? '').trim().replace(',', '.');
+                    const parsedCost = rawCost === '' ? NaN : Number(rawCost);
+                    const hasValidCost = rawCost !== '' && Number.isFinite(parsedCost) && parsedCost >= 0;
+                    const previewTotalCost = hasValidCost
+                      ? Math.round(previewTons * parsedCost * 100) / 100
+                      : null;
+
+                    return (
+                      <div className="pt-2 border-t border-gray-800/80 space-y-1.5">
+                        <div className="flex items-center justify-between gap-3">
+                          <label htmlFor="stockpile-cost-per-ton" className="text-emerald-300 font-semibold text-xs sm:text-sm">
+                            Coste del Material (€/t) <span className="text-gray-400 font-normal text-[11px]">(opcional)</span>:
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              id="stockpile-cost-per-ton"
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              value={modalStockpileData.costPerTonEur}
+                              onChange={(e) =>
+                                setModalStockpileData({
+                                  ...modalStockpileData,
+                                  costPerTonEur: e.target.value,
+                                })
+                              }
+                              placeholder="Opcional"
+                              className="w-28 bg-[#111827] border border-emerald-500/40 rounded-lg px-2.5 py-1 text-right text-emerald-300 font-mono font-bold outline-none focus:border-emerald-400 placeholder:text-gray-500 placeholder:font-normal"
+                            />
+                            <span className="text-xs font-mono text-gray-400">€/t</span>
+                          </div>
+                        </div>
+                        {previewTotalCost !== null ? (
+                          <div className="flex items-center justify-between text-[11px] bg-emerald-950/35 border border-emerald-500/30 rounded-lg px-2.5 py-1.5">
+                            <span className="text-gray-300">
+                              Coste total estimado ({formatEsNumber(previewTons, 1)} t × {formatEsNumber(parsedCost, 2)} €/t):
+                            </span>
+                            <span className="font-mono font-bold text-emerald-300">
+                              {formatEsNumber(previewTotalCost, 2)} €
+                            </span>
+                          </div>
+                        ) : (
+                          <p className="text-[11px] text-gray-500">
+                            Si se deja vacío, el coste no aparecerá en los informes PDF.
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -5979,55 +6900,36 @@ export default function App() {
       }
 
       {/* MODAL VISTA PREVIA AMPLIADA DE FOTO DE ACOPIO */}
-      {
-        previewStockpilePhoto && previewStockpilePhoto.photoUrl && (
-          <div
-            className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
-            onClick={() => setPreviewStockpilePhoto(null)}
-          >
-            <div
-              className="glass-panel w-full max-w-3xl p-4 sm:p-5 rounded-2xl border border-gray-700 shadow-2xl space-y-3"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between gap-3 border-b border-gray-800 pb-3">
-                <div className="min-w-0">
-                  <h3 className="font-bold text-white text-sm sm:text-base truncate flex items-center gap-2">
-                    <Camera className="w-4 h-4 text-cyan-400 shrink-0" />
-                    {previewStockpilePhoto.name} ({previewStockpilePhoto.code})
-                  </h3>
-                  <p className="text-xs text-gray-400 truncate">
-                    {previewStockpilePhoto.material}
-                    {previewStockpilePhoto.photoFileName ? ` · ${previewStockpilePhoto.photoFileName}` : ''}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadStockpilePhoto(previewStockpilePhoto)}
-                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
-                  >
-                    <Download className="w-4 h-4" /> Descargar Foto
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPreviewStockpilePhoto(null)}
-                    className="p-1.5 text-gray-400 hover:text-white rounded-lg hover:bg-gray-800 transition cursor-pointer"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
-              </div>
-              <div className="bg-[#0b0f17] rounded-xl border border-gray-800 p-2 flex items-center justify-center max-h-[75vh] overflow-hidden">
-                <img
-                  src={getAuthenticatedPhotoSrc(previewStockpilePhoto.photoUrl)}
-                  alt={`Fotografía de ${previewStockpilePhoto.name}`}
-                  className="max-h-[70vh] w-auto object-contain rounded-lg"
-                />
-              </div>
-            </div>
-          </div>
-        )
-      }
+      <StockpilePhotoModal
+        stockpile={previewStockpilePhoto}
+        onClose={() => setPreviewStockpilePhoto(null)}
+        onDownload={handleDownloadStockpilePhoto}
+      />
+
+      {/* MODAL GALERÍA DE FOTOS DEL VUELO Y POR ZONA */}
+      <FlightPhotosModal
+        flight={previewFlightPhotos?.flight ?? null}
+        zones={zones}
+        initialFocusZoneId={previewFlightPhotos?.focusZoneId ?? null}
+        isAdmin={authenticatedRole === 'admin' && currentUserRole === 'admin'}
+        onClose={() => setPreviewFlightPhotos(null)}
+        onEditFlight={(fl) => handleOpenEditFlight(fl)}
+        onNotify={(title, message, variant) => showToast(title, message, variant)}
+      />
+
+      {/* MODAL FOTOGRAFÍA DE ZONA */}
+      <ZonePhotoModal
+        zone={previewZonePhoto}
+        quarry={
+          previewZonePhoto
+            ? quarries.find((q) => q.id === previewZonePhoto.quarryId) ?? null
+            : null
+        }
+        isAdmin={authenticatedRole === 'admin' && currentUserRole === 'admin'}
+        onClose={() => setPreviewZonePhoto(null)}
+        onEditZone={(zn) => handleOpenEditZone(zn)}
+        onNotify={(title, message, variant) => showToast(title, message, variant)}
+      />
 
       {/* MODAL CREAR / EDITAR VUELO */}
       {
@@ -6041,7 +6943,13 @@ export default function App() {
                 </h3>
                 <button
                   type="button"
-                  onClick={() => setShowAddFlightModal(false)}
+                  onClick={() => {
+                    setPendingFlightGeneralFile(null);
+                    setRemoveFlightGeneralPhoto(false);
+                    setPendingFlightZoneFiles({});
+                    setRemovedFlightZonePhotoIds(new Set());
+                    setShowAddFlightModal(false);
+                  }}
                   className="text-gray-400 hover:text-white cursor-pointer"
                 >
                   <X className="w-5 h-5" />
@@ -6118,6 +7026,56 @@ export default function App() {
                     />
                   </div>
                 </div>
+
+                <div>
+                  <label className="block text-gray-300 font-medium mb-1">Enlace Web del Vuelo (URL opcional):</label>
+                  <input
+                    type="text"
+                    value={modalFlightData.webUrl}
+                    onChange={(e) => setModalFlightData({ ...modalFlightData, webUrl: e.target.value })}
+                    placeholder="https://ejemplo.com/visor-vuelo"
+                    className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-cyan-300 font-mono"
+                  />
+                </div>
+
+                <FlightPhotosFormSection
+                  selectedZoneIds={modalFlightData.zoneIds}
+                  zones={zones}
+                  generalPhotoUrl={modalFlightExistingPhotoUrl}
+                  generalPhotoFileName={modalFlightExistingPhotoFileName}
+                  pendingGeneralFile={pendingFlightGeneralFile}
+                  removeGeneralPhoto={removeFlightGeneralPhoto}
+                  onChangeGeneralFile={(file) => {
+                    setPendingFlightGeneralFile(file);
+                    if (file) setRemoveFlightGeneralPhoto(false);
+                  }}
+                  onRemoveGeneralPhoto={() => {
+                    setPendingFlightGeneralFile(null);
+                    setRemoveFlightGeneralPhoto(true);
+                  }}
+                  zonePhotos={modalFlightExistingZonePhotos}
+                  pendingZoneFiles={pendingFlightZoneFiles}
+                  removedZoneIds={removedFlightZonePhotoIds}
+                  onChangeZoneFile={(zId, file) => {
+                    setPendingFlightZoneFiles((prev) => ({ ...prev, [zId]: file }));
+                    if (file) {
+                      setRemovedFlightZonePhotoIds((prev) => {
+                        const next = new Set(prev);
+                        next.delete(zId);
+                        return next;
+                      });
+                    }
+                  }}
+                  onRemoveZonePhoto={(zId) => {
+                    setPendingFlightZoneFiles((prev) => {
+                      const next = { ...prev };
+                      delete next[zId];
+                      return next;
+                    });
+                    setRemovedFlightZonePhotoIds((prev) => new Set(prev).add(zId));
+                  }}
+                  onError={(title, message) => showToast(title, message, 'error')}
+                />
 
                 {modalFlightData.id === 'new' ? (
                   <div className="space-y-2.5 bg-[#0b0f17]/80 border border-indigo-500/30 rounded-xl p-3">
@@ -6207,7 +7165,7 @@ export default function App() {
                             Este vuelo agrupa <strong>{childCount} acopios</strong>. Edita cada acopio individualmente para modificar su cubicación.
                           </div>
                         )}
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div>
                             <label className="block text-gray-300 font-medium mb-1">Relleno (+m³):</label>
                             <input
@@ -6236,20 +7194,6 @@ export default function App() {
                               className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-red-400 font-mono disabled:opacity-60"
                             />
                           </div>
-                          <div>
-                            <label className="block text-gray-300 font-medium mb-1">GSD (cm/px):</label>
-                            <input
-                              type="number"
-                              step="0.1"
-                              min="0.1"
-                              required
-                              value={modalFlightData.gsd}
-                              onChange={(e) =>
-                                setModalFlightData({ ...modalFlightData, gsd: parseFloat(e.target.value) || 1.8 })
-                              }
-                              className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-blue-300 font-mono"
-                            />
-                          </div>
                         </div>
                       </div>
                     );
@@ -6259,7 +7203,13 @@ export default function App() {
                 <div className="pt-3 flex justify-end gap-2">
                   <button
                     type="button"
-                    onClick={() => setShowAddFlightModal(false)}
+                    onClick={() => {
+                      setPendingFlightGeneralFile(null);
+                      setRemoveFlightGeneralPhoto(false);
+                      setPendingFlightZoneFiles({});
+                      setRemovedFlightZonePhotoIds(new Set());
+                      setShowAddFlightModal(false);
+                    }}
                     className="px-4 py-2 bg-gray-800 text-gray-300 rounded-lg cursor-pointer"
                   >
                     Cancelar

@@ -214,7 +214,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
                   Portal de Clientes y Control Volumétrico de Explotaciones
                 </h2>
                 <p className="hidden md:block text-sm sm:text-base text-gray-400 leading-relaxed max-w-xl">
-                  Consulta los levantamientos fotogramétricos con dron RTK, revisa la evolución por zona y fecha de vuelo, verifica las densidades y tonelajes de cada acopio y descarga tus informes técnicos oficiales.
+                  Consulta los levantamientos fotogramétricos con dron, revisa la evolución por zona y fecha de vuelo, verifica las densidades y tonelajes de cada acopio y descarga tus informes técnicos oficiales.
                 </p>
               </div>
             </div>
@@ -250,10 +250,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
 
               <div className="hidden md:block glass-panel border border-gray-800 rounded-xl p-4 space-y-1.5">
                 <div className="flex items-center gap-2 text-cyan-400 font-semibold text-xs uppercase tracking-wider">
-                  <Compass className="w-4 h-4 shrink-0" /> Georreferenciación RTK
+                  <Compass className="w-4 h-4 shrink-0" /> Georreferenciación Oficial
                 </div>
                 <p className="text-xs text-gray-400 leading-relaxed">
-                  Cartografía en sistema oficial ETRS89 UTM Huso 30N (EPSG:25830) con apoyo GNSS/RTK centimétrico.
+                  Cartografía en sistema oficial ETRS89 UTM Huso 30N (EPSG:25830) integrada en cada levantamiento.
                 </p>
               </div>
             </div>

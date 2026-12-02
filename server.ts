@@ -40,6 +40,8 @@ const TMP_CHUNKS_DIR = path.join(TMP_UPLOAD_DIR, 'chunks');
 const DELIVERABLES_INDEX_PATH = path.join(STORAGE_DIR, 'deliverables-index.json');
 const LEGACY_DELIVERABLES_INDEX_PATH = path.join(STORAGE_DIR, 'vuelos', 'deliverables-index.json');
 const STOCKPILE_PHOTOS_INDEX_PATH = path.join(STORAGE_DIR, 'stockpile-photos.json');
+const FLIGHT_PHOTOS_INDEX_PATH = path.join(STORAGE_DIR, 'flight-photos.json');
+const ZONE_PHOTOS_INDEX_PATH = path.join(STORAGE_DIR, 'zone-photos.json');
 const FLIGHT_DXF_INDEX_PATH = path.join(STORAGE_DIR, 'flight-dxf-overlays.json');
 const USERS_FILE_PATH = path.join(FILES_ROOT_DIR, 'users.json');
 const CLIENTS_FILE_PATH = path.join(FILES_ROOT_DIR, 'clients.json');
@@ -80,6 +82,7 @@ interface StoredClient {
   notes?: string;
   logoUrl?: string;
   viewer3dEnabled?: boolean;
+  webViewerEnabled?: boolean;
   trialNoticeEnabled?: boolean;
   createdAt?: string;
 }
@@ -125,6 +128,39 @@ interface ServerStockpilePhotoRecord {
   clientName?: string;
   clientFolder: string;
   flightSubFolder: string;
+  fileName: string;
+  storedFileName: string;
+  photoUrl: string;
+  relativePath: string;
+  updatedAt: string;
+}
+
+interface ServerFlightPhotoRecord {
+  surveyId: number;
+  zoneId?: number | null;
+  zoneName?: string;
+  zoneCode?: string;
+  clientId?: number;
+  clientCode?: string;
+  clientName?: string;
+  clientFolder: string;
+  flightSubFolder: string;
+  fileName: string;
+  storedFileName: string;
+  photoUrl: string;
+  relativePath: string;
+  updatedAt: string;
+}
+
+interface ServerZonePhotoRecord {
+  zoneId: number;
+  quarryId?: number;
+  clientId?: number;
+  clientCode?: string;
+  clientName?: string;
+  clientFolder: string;
+  zoneName?: string;
+  zoneCode?: string;
   fileName: string;
   storedFileName: string;
   photoUrl: string;
@@ -778,6 +814,97 @@ function writeStockpilePhotosIndex(items: ServerStockpilePhotoRecord[]): void {
   fs.writeFileSync(STOCKPILE_PHOTOS_INDEX_PATH, JSON.stringify(items, null, 2), 'utf-8');
 }
 
+function getAllFlightPhotoCandidatePaths(item: ServerFlightPhotoRecord): string[] {
+  const storedName = item.storedFileName || item.fileName || '';
+  if (!item.clientFolder || !storedName) return [];
+  if (item.flightSubFolder) {
+    return [
+      path.join(STORAGE_DIR, item.clientFolder, item.flightSubFolder, 'imagenes_vuelo', storedName),
+    ];
+  }
+  return [
+    path.join(STORAGE_DIR, item.clientFolder, 'imagenes_vuelo', storedName),
+  ];
+}
+
+function getFlightPhotoFilePath(item: ServerFlightPhotoRecord): string {
+  const candidates = getAllFlightPhotoCandidatePaths(item);
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return candidates[0] || '';
+}
+
+function readRawFlightPhotosIndex(): ServerFlightPhotoRecord[] {
+  ensureStorageDirectories();
+  if (!fs.existsSync(FLIGHT_PHOTOS_INDEX_PATH)) {
+    return [];
+  }
+  try {
+    const raw = fs.readFileSync(FLIGHT_PHOTOS_INDEX_PATH, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function readFlightPhotosIndex(): ServerFlightPhotoRecord[] {
+  return readRawFlightPhotosIndex().filter((item: ServerFlightPhotoRecord) => {
+    if (!item || !item.clientFolder || !(item.storedFileName || item.fileName)) return false;
+    const p = getFlightPhotoFilePath(item);
+    return isPathInsideDir(p, STORAGE_DIR) && fs.existsSync(p);
+  });
+}
+
+function writeFlightPhotosIndex(items: ServerFlightPhotoRecord[]): void {
+  ensureStorageDirectories();
+  fs.writeFileSync(FLIGHT_PHOTOS_INDEX_PATH, JSON.stringify(items, null, 2), 'utf-8');
+}
+
+function getAllZonePhotoCandidatePaths(item: ServerZonePhotoRecord): string[] {
+  const storedName = item.storedFileName || item.fileName || '';
+  if (!item.clientFolder || !storedName) return [];
+  return [
+    path.join(STORAGE_DIR, item.clientFolder, 'imagenes_zonas', storedName),
+  ];
+}
+
+function getZonePhotoFilePath(item: ServerZonePhotoRecord): string {
+  const candidates = getAllZonePhotoCandidatePaths(item);
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return candidates[0] || '';
+}
+
+function readRawZonePhotosIndex(): ServerZonePhotoRecord[] {
+  ensureStorageDirectories();
+  if (!fs.existsSync(ZONE_PHOTOS_INDEX_PATH)) {
+    return [];
+  }
+  try {
+    const raw = fs.readFileSync(ZONE_PHOTOS_INDEX_PATH, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function readZonePhotosIndex(): ServerZonePhotoRecord[] {
+  return readRawZonePhotosIndex().filter((item: ServerZonePhotoRecord) => {
+    if (!item || !item.clientFolder || !(item.storedFileName || item.fileName)) return false;
+    const p = getZonePhotoFilePath(item);
+    return isPathInsideDir(p, STORAGE_DIR) && fs.existsSync(p);
+  });
+}
+
+function writeZonePhotosIndex(items: ServerZonePhotoRecord[]): void {
+  ensureStorageDirectories();
+  fs.writeFileSync(ZONE_PHOTOS_INDEX_PATH, JSON.stringify(items, null, 2), 'utf-8');
+}
+
 function getAllFlightDxfCandidatePaths(item: FlightDxfOverlay): string[] {
   const storedName = item.storedFileName || item.fileName || '';
   if (!item.clientFolder || !storedName) return [];
@@ -832,10 +959,13 @@ function isProtectedStoragePath(targetPath: string): boolean {
     path.resolve(DELIVERABLES_INDEX_PATH),
     path.resolve(LEGACY_DELIVERABLES_INDEX_PATH),
     path.resolve(STOCKPILE_PHOTOS_INDEX_PATH),
+    path.resolve(FLIGHT_PHOTOS_INDEX_PATH),
+    path.resolve(ZONE_PHOTOS_INDEX_PATH),
     path.resolve(FLIGHT_DXF_INDEX_PATH),
     path.resolve(USERS_FILE_PATH),
     path.resolve(CLIENTS_FILE_PATH),
     path.resolve(MATERIALS_FILE_PATH),
+    path.resolve(PORTAL_DATA_PATH),
   ]);
   return protectedPaths.has(resolved);
 }
@@ -896,6 +1026,7 @@ function pruneEmptyFlightSubdirIfUnused(clientFolder?: string, flightSubFolder?:
     const flightDir = path.join(clientDir, flightSubFolder);
     removeDirIfEmptySafe(path.join(flightDir, 'imagenes_acopios'));
     removeDirIfEmptySafe(path.join(flightDir, 'fotos_acopios'));
+    removeDirIfEmptySafe(path.join(flightDir, 'imagenes_vuelo'));
     removeDirIfEmptySafe(path.join(flightDir, 'dxf_acopios'));
     pruneEmptySubdirsUpTo(flightDir, clientDir);
 
@@ -904,6 +1035,7 @@ function pruneEmptyFlightSubdirIfUnused(clientFolder?: string, flightSubFolder?:
   } else {
     removeDirIfEmptySafe(path.join(clientDir, 'imagenes_acopios'));
     removeDirIfEmptySafe(path.join(clientDir, 'fotos_acopios'));
+    removeDirIfEmptySafe(path.join(clientDir, 'imagenes_vuelo'));
     removeDirIfEmptySafe(path.join(clientDir, 'dxf_acopios'));
     const legacyClientDir = path.join(STORAGE_DIR, 'vuelos', clientFolder);
     pruneEmptySubdirsUpTo(legacyClientDir, STORAGE_DIR);
@@ -2562,6 +2694,574 @@ async function startServer(): Promise<void> {
   });
 
   // --------------------------------------------------------------------------
+  // FLIGHT PHOTOGRAPHS ENDPOINTS (General & Per-Zone, stored in flight folder)
+  // --------------------------------------------------------------------------
+  app.get('/api/flights/photos', requireAuth, (req: Request, res: Response) => {
+    const user = (req as unknown as { authUser: AuthTokenPayload }).authUser;
+    const all = readFlightPhotosIndex();
+    const photos =
+      user.role === 'admin'
+        ? all
+        : all.filter(
+            (p) =>
+              p.clientFolder === user.clientFolder ||
+              (user.clientId !== undefined && p.clientId === user.clientId) ||
+              (user.clientCode && p.clientCode?.toLowerCase() === user.clientCode.toLowerCase())
+          );
+
+    res.json({ photos });
+  });
+
+  app.post(
+    '/api/flights/:id/photo',
+    requireAuth,
+    requireAdmin,
+    (req: Request, res: Response, next: NextFunction) => {
+      upload.single('file')(req, res, (err: unknown) => {
+        if (!err) {
+          next();
+          return;
+        }
+        if (err instanceof multer.MulterError) {
+          if (err.code === 'LIMIT_FILE_SIZE') {
+            res.status(413).json({
+              error: 'La fotografía supera el límite máximo permitido.',
+              code: 'FILE_TOO_LARGE',
+            });
+            return;
+          }
+          res.status(400).json({
+            error: `Error al recibir la fotografía (${err.code}): ${err.message}`,
+            code: err.code,
+          });
+          return;
+        }
+        const msg = err instanceof Error ? err.message : 'Error procesando la fotografía.';
+        res.status(500).json({ error: msg, code: 'UPLOAD_MIDDLEWARE_ERROR' });
+      });
+    },
+    (req: Request, res: Response) => {
+      const surveyId = Number(req.params.id);
+      const uploadedFile = req.file;
+
+      if (!Number.isFinite(surveyId) || surveyId <= 0) {
+        if (uploadedFile && fs.existsSync(uploadedFile.path)) fs.unlinkSync(uploadedFile.path);
+        res.status(400).json({ error: 'ID de vuelo inválido.' });
+        return;
+      }
+
+      if (!uploadedFile) {
+        res.status(400).json({ error: 'Debes seleccionar una fotografía para subir.' });
+        return;
+      }
+
+      try {
+        const body = (req.body || {}) as Record<string, string | undefined>;
+        const rawZoneId = body.zoneId !== undefined && body.zoneId !== '' ? Number(body.zoneId) : undefined;
+        if (rawZoneId !== undefined && (!Number.isInteger(rawZoneId) || rawZoneId <= 0)) {
+          if (fs.existsSync(uploadedFile.path)) fs.unlinkSync(uploadedFile.path);
+          res.status(400).json({ error: 'ID de zona inválido.' });
+          return;
+        }
+        const zoneId = rawZoneId ?? null;
+
+        const originalName = sanitizeFileName(uploadedFile.originalname || `vuelo_${surveyId}.jpg`);
+        const rawExt = path.extname(originalName);
+        const ext = rawExt.toLowerCase();
+
+        if (!ALLOWED_PHOTO_EXTENSIONS.has(ext)) {
+          if (fs.existsSync(uploadedFile.path)) fs.unlinkSync(uploadedFile.path);
+          res.status(400).json({
+            error: `Formato "${ext || 'desconocido'}" no admitido. Solo se permiten imágenes JPG, JPEG, PNG o WebP.`,
+            code: 'FORBIDDEN_FILE_TYPE',
+          });
+          return;
+        }
+
+        const clientIdRaw = body.clientId ? Number(body.clientId) : undefined;
+        const clientId = clientIdRaw && Number.isFinite(clientIdRaw) ? clientIdRaw : undefined;
+        const clientCode = sanitizeClientCode(body.clientCode);
+        const clientName = (body.clientName || 'Cliente General').trim();
+        const { clientFolder, clientDir } = ensureClientDirectoryOnDisk(
+          clientCode,
+          clientName,
+          body.clientFolder
+        );
+
+        const rawFlightCode = body.flightCode?.trim() || `VUE-${surveyId}`;
+        const rawFlightNotes = body.flightNotes?.trim() || 'Vuelo';
+        const { flightSubFolder, flightDir } = ensureFlightSubDirectory(
+          clientDir,
+          rawFlightCode,
+          rawFlightNotes
+        );
+
+        const photosDir = path.join(flightDir, 'imagenes_vuelo');
+        if (!isPathInsideDir(photosDir, clientDir)) {
+          throw new Error('Ruta de carpeta de fotografías del vuelo no válida.');
+        }
+        if (!fs.existsSync(photosDir)) {
+          fs.mkdirSync(photosDir, { recursive: true });
+        }
+
+        const cleanFlightCode = sanitizeFileName(rawFlightCode)
+          .replace(/\.(png|jpe?g|webp)$/i, '')
+          .trim() || `vuelo_${surveyId}`;
+        const zoneName = body.zoneName?.trim() || undefined;
+        const zoneCode = body.zoneCode?.trim() || undefined;
+        const cleanZonePart = sanitizeFileName(zoneCode || zoneName || (zoneId ? `zona_${zoneId}` : ''))
+          .replace(/\.(png|jpe?g|webp)$/i, '')
+          .trim();
+
+        const safeBaseName = zoneId
+          ? `${cleanFlightCode}_zona_${cleanZonePart || zoneId}`
+          : `${cleanFlightCode}_vuelo`;
+        const finalExt = rawExt || ext;
+
+        const current = readFlightPhotosIndex();
+        let renamedFileName = sanitizeFileName(`${safeBaseName}${finalExt}`);
+        const hasCollisionWithOther = current.some(
+          (p) =>
+            !(p.surveyId === surveyId && (p.zoneId ?? null) === zoneId) &&
+            p.clientFolder === clientFolder &&
+            p.flightSubFolder === flightSubFolder &&
+            (p.storedFileName || p.fileName).toLowerCase() === renamedFileName.toLowerCase()
+        );
+        if (hasCollisionWithOther) {
+          renamedFileName = sanitizeFileName(
+            zoneId ? `${safeBaseName}_${surveyId}_${zoneId}${finalExt}` : `${safeBaseName}_${surveyId}${finalExt}`
+          );
+        }
+
+        const finalDestPath = path.join(photosDir, renamedFileName);
+        if (!isPathInsideDir(finalDestPath, photosDir)) {
+          throw new Error('Nombre de archivo de fotografía no válido.');
+        }
+
+        moveFileSafe(uploadedFile.path, finalDestPath);
+
+        const prevIdx = current.findIndex(
+          (p) => p.surveyId === surveyId && (p.zoneId ?? null) === zoneId
+        );
+        if (prevIdx >= 0) {
+          const prevRecord = current[prevIdx];
+          const prevPath = getFlightPhotoFilePath(prevRecord);
+          if (prevPath !== finalDestPath && isPathInsideDir(prevPath, STORAGE_DIR) && fs.existsSync(prevPath)) {
+            try {
+              fs.unlinkSync(prevPath);
+            } catch {
+              // ignore old photo cleanup failure
+            }
+          }
+          current.splice(prevIdx, 1);
+        }
+
+        const version = Date.now();
+        const photoUrl = zoneId
+          ? `/api/flights/${surveyId}/photo?zoneId=${zoneId}&v=${version}`
+          : `/api/flights/${surveyId}/photo?v=${version}`;
+        const relativePath = `storage/${clientFolder}/${flightSubFolder}/imagenes_vuelo/${renamedFileName}`;
+
+        const record: ServerFlightPhotoRecord = {
+          surveyId,
+          zoneId,
+          ...(zoneName ? { zoneName } : {}),
+          ...(zoneCode ? { zoneCode } : {}),
+          clientId,
+          clientCode,
+          clientName,
+          clientFolder,
+          flightSubFolder,
+          fileName: renamedFileName,
+          storedFileName: renamedFileName,
+          photoUrl,
+          relativePath,
+          updatedAt: new Date().toISOString(),
+        };
+
+        current.unshift(record);
+        writeFlightPhotosIndex(current);
+
+        res.status(200).json({
+          ok: true,
+          photoUrl,
+          fileName: renamedFileName,
+          zoneId,
+          record,
+        });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Error guardando la fotografía del vuelo.';
+        res.status(500).json({ error: msg });
+      } finally {
+        if (uploadedFile && fs.existsSync(uploadedFile.path)) {
+          try {
+            fs.unlinkSync(uploadedFile.path);
+          } catch {
+            // ignore temp cleanup failure
+          }
+        }
+      }
+    }
+  );
+
+  app.get('/api/flights/:id/photo', requireAuth, (req: Request, res: Response) => {
+    const user = (req as unknown as { authUser: AuthTokenPayload }).authUser;
+    const surveyId = Number(req.params.id);
+    if (!Number.isFinite(surveyId) || surveyId <= 0) {
+      res.status(400).json({ error: 'ID de vuelo inválido.' });
+      return;
+    }
+
+    const rawZoneId = req.query.zoneId ? Number(req.query.zoneId) : undefined;
+    if (req.query.zoneId !== undefined && (!Number.isInteger(rawZoneId) || (rawZoneId ?? 0) <= 0)) {
+      res.status(400).json({ error: 'ID de zona inválido.' });
+      return;
+    }
+    const zoneId = rawZoneId ?? null;
+
+    const items = readFlightPhotosIndex();
+    const item = items.find((p) => p.surveyId === surveyId && (p.zoneId ?? null) === zoneId);
+    if (!item) {
+      res.status(404).json({ error: 'No hay fotografía registrada para este vuelo o zona en el servidor.' });
+      return;
+    }
+
+    if (user.role !== 'admin') {
+      const sameFolder = Boolean(user.clientFolder && item.clientFolder === user.clientFolder);
+      const sameId = user.clientId !== undefined && item.clientId === user.clientId;
+      const sameCode = Boolean(user.clientCode && item.clientCode?.toLowerCase() === user.clientCode.toLowerCase());
+      if (!sameFolder && !sameId && !sameCode) {
+        res.status(403).json({
+          error: 'Acceso denegado: esta fotografía pertenece a otro cliente.',
+          code: 'FORBIDDEN',
+        });
+        return;
+      }
+    }
+
+    const filePath = getFlightPhotoFilePath(item);
+    if (!isPathInsideDir(filePath, STORAGE_DIR) || !fs.existsSync(filePath)) {
+      res.status(404).json({ error: 'La fotografía física no se encontró en el servidor.' });
+      return;
+    }
+
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+
+    if (req.query.download === '1') {
+      res.download(filePath, item.fileName);
+      return;
+    }
+
+    res.sendFile(filePath);
+  });
+
+  app.delete('/api/flights/:id/photo', requireAuth, requireAdmin, (req: Request, res: Response) => {
+    const surveyId = Number(req.params.id);
+    if (!Number.isFinite(surveyId) || surveyId <= 0) {
+      res.status(400).json({ error: 'ID de vuelo inválido.' });
+      return;
+    }
+
+    const rawZoneQuery = typeof req.query.zoneId === 'string' ? req.query.zoneId : undefined;
+    const deleteAllForFlight = rawZoneQuery === 'all';
+    const zoneId =
+      rawZoneQuery && !deleteAllForFlight ? Number(rawZoneQuery) : null;
+    if (zoneId !== null && (!Number.isInteger(zoneId) || zoneId <= 0)) {
+      res.status(400).json({ error: 'ID de zona inválido.' });
+      return;
+    }
+
+    const items = readRawFlightPhotosIndex();
+    const targets = items.filter((p) =>
+      deleteAllForFlight
+        ? p.surveyId === surveyId
+        : p.surveyId === surveyId && (p.zoneId ?? null) === zoneId
+    );
+    if (targets.length === 0) {
+      res.json({ deleted: false, surveyId, zoneId });
+      return;
+    }
+
+    const remaining = items.filter((p) =>
+      deleteAllForFlight
+        ? p.surveyId !== surveyId
+        : !(p.surveyId === surveyId && (p.zoneId ?? null) === zoneId)
+    );
+    writeFlightPhotosIndex(remaining);
+
+    for (const target of targets) {
+      for (const candidatePath of getAllFlightPhotoCandidatePaths(target)) {
+        unlinkFileSafe(candidatePath);
+      }
+      pruneEmptyFlightSubdirIfUnused(target.clientFolder, target.flightSubFolder);
+    }
+
+    res.json({ deleted: true, surveyId, zoneId });
+  });
+
+  // --------------------------------------------------------------------------
+  // ZONE PHOTO ENDPOINTS (Stored inside storage/<clientFolder>/imagenes_zonas/)
+  // --------------------------------------------------------------------------
+
+  app.get('/api/zones/photos', requireAuth, (req: Request, res: Response) => {
+    const user = (req as unknown as { authUser: AuthTokenPayload }).authUser;
+    const all = readZonePhotosIndex();
+    const photos =
+      user.role === 'admin'
+        ? all
+        : all.filter(
+            (p) =>
+              p.clientFolder === user.clientFolder ||
+              (user.clientId !== undefined && p.clientId === user.clientId) ||
+              (user.clientCode && p.clientCode?.toLowerCase() === user.clientCode.toLowerCase())
+          );
+
+    res.json({ photos });
+  });
+
+  app.post(
+    '/api/zones/:id/photo',
+    requireAuth,
+    requireAdmin,
+    (req: Request, res: Response, next: NextFunction) => {
+      upload.single('file')(req, res, (err: unknown) => {
+        if (!err) {
+          next();
+          return;
+        }
+        if (err instanceof multer.MulterError) {
+          if (err.code === 'LIMIT_FILE_SIZE') {
+            res.status(413).json({
+              error: 'La fotografía supera el límite máximo permitido.',
+              code: 'FILE_TOO_LARGE',
+            });
+            return;
+          }
+          res.status(400).json({
+            error: `Error al recibir la fotografía (${err.code}): ${err.message}`,
+            code: err.code,
+          });
+          return;
+        }
+        const msg = err instanceof Error ? err.message : 'Error procesando la fotografía.';
+        res.status(500).json({ error: msg, code: 'UPLOAD_MIDDLEWARE_ERROR' });
+      });
+    },
+    (req: Request, res: Response) => {
+      const zoneId = Number(req.params.id);
+      const uploadedFile = req.file;
+
+      if (!Number.isFinite(zoneId) || zoneId <= 0) {
+        if (uploadedFile && fs.existsSync(uploadedFile.path)) fs.unlinkSync(uploadedFile.path);
+        res.status(400).json({ error: 'ID de zona inválido.' });
+        return;
+      }
+
+      if (!uploadedFile) {
+        res.status(400).json({ error: 'Debes seleccionar una fotografía para subir.' });
+        return;
+      }
+
+      try {
+        const body = (req.body || {}) as Record<string, string | undefined>;
+        const originalName = sanitizeFileName(uploadedFile.originalname || `zona_${zoneId}.jpg`);
+        const rawExt = path.extname(originalName);
+        const ext = rawExt.toLowerCase();
+
+        if (!ALLOWED_PHOTO_EXTENSIONS.has(ext)) {
+          if (fs.existsSync(uploadedFile.path)) fs.unlinkSync(uploadedFile.path);
+          res.status(400).json({
+            error: `Formato "${ext || 'desconocido'}" no admitido. Solo se permiten imágenes JPG, JPEG, PNG o WebP.`,
+            code: 'FORBIDDEN_FILE_TYPE',
+          });
+          return;
+        }
+
+        const quarryIdRaw = body.quarryId ? Number(body.quarryId) : undefined;
+        const quarryId = quarryIdRaw && Number.isFinite(quarryIdRaw) ? quarryIdRaw : undefined;
+        const clientIdRaw = body.clientId ? Number(body.clientId) : undefined;
+        const clientId = clientIdRaw && Number.isFinite(clientIdRaw) ? clientIdRaw : undefined;
+        const clientCode = sanitizeClientCode(body.clientCode);
+        const clientName = (body.clientName || 'Cliente General').trim();
+        const { clientFolder, clientDir } = ensureClientDirectoryOnDisk(
+          clientCode,
+          clientName,
+          body.clientFolder
+        );
+
+        const photosDir = path.join(clientDir, 'imagenes_zonas');
+        if (!isPathInsideDir(photosDir, clientDir)) {
+          throw new Error('Ruta de carpeta de fotografías de zona no válida.');
+        }
+        if (!fs.existsSync(photosDir)) {
+          fs.mkdirSync(photosDir, { recursive: true });
+        }
+
+        const zoneName = body.zoneName?.trim() || undefined;
+        const zoneCode = body.zoneCode?.trim() || undefined;
+        const cleanZoneCode = sanitizeFileName(zoneCode || `ZON-${zoneId}`)
+          .replace(/\.(png|jpe?g|webp)$/i, '')
+          .trim();
+        const cleanZoneName = sanitizeFileName(zoneName || '')
+          .replace(/\.(png|jpe?g|webp)$/i, '')
+          .trim();
+        const safeBaseName = cleanZoneName ? `${cleanZoneCode}_${cleanZoneName}` : cleanZoneCode;
+        const finalExt = rawExt || ext;
+
+        const current = readZonePhotosIndex();
+        let renamedFileName = sanitizeFileName(`${safeBaseName}${finalExt}`);
+        const hasCollisionWithOther = current.some(
+          (p) =>
+            p.zoneId !== zoneId &&
+            p.clientFolder === clientFolder &&
+            (p.storedFileName || p.fileName).toLowerCase() === renamedFileName.toLowerCase()
+        );
+        if (hasCollisionWithOther) {
+          renamedFileName = sanitizeFileName(`${safeBaseName}_${zoneId}${finalExt}`);
+        }
+
+        const finalDestPath = path.join(photosDir, renamedFileName);
+        if (!isPathInsideDir(finalDestPath, photosDir)) {
+          throw new Error('Nombre de archivo de fotografía de zona no válido.');
+        }
+
+        moveFileSafe(uploadedFile.path, finalDestPath);
+
+        const prevIdx = current.findIndex((p) => p.zoneId === zoneId);
+        if (prevIdx >= 0) {
+          const prevRecord = current[prevIdx];
+          const prevPath = getZonePhotoFilePath(prevRecord);
+          if (prevPath !== finalDestPath && isPathInsideDir(prevPath, STORAGE_DIR) && fs.existsSync(prevPath)) {
+            try {
+              fs.unlinkSync(prevPath);
+            } catch {
+              // ignore old photo cleanup failure
+            }
+          }
+          current.splice(prevIdx, 1);
+        }
+
+        const version = Date.now();
+        const photoUrl = `/api/zones/${zoneId}/photo?v=${version}`;
+        const relativePath = `storage/${clientFolder}/imagenes_zonas/${renamedFileName}`;
+
+        const record: ServerZonePhotoRecord = {
+          zoneId,
+          ...(quarryId !== undefined ? { quarryId } : {}),
+          ...(clientId !== undefined ? { clientId } : {}),
+          clientCode,
+          clientName,
+          clientFolder,
+          ...(zoneName ? { zoneName } : {}),
+          ...(zoneCode ? { zoneCode } : {}),
+          fileName: renamedFileName,
+          storedFileName: renamedFileName,
+          photoUrl,
+          relativePath,
+          updatedAt: new Date().toISOString(),
+        };
+
+        current.unshift(record);
+        writeZonePhotosIndex(current);
+
+        res.status(200).json({
+          ok: true,
+          photoUrl,
+          fileName: renamedFileName,
+          zoneId,
+          record,
+        });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Error guardando la fotografía de la zona.';
+        res.status(500).json({ error: msg });
+      } finally {
+        if (uploadedFile && fs.existsSync(uploadedFile.path)) {
+          try {
+            fs.unlinkSync(uploadedFile.path);
+          } catch {
+            // ignore temp cleanup failure
+          }
+        }
+      }
+    }
+  );
+
+  app.get('/api/zones/:id/photo', requireAuth, (req: Request, res: Response) => {
+    const user = (req as unknown as { authUser: AuthTokenPayload }).authUser;
+    const zoneId = Number(req.params.id);
+    if (!Number.isFinite(zoneId) || zoneId <= 0) {
+      res.status(400).json({ error: 'ID de zona inválido.' });
+      return;
+    }
+
+    const items = readZonePhotosIndex();
+    const item = items.find((p) => p.zoneId === zoneId);
+    if (!item) {
+      res.status(404).json({ error: 'No hay fotografía registrada para esta zona en el servidor.' });
+      return;
+    }
+
+    if (user.role !== 'admin') {
+      const sameFolder = Boolean(user.clientFolder && item.clientFolder === user.clientFolder);
+      const sameId = user.clientId !== undefined && item.clientId === user.clientId;
+      const sameCode = Boolean(user.clientCode && item.clientCode?.toLowerCase() === user.clientCode.toLowerCase());
+      if (!sameFolder && !sameId && !sameCode) {
+        res.status(403).json({
+          error: 'Acceso denegado: esta fotografía pertenece a otro cliente.',
+          code: 'FORBIDDEN',
+        });
+        return;
+      }
+    }
+
+    const filePath = getZonePhotoFilePath(item);
+    if (!isPathInsideDir(filePath, STORAGE_DIR) || !fs.existsSync(filePath)) {
+      res.status(404).json({ error: 'La fotografía física de la zona no se encontró en el servidor.' });
+      return;
+    }
+
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+
+    if (req.query.download === '1') {
+      res.download(filePath, item.fileName);
+      return;
+    }
+
+    res.sendFile(filePath);
+  });
+
+  app.delete('/api/zones/:id/photo', requireAuth, requireAdmin, (req: Request, res: Response) => {
+    const zoneId = Number(req.params.id);
+    if (!Number.isFinite(zoneId) || zoneId <= 0) {
+      res.status(400).json({ error: 'ID de zona inválido.' });
+      return;
+    }
+
+    const items = readRawZonePhotosIndex();
+    const targets = items.filter((p) => p.zoneId === zoneId);
+    if (targets.length === 0) {
+      res.json({ deleted: false, zoneId });
+      return;
+    }
+
+    const remaining = items.filter((p) => p.zoneId !== zoneId);
+    writeZonePhotosIndex(remaining);
+
+    for (const target of targets) {
+      for (const candidatePath of getAllZonePhotoCandidatePaths(target)) {
+        unlinkFileSafe(candidatePath);
+      }
+      if (target.clientFolder) {
+        removeDirIfEmptySafe(path.join(STORAGE_DIR, target.clientFolder, 'imagenes_zonas'));
+      }
+    }
+
+    res.json({ deleted: true, zoneId });
+  });
+
+  // --------------------------------------------------------------------------
   // 3DSURVEY MEASUREMENTS PDF EXTRACTION ENDPOINT (Admin Only)
   // --------------------------------------------------------------------------
   app.post(
@@ -2959,6 +3659,7 @@ async function startServer(): Promise<void> {
         clientFolder?: string;
         altClientFolder?: string;
         quarryIds?: number[];
+        zoneIds?: number[];
         surveyIds?: number[];
         stockpileIds?: number[];
         flights?: Array<{
@@ -2984,6 +3685,9 @@ async function startServer(): Promise<void> {
           : undefined;
       const quarryIdSet = new Set(
         (Array.isArray(body.quarryIds) ? body.quarryIds : []).map(Number).filter(Number.isFinite)
+      );
+      const zoneIdSet = new Set(
+        (Array.isArray(body.zoneIds) ? body.zoneIds : []).map(Number).filter(Number.isFinite)
       );
       const surveyIdSet = new Set(
         (Array.isArray(body.surveyIds) ? body.surveyIds : []).map(Number).filter(Number.isFinite)
@@ -3203,6 +3907,101 @@ async function startServer(): Promise<void> {
         }
       }
 
+      // 2c. Clean flight photos index + files
+      const allFlightPhotos = readRawFlightPhotosIndex();
+      const removedFlightPhotos: ServerFlightPhotoRecord[] = [];
+      const remainingFlightPhotos: ServerFlightPhotoRecord[] = [];
+
+      for (const fp of allFlightPhotos) {
+        let shouldDelete = false;
+        if (scope === 'client') {
+          shouldDelete =
+            (clientId !== undefined && fp.clientId === clientId) ||
+            surveyIdSet.has(Number(fp.surveyId)) ||
+            Boolean(fp.clientFolder && clientFolderSet.has(fp.clientFolder)) ||
+            Boolean(
+              normalizedClientCode &&
+                fp.clientCode?.toLowerCase() === normalizedClientCode &&
+                (!normalizedClientName || !fp.clientName || fp.clientName.trim().toLowerCase() === normalizedClientName)
+            );
+        } else {
+          shouldDelete =
+            surveyIdSet.has(Number(fp.surveyId)) ||
+            (fp.zoneId !== undefined && fp.zoneId !== null && zoneIdSet.has(Number(fp.zoneId)));
+        }
+
+        if (shouldDelete) {
+          removedFlightPhotos.push(fp);
+          if (fp.clientFolder && fp.flightSubFolder) {
+            addFlightTarget(fp.clientFolder, fp.flightSubFolder);
+          }
+          if (scope === 'client' && fp.clientFolder) {
+            addClientFolderCandidate(fp.clientFolder);
+          }
+        } else {
+          remainingFlightPhotos.push(fp);
+        }
+      }
+
+      if (removedFlightPhotos.length > 0) {
+        writeFlightPhotosIndex(remainingFlightPhotos);
+      }
+
+      for (const fp of removedFlightPhotos) {
+        for (const candidatePath of getAllFlightPhotoCandidatePaths(fp)) {
+          if (unlinkFileSafe(candidatePath)) deletedFilesCount++;
+        }
+      }
+
+      // 2d. Clean zone photos index + files
+      const allZonePhotos = readRawZonePhotosIndex();
+      const removedZonePhotos: ServerZonePhotoRecord[] = [];
+      const remainingZonePhotos: ServerZonePhotoRecord[] = [];
+
+      for (const zp of allZonePhotos) {
+        let shouldDelete = false;
+        if (scope === 'client') {
+          shouldDelete =
+            (clientId !== undefined && zp.clientId === clientId) ||
+            (zp.quarryId !== undefined && quarryIdSet.has(Number(zp.quarryId))) ||
+            zoneIdSet.has(Number(zp.zoneId)) ||
+            Boolean(zp.clientFolder && clientFolderSet.has(zp.clientFolder)) ||
+            Boolean(
+              normalizedClientCode &&
+                zp.clientCode?.toLowerCase() === normalizedClientCode &&
+                (!normalizedClientName || !zp.clientName || zp.clientName.trim().toLowerCase() === normalizedClientName)
+            );
+        } else if (scope === 'quarry') {
+          shouldDelete =
+            (zp.quarryId !== undefined && quarryIdSet.has(Number(zp.quarryId))) ||
+            zoneIdSet.has(Number(zp.zoneId));
+        } else if (scope === 'zone') {
+          shouldDelete = zoneIdSet.has(Number(zp.zoneId));
+        }
+
+        if (shouldDelete) {
+          removedZonePhotos.push(zp);
+          if (scope === 'client' && zp.clientFolder) {
+            addClientFolderCandidate(zp.clientFolder);
+          }
+        } else {
+          remainingZonePhotos.push(zp);
+        }
+      }
+
+      if (removedZonePhotos.length > 0) {
+        writeZonePhotosIndex(remainingZonePhotos);
+      }
+
+      for (const zp of removedZonePhotos) {
+        for (const candidatePath of getAllZonePhotoCandidatePaths(zp)) {
+          if (unlinkFileSafe(candidatePath)) deletedFilesCount++;
+        }
+        if (zp.clientFolder) {
+          removeDirIfEmptySafe(path.join(STORAGE_DIR, zp.clientFolder, 'imagenes_zonas'));
+        }
+      }
+
       // 3. Remove directories corresponding to the deleted scope
       let deletedDirsCount = 0;
       if (scope === 'client') {
@@ -3223,13 +4022,23 @@ async function startServer(): Promise<void> {
               rem.clientFolder === target.clientFolder &&
               rem.flightSubFolder === target.flightSubFolder
           );
+          const sharedByRemainingFlightPhoto = remainingFlightPhotos.some(
+            (rem) =>
+              rem.clientFolder === target.clientFolder &&
+              rem.flightSubFolder === target.flightSubFolder
+          );
           const sharedByRemainingDxf = remainingDxfs.some(
             (rem) =>
               rem.clientFolder === target.clientFolder &&
               rem.flightSubFolder === target.flightSubFolder
           );
 
-          if (!sharedByRemainingDeliverable && !sharedByRemainingPhoto && !sharedByRemainingDxf) {
+          if (
+            !sharedByRemainingDeliverable &&
+            !sharedByRemainingPhoto &&
+            !sharedByRemainingFlightPhoto &&
+            !sharedByRemainingDxf
+          ) {
             if (removeDirRecursiveSafe(path.join(STORAGE_DIR, target.clientFolder, target.flightSubFolder))) {
               deletedDirsCount++;
             }

@@ -29,8 +29,9 @@ import {
   Sliders,
   Clock,
   Copy,
+  Globe,
 } from 'lucide-react';
-import { AppUser, Client, Quarry, Zone, Survey, Stockpile } from '../types.ts';
+import { AppUser, Client, Quarry, Zone, Survey, Stockpile, FlightZonePhoto } from '../types.ts';
 import { localDataStore } from '../utils/localDataStore.ts';
 import { buildClientFolderName } from '../utils/folderUtils.ts';
 import { formatDateEu } from '../utils/dateUtils.ts';
@@ -54,6 +55,13 @@ import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { CopyStockpilesModal } from './CopyStockpilesModal.tsx';
 import { MaterialDensitySelector } from './MaterialDensitySelector.tsx';
 import { MultiZonePicker } from './MultiZonePicker.tsx';
+import { FlightPhotosFormSection } from './FlightPhotosFormSection.tsx';
+import { FlightPhotosModal } from './FlightPhotosModal.tsx';
+import { ZonePhotoFormSection } from './ZonePhotoFormSection.tsx';
+import { ZonePhotoModal } from './ZonePhotoModal.tsx';
+import { StockpilePhotoModal } from './StockpilePhotoModal.tsx';
+import { syncFlightPhotosOnSave } from '../utils/flightPhotoUtils.ts';
+import { deleteZonePhotoServer, uploadZonePhoto } from '../utils/zonePhotoUtils.ts';
 import {
   formatSurveyZonesLabel,
   getSurveyZoneIds,
@@ -61,6 +69,7 @@ import {
   surveyHasZone,
   surveyIntersectsZones,
 } from '../utils/surveyZones.ts';
+import { normalizeFlightWebUrl } from '../utils/urlUtils.ts';
 
 const CsvImportModal = lazy(() =>
   import('./CsvImportModal.tsx').then((m) => ({ default: m.CsvImportModal }))
@@ -91,6 +100,7 @@ interface ClientsUsersAdminPanelProps {
   onSelectQuarry: (quarry: Quarry) => void;
   onNotify: (title: string, message: string) => void;
   onCurrentUserEdited?: (updated: AppUser) => void;
+  onOpenFlightWeb?: (flight: Survey) => void;
 }
 
 export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
@@ -112,6 +122,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
   onSelectQuarry,
   onNotify,
   onCurrentUserEdited,
+  onOpenFlightWeb,
 }) => {
   const [subTab, setSubTab] = useState<'clients' | 'users' | 'quarries' | 'zones' | 'flights' | 'stockpiles'>('clients');
   const [searchTerm, setSearchTerm] = useState<string>('');
@@ -153,6 +164,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
     notes: '',
     logoUrl: '',
     viewer3dEnabled: false,
+    webViewerEnabled: false,
     trialNoticeEnabled: false,
     // Optional initial quarry + user when creating a new client
     createQuarryAndUser: true,
@@ -196,6 +208,11 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
     code: '',
     status: 'active' as Zone['status'],
   });
+  const [zoneExistingPhotoUrl, setZoneExistingPhotoUrl] = useState<string | undefined>(undefined);
+  const [zoneExistingPhotoFileName, setZoneExistingPhotoFileName] = useState<string | undefined>(undefined);
+  const [pendingZonePhotoFile, setPendingZonePhotoFile] = useState<File | null>(null);
+  const [removeZonePhoto, setRemoveZonePhoto] = useState<boolean>(false);
+  const [previewZonePhoto, setPreviewZonePhoto] = useState<Zone | null>(null);
 
   // Flight (Survey) Modal state (Create or Edit)
   const [showFlightModal, setShowFlightModal] = useState<boolean>(false);
@@ -210,8 +227,19 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
     operator: 'Topógrafo Colegiado INGEODRON',
     fillVolumeM3: 35000,
     cutVolumeM3: 150,
-    groundResolutionCm: 1.8,
+    webUrl: '',
   });
+  const [flightExistingPhotoUrl, setFlightExistingPhotoUrl] = useState<string | undefined>(undefined);
+  const [flightExistingPhotoFileName, setFlightExistingPhotoFileName] = useState<string | undefined>(undefined);
+  const [flightExistingZonePhotos, setFlightExistingZonePhotos] = useState<Record<number, FlightZonePhoto>>({});
+  const [pendingFlightGeneralFile, setPendingFlightGeneralFile] = useState<File | null>(null);
+  const [removeFlightGeneralPhoto, setRemoveFlightGeneralPhoto] = useState<boolean>(false);
+  const [pendingFlightZoneFiles, setPendingFlightZoneFiles] = useState<Record<number, File | null>>({});
+  const [removedFlightZonePhotoIds, setRemovedFlightZonePhotoIds] = useState<Set<number>>(new Set());
+  const [previewFlightPhotos, setPreviewFlightPhotos] = useState<{
+    flight: Survey;
+    focusZoneId?: number | null;
+  } | null>(null);
 
   // Stockpile (Acopio) Modal state (Create or Edit)
   const [showStockpileModal, setShowStockpileModal] = useState<boolean>(false);
@@ -223,6 +251,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
     stockpileType: 'stockpile' as Stockpile['stockpileType'],
     material: 'Grava caliza 12/20',
     densityTonM3: 1.68,
+    costPerTonEur: '',
     baseElevationM: 115.0,
     areaM2: 2900,
     fillVolumeM3: 18000,
@@ -412,6 +441,8 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         return users.filter((u) => u.clientId === c.id).length;
       case 'viewer3dEnabled':
         return c.viewer3dEnabled ? 1 : 0;
+      case 'webViewerEnabled':
+        return c.webViewerEnabled ? 1 : 0;
       case 'trialNoticeEnabled':
         return c.trialNoticeEnabled ? 1 : 0;
       default:
@@ -510,6 +541,18 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         return st.cutVolumeM3;
       case 'net':
         return st.netVolumeM3;
+      case 'costPerTon':
+        return typeof st.costPerTonEur === 'number' &&
+          Number.isFinite(st.costPerTonEur) &&
+          st.costPerTonEur >= 0
+          ? st.costPerTonEur
+          : null;
+      case 'totalCost':
+        return typeof st.costPerTonEur === 'number' &&
+          Number.isFinite(st.costPerTonEur) &&
+          st.costPerTonEur >= 0
+          ? Math.round(Math.abs(st.tonnageEst || 0) * st.costPerTonEur * 100) / 100
+          : null;
       default:
         return '';
     }
@@ -589,6 +632,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       notes: '',
       logoUrl: '',
       viewer3dEnabled: false,
+      webViewerEnabled: false,
       trialNoticeEnabled: false,
       createQuarryAndUser: true,
       quarryName: '',
@@ -611,6 +655,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       notes: c.notes || '',
       logoUrl: c.logoUrl || '',
       viewer3dEnabled: Boolean(c.viewer3dEnabled),
+      webViewerEnabled: Boolean(c.webViewerEnabled),
       trialNoticeEnabled: Boolean(c.trialNoticeEnabled),
       createQuarryAndUser: false,
       quarryName: '',
@@ -627,6 +672,21 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
     onNotify(
       nextVal ? 'Visor 3D Activado' : 'Visor 3D Desactivado',
       `${c.name}: ${nextVal ? 'el cliente ya tiene acceso al Visor 3D y Planos 2D.' : 'visor fotogramétrico deshabilitado para este cliente.'}`
+    );
+    await syncServerClients();
+    await onRefreshData();
+  };
+
+  const handleToggleClientWebViewer = async (c: Client) => {
+    const nextVal = !Boolean(c.webViewerEnabled);
+    localDataStore.updateClient(c.id, { webViewerEnabled: nextVal });
+    onNotify(
+      nextVal ? 'Visor Web Activado' : 'Visor Web Desactivado',
+      `${c.name}: ${
+        nextVal
+          ? 'el cliente ya puede acceder a la sección Visor Web y abrir enlaces web de los vuelos.'
+          : 'acceso al Visor Web deshabilitado para este cliente.'
+      }`
     );
     await syncServerClients();
     await onRefreshData();
@@ -698,6 +758,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         notes: clientForm.notes.trim(),
         logoUrl: clientForm.logoUrl || undefined,
         viewer3dEnabled: clientForm.viewer3dEnabled,
+        webViewerEnabled: clientForm.webViewerEnabled,
         trialNoticeEnabled: clientForm.trialNoticeEnabled,
       });
 
@@ -756,6 +817,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         notes: clientForm.notes.trim(),
         logoUrl: clientForm.logoUrl || undefined,
         viewer3dEnabled: clientForm.viewer3dEnabled,
+        webViewerEnabled: clientForm.webViewerEnabled,
         trialNoticeEnabled: clientForm.trialNoticeEnabled,
       });
       if (updated) {
@@ -1011,6 +1073,10 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       code: `ZON-${Math.floor(100 + Math.random() * 900)}`,
       status: 'active',
     });
+    setZoneExistingPhotoUrl(undefined);
+    setZoneExistingPhotoFileName(undefined);
+    setPendingZonePhotoFile(null);
+    setRemoveZonePhoto(false);
     setShowZoneModal(true);
   };
 
@@ -1022,31 +1088,98 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       code: z.code,
       status: z.status || 'active',
     });
+    setZoneExistingPhotoUrl(z.photoUrl);
+    setZoneExistingPhotoFileName(z.photoFileName);
+    setPendingZonePhotoFile(null);
+    setRemoveZonePhoto(false);
     setShowZoneModal(true);
   };
 
   const handleSaveZone = async (e: React.FormEvent) => {
     e.preventDefault();
+    const targetQuarryId = Number(zoneForm.quarryId);
+    const ownerQuarry = quarries.find((q) => q.id === targetQuarryId);
+    const ownerClient = ownerQuarry
+      ? clients.find((c) => c.id === ownerQuarry.clientId)
+      : undefined;
 
     if (zoneForm.id === 'new') {
-      localDataStore.createZone({
-        quarryId: Number(zoneForm.quarryId),
+      const createdZone = localDataStore.createZone({
+        quarryId: targetQuarryId,
         name: zoneForm.name.trim(),
         code: zoneForm.code.trim() || `ZON-${Math.floor(100 + Math.random() * 900)}`,
         status: zoneForm.status,
       });
-      onNotify('Zona Creada', `Zona "${zoneForm.name.trim()}" registrada correctamente.`);
+      if (pendingZonePhotoFile) {
+        try {
+          const uploaded = await uploadZonePhoto({
+            zoneId: createdZone.id,
+            file: pendingZonePhotoFile,
+            zoneCode: createdZone.code,
+            zoneName: createdZone.name,
+            quarryId: targetQuarryId,
+            clientId: ownerClient?.id,
+            clientCode: ownerClient?.code,
+            clientName: ownerClient?.name,
+          });
+          localDataStore.updateZone(createdZone.id, {
+            photoUrl: uploaded.photoUrl,
+            photoFileName: uploaded.photoFileName,
+          });
+          onNotify('Zona Creada', `Zona "${createdZone.name}" y su fotografía guardadas.`);
+        } catch (err: unknown) {
+          onNotify(
+            'Zona Creada (Aviso de Foto)',
+            err instanceof Error ? err.message : 'La zona se creó, pero falló la subida de su foto.'
+          );
+        }
+      } else {
+        onNotify('Zona Creada', `Zona "${zoneForm.name.trim()}" registrada correctamente.`);
+      }
     } else {
       const zId = parseInt(zoneForm.id, 10);
+      const zoneName = zoneForm.name.trim();
+      const zoneCode = zoneForm.code.trim();
       localDataStore.updateZone(zId, {
-        quarryId: Number(zoneForm.quarryId),
-        name: zoneForm.name.trim(),
-        code: zoneForm.code.trim(),
+        quarryId: targetQuarryId,
+        name: zoneName,
+        code: zoneCode,
         status: zoneForm.status,
       });
-      onNotify('Zona Actualizada', `Datos de "${zoneForm.name.trim()}" actualizados.`);
+      if (pendingZonePhotoFile) {
+        try {
+          const uploaded = await uploadZonePhoto({
+            zoneId: zId,
+            file: pendingZonePhotoFile,
+            zoneCode,
+            zoneName,
+            quarryId: targetQuarryId,
+            clientId: ownerClient?.id,
+            clientCode: ownerClient?.code,
+            clientName: ownerClient?.name,
+          });
+          localDataStore.updateZone(zId, {
+            photoUrl: uploaded.photoUrl,
+            photoFileName: uploaded.photoFileName,
+          });
+        } catch (err: unknown) {
+          onNotify(
+            'Aviso de Fotografía',
+            err instanceof Error ? err.message : 'Se guardaron los datos de la zona, pero falló la subida de la foto.'
+          );
+        }
+      } else if (removeZonePhoto) {
+        await deleteZonePhotoServer(zId);
+        localDataStore.updateZone(zId, {
+          photoUrl: undefined,
+          photoFileName: undefined,
+        });
+      }
+      onNotify('Zona Actualizada', `Datos de "${zoneName}" actualizados.`);
     }
 
+    setPendingZonePhotoFile(null);
+    setRemoveZonePhoto(false);
     setShowZoneModal(false);
     await onRefreshData();
   };
@@ -1123,8 +1256,15 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       operator: 'Topógrafo Colegiado INGEODRON',
       fillVolumeM3: 0,
       cutVolumeM3: 0,
-      groundResolutionCm: 1.8,
+      webUrl: '',
     });
+    setFlightExistingPhotoUrl(undefined);
+    setFlightExistingPhotoFileName(undefined);
+    setFlightExistingZonePhotos({});
+    setPendingFlightGeneralFile(null);
+    setRemoveFlightGeneralPhoto(false);
+    setPendingFlightZoneFiles({});
+    setRemovedFlightZonePhotoIds(new Set());
     setShowFlightModal(true);
   };
 
@@ -1141,8 +1281,15 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       operator: s.operator || 'Topógrafo Colegiado INGEODRON',
       fillVolumeM3: s.fillVolumeM3,
       cutVolumeM3: s.cutVolumeM3,
-      groundResolutionCm: s.groundResolutionCm || 1.8,
+      webUrl: s.webUrl || '',
     });
+    setFlightExistingPhotoUrl(s.photoUrl);
+    setFlightExistingPhotoFileName(s.photoFileName);
+    setFlightExistingZonePhotos(s.zonePhotos ? { ...s.zonePhotos } : {});
+    setPendingFlightGeneralFile(null);
+    setRemoveFlightGeneralPhoto(false);
+    setPendingFlightZoneFiles({});
+    setRemovedFlightZonePhotoIds(new Set());
     setShowFlightModal(true);
   };
 
@@ -1152,44 +1299,137 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       onNotify('Zona Requerida', 'Selecciona al menos una zona para guardar el vuelo.');
       return;
     }
-    const fill = Number(flightForm.fillVolumeM3) || 0;
-    const cut = Number(flightForm.cutVolumeM3) || 0;
-    const gsd = Number(flightForm.groundResolutionCm) || 1.8;
-
-    if (flightForm.id === 'new') {
-      localDataStore.createSurvey({
-        zoneId: flightForm.zoneIds[0],
-        zoneIds: flightForm.zoneIds,
-        flightCode: flightForm.flightCode.trim(),
-        surveyDate: flightForm.surveyDate.trim(),
-        notes: flightForm.notes.trim(),
-        droneModel: flightForm.droneModel.trim(),
-        operator: flightForm.operator.trim(),
-        fillVolumeM3: fill,
-        cutVolumeM3: cut,
-        groundResolutionCm: gsd,
-        status: 'active',
-      });
-      onNotify('Vuelo Creado', `Vuelo ${flightForm.flightCode.trim()} registrado correctamente.`);
-    } else {
-      const fId = parseInt(flightForm.id, 10);
-      const childCount = stockpiles.filter((st) => st.surveyId === fId).length;
-      localDataStore.updateSurvey(fId, {
-        zoneId: flightForm.zoneIds[0],
-        zoneIds: flightForm.zoneIds,
-        flightCode: flightForm.flightCode.trim(),
-        surveyDate: flightForm.surveyDate.trim(),
-        notes: flightForm.notes.trim(),
-        droneModel: flightForm.droneModel.trim(),
-        operator: flightForm.operator.trim(),
-        ...(childCount <= 1 ? { fillVolumeM3: fill, cutVolumeM3: cut } : {}),
-        groundResolutionCm: gsd,
-      });
-      onNotify('Vuelo Actualizado', `Cambios guardados en el vuelo ${flightForm.flightCode.trim()}.`);
+    const rawWebUrl = flightForm.webUrl.trim();
+    const normalizedWebUrl = rawWebUrl ? normalizeFlightWebUrl(rawWebUrl) : undefined;
+    if (rawWebUrl && !normalizedWebUrl) {
+      onNotify('Enlace Web Inválido', 'Introduce una URL válida (por ejemplo, https://ejemplo.com/vuelo).');
+      return;
     }
 
-    setShowFlightModal(false);
-    await onRefreshData();
+    const fill = Number(flightForm.fillVolumeM3) || 0;
+    const cut = Number(flightForm.cutVolumeM3) || 0;
+
+    try {
+      let savedSurvey: Survey | null = null;
+      const isCreating = flightForm.id === 'new';
+
+      if (isCreating) {
+        savedSurvey = localDataStore.createSurvey({
+          zoneId: flightForm.zoneIds[0],
+          zoneIds: flightForm.zoneIds,
+          flightCode: flightForm.flightCode.trim(),
+          surveyDate: flightForm.surveyDate.trim(),
+          notes: flightForm.notes.trim(),
+          droneModel: flightForm.droneModel.trim(),
+          operator: flightForm.operator.trim(),
+          fillVolumeM3: fill,
+          cutVolumeM3: cut,
+          webUrl: normalizedWebUrl,
+          status: 'active',
+        });
+      } else {
+        const fId = parseInt(flightForm.id, 10);
+        const childCount = stockpiles.filter((st) => st.surveyId === fId).length;
+        savedSurvey = localDataStore.updateSurvey(fId, {
+          zoneId: flightForm.zoneIds[0],
+          zoneIds: flightForm.zoneIds,
+          flightCode: flightForm.flightCode.trim(),
+          surveyDate: flightForm.surveyDate.trim(),
+          notes: flightForm.notes.trim(),
+          droneModel: flightForm.droneModel.trim(),
+          operator: flightForm.operator.trim(),
+          ...(childCount <= 1 ? { fillVolumeM3: fill, cutVolumeM3: cut } : {}),
+          webUrl: normalizedWebUrl ?? '',
+        });
+      }
+
+      const hasPendingPhotoChanges =
+        Boolean(pendingFlightGeneralFile) ||
+        removeFlightGeneralPhoto ||
+        Object.values(pendingFlightZoneFiles).some(Boolean) ||
+        removedFlightZonePhotoIds.size > 0;
+
+      if (savedSurvey && hasPendingPhotoChanges) {
+        const ownerZone = zones.find((z) => z.id === flightForm.zoneIds[0]);
+        const ownerQuarry = ownerZone ? quarries.find((q) => q.id === ownerZone.quarryId) : activeHeaderQuarry;
+        const ownerClient =
+          (ownerQuarry ? clients.find((c) => c.id === ownerQuarry.clientId) : null) ||
+          effectiveHeaderClient ||
+          undefined;
+
+        const syncedPhotos = await syncFlightPhotosOnSave({
+          survey: {
+            ...savedSurvey,
+            photoUrl: flightExistingPhotoUrl ?? savedSurvey.photoUrl,
+            photoFileName: flightExistingPhotoFileName ?? savedSurvey.photoFileName,
+            zonePhotos: flightExistingZonePhotos,
+          },
+          selectedZoneIds: flightForm.zoneIds,
+          client: ownerClient,
+          zones,
+          pendingGeneralFile: pendingFlightGeneralFile,
+          removeGeneralPhoto: removeFlightGeneralPhoto,
+          pendingZoneFiles: pendingFlightZoneFiles,
+          removedZoneIds: removedFlightZonePhotoIds,
+        });
+
+        localDataStore.updateSurvey(savedSurvey.id, {
+          photoUrl: syncedPhotos.photoUrl ?? '',
+          photoFileName: syncedPhotos.photoFileName ?? '',
+          zonePhotos: syncedPhotos.zonePhotos,
+        });
+
+        if (flightForm.zoneIds.length === 1 && ownerZone) {
+          if (pendingFlightGeneralFile) {
+            try {
+              const uploadedZone = await uploadZonePhoto({
+                zoneId: ownerZone.id,
+                file: pendingFlightGeneralFile,
+                zoneCode: ownerZone.code,
+                zoneName: ownerZone.name,
+                quarryId: ownerZone.quarryId,
+                clientId: ownerClient?.id,
+                clientCode: ownerClient?.code,
+                clientName: ownerClient?.name,
+              });
+              localDataStore.updateZone(ownerZone.id, {
+                photoUrl: uploadedZone.photoUrl,
+                photoFileName: uploadedZone.photoFileName,
+              });
+            } catch {
+              // Keep flight photo even if zone sync fails
+            }
+          } else if (
+            removeFlightGeneralPhoto &&
+            surveys.filter((s) => s.id !== savedSurvey!.id && surveyHasZone(s, ownerZone.id)).length === 0
+          ) {
+            await deleteZonePhotoServer(ownerZone.id);
+            localDataStore.updateZone(ownerZone.id, {
+              photoUrl: undefined,
+              photoFileName: undefined,
+            });
+          }
+        }
+      }
+
+      if (isCreating) {
+        onNotify('Vuelo Creado', `Vuelo ${flightForm.flightCode.trim()} registrado correctamente.`);
+      } else {
+        onNotify('Vuelo Actualizado', `Cambios guardados en el vuelo ${flightForm.flightCode.trim()}.`);
+      }
+
+      setPendingFlightGeneralFile(null);
+      setRemoveFlightGeneralPhoto(false);
+      setPendingFlightZoneFiles({});
+      setRemovedFlightZonePhotoIds(new Set());
+      setShowFlightModal(false);
+      await onRefreshData();
+    } catch (err: unknown) {
+      onNotify(
+        'Error al Guardar Vuelo',
+        err instanceof Error ? err.message : 'No se pudieron guardar los cambios o las fotografías del vuelo.'
+      );
+    }
   };
 
   const handleDeleteFlight = (s: Survey) => {
@@ -1315,6 +1555,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       stockpileType: 'stockpile',
       material: 'Grava caliza 12/20',
       densityTonM3: 1.68,
+      costPerTonEur: '',
       baseElevationM: 115.0,
       areaM2: 2420,
       fillVolumeM3: 15000,
@@ -1340,6 +1581,12 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       stockpileType: st.stockpileType || 'stockpile',
       material: st.material,
       densityTonM3: st.densityTonM3 || 1.68,
+      costPerTonEur:
+        typeof st.costPerTonEur === 'number' &&
+        Number.isFinite(st.costPerTonEur) &&
+        st.costPerTonEur >= 0
+          ? String(st.costPerTonEur)
+          : '',
       baseElevationM: st.baseElevationM ?? 115.0,
       areaM2: st.areaM2 ?? fallbackArea,
       fillVolumeM3: st.fillVolumeM3,
@@ -1359,6 +1606,12 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       const areaM2 = Math.max(0, Math.round(Number(stockpileForm.areaM2) || 0));
       const fill = Number(stockpileForm.fillVolumeM3) || 0;
       const cut = Number(stockpileForm.cutVolumeM3) || 0;
+      const rawCostStr = String(stockpileForm.costPerTonEur ?? '').trim().replace(',', '.');
+      const parsedCostVal = rawCostStr === '' ? NaN : Number(rawCostStr);
+      const nextCostPerTonEur =
+        rawCostStr !== '' && Number.isFinite(parsedCostVal) && parsedCostVal >= 0
+          ? Math.round(parsedCostVal * 100) / 100
+          : undefined;
 
       if (stockpileForm.id === 'new') {
         const targetSurveyId = Number(stockpileForm.surveyId);
@@ -1369,6 +1622,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
           stockpileType: stockpileForm.stockpileType,
           material: stockpileForm.material.trim(),
           densityTonM3: density,
+          costPerTonEur: nextCostPerTonEur,
           baseElevationM: baseElev,
           areaM2,
           fillVolumeM3: fill,
@@ -1421,6 +1675,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
           stockpileType: stockpileForm.stockpileType,
           material: stockpileForm.material.trim(),
           densityTonM3: density,
+          costPerTonEur: nextCostPerTonEur,
           baseElevationM: baseElev,
           areaM2,
           fillVolumeM3: fill,
@@ -1730,6 +1985,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                   <SortableTh label="Explotaciones" sortKey="quarriesCount" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} align="center" className="hidden sm:table-cell px-2 py-2.5 md:p-2.5 lg:p-3" />
                   <SortableTh label="Usuarios" sortKey="usersCount" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} align="center" className="hidden md:table-cell p-2.5 lg:p-3" />
                   <SortableTh label="Visor 3D" sortKey="viewer3dEnabled" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} align="center" className="hidden md:table-cell p-2.5 lg:p-3" />
+                  <SortableTh label="Visor Web" sortKey="webViewerEnabled" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} align="center" className="hidden md:table-cell p-2.5 lg:p-3" />
                   <SortableTh label="Aviso Prueba" sortKey="trialNoticeEnabled" sortState={tableSorts.clients} onSort={(k) => handleTableSort('clients', k)} align="center" className="hidden md:table-cell p-2.5 lg:p-3" />
                   <th className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">Acciones</th>
                 </tr>
@@ -1737,7 +1993,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
               <tbody className="divide-y divide-gray-800/60">
                 {sortedClients.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="p-8 text-center text-gray-400">
+                    <td colSpan={11} className="p-8 text-center text-gray-400">
                       No se encontraron clientes con ese criterio.
                     </td>
                   </tr>
@@ -1867,6 +2123,24 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                           >
                             <Box className="w-3.5 h-3.5" />
                             <span>{c.viewer3dEnabled ? 'Activado' : 'Inactivo'}</span>
+                          </button>
+                        </td>
+                        <td className="hidden md:table-cell p-2.5 lg:p-3 text-center">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleClientWebViewer(c)}
+                            title={
+                              c.webViewerEnabled
+                                ? 'Visor Web activado para este cliente (clic para desactivar)'
+                                : 'Visor Web desactivado para este cliente (clic para activar)'
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-xs font-semibold border inline-flex items-center gap-1.5 transition cursor-pointer ${c.webViewerEnabled
+                              ? 'bg-sky-500/20 text-sky-300 border-sky-500/40 hover:bg-sky-500/30'
+                              : 'bg-gray-800/80 text-gray-400 border-gray-700 hover:text-white'
+                              }`}
+                          >
+                            <Globe className="w-3.5 h-3.5" />
+                            <span>{c.webViewerEnabled ? 'Activado' : 'Inactivo'}</span>
                           </button>
                         </td>
                         <td className="hidden md:table-cell p-2.5 lg:p-3 text-center">
@@ -2137,12 +2411,13 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                   />
                   <SortableTh label="Vuelos" sortKey="surveysCount" sortState={tableSorts.zones} onSort={(k) => handleTableSort('zones', k)} align="center" className="hidden sm:table-cell px-2 py-2.5 md:p-2.5 lg:p-3" />
                   <th className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">Acciones</th>
+                  <th className="px-1.5 py-2.5 md:p-2.5 lg:p-3 text-center">Foto</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-800/60">
                 {sortedZones.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="p-6 text-center text-gray-400">
+                    <td colSpan={6} className="p-6 text-center text-gray-400">
                       No hay zonas que coincidan con la búsqueda.
                     </td>
                   </tr>
@@ -2152,7 +2427,23 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                     const linkedClient = linkedQuarry
                       ? clients.find((c) => c.id === linkedQuarry.clientId)
                       : null;
-                    const zSurveysCount = surveys.filter((s) => surveyHasZone(s, z.id)).length;
+                    const zSurveys = surveys.filter((s) => surveyHasZone(s, z.id));
+                    const zSurveysCount = zSurveys.length;
+                    const singleZoneFlightFallback = !z.photoUrl
+                      ? zSurveys
+                          .filter((s) => getSurveyZoneIds(s).length <= 1)
+                          .slice()
+                          .reverse()
+                          .find((s) => Boolean(s.photoUrl || s.zonePhotos?.[z.id]?.photoUrl))
+                      : undefined;
+                    const resolvedZonePhotoUrl =
+                      z.photoUrl ||
+                      singleZoneFlightFallback?.photoUrl ||
+                      singleZoneFlightFallback?.zonePhotos?.[z.id]?.photoUrl;
+                    const resolvedZonePhotoFileName =
+                      z.photoFileName ||
+                      singleZoneFlightFallback?.photoFileName ||
+                      singleZoneFlightFallback?.zonePhotos?.[z.id]?.photoFileName;
                     return (
                       <tr key={z.id} className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition">
                         <td className="hidden md:table-cell p-2.5 lg:p-3 whitespace-nowrap">
@@ -2197,6 +2488,30 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
+                        </td>
+                        <td className="px-1.5 py-2.5 md:p-2.5 lg:p-3 text-center">
+                          {resolvedZonePhotoUrl ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewZonePhoto({
+                                  ...z,
+                                  photoUrl: resolvedZonePhotoUrl,
+                                  photoFileName: resolvedZonePhotoFileName,
+                                })
+                              }
+                              className="inline-flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-lg overflow-hidden border border-gray-700 hover:border-cyan-400 transition shrink-0 cursor-pointer bg-[#0b0f17]"
+                              title={`Ver fotografía de la zona ${z.name}`}
+                            >
+                              <img
+                                src={getAuthenticatedPhotoSrc(resolvedZonePhotoUrl)}
+                                alt={`Foto ${z.name}`}
+                                className="w-full h-full object-cover"
+                              />
+                            </button>
+                          ) : (
+                            <span className="text-xs text-gray-500">—</span>
+                          )}
                         </td>
                       </tr>
                     );
@@ -2269,23 +2584,41 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                     )}
                     <SortableTh label="Acopios" sortKey="stockpilesCount" sortState={tableSorts.flights} onSort={(k) => handleTableSort('flights', k)} align="center" className="px-2 py-2.5 md:p-2.5 lg:p-3" />
                     <th className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">Acciones</th>
+                    <th className="px-1.5 py-2.5 md:p-2.5 lg:p-3 text-center">Foto</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-800/60">
                   {sortedFlights.length === 0 ? (
                     <tr>
-                      <td colSpan={showAdminFlightsZoneCol ? 6 : 5} className="p-6 text-center text-gray-400">
+                      <td colSpan={showAdminFlightsZoneCol ? 7 : 6} className="p-6 text-center text-gray-400">
                         No hay vuelos que coincidan con la búsqueda.
                       </td>
                     </tr>
                   ) : (
                     sortedFlights.map((s) => {
+                      const linkedZoneIds = getSurveyZoneIds(s);
                       const linkedZones = getSurveyZones(s, zones);
+                      const isSingleZoneFlight = linkedZoneIds.length <= 1;
                       const linkedZonesText = formatSurveyZonesLabel(s, zones);
                       const linkedQuarry = linkedZones[0]
                         ? quarries.find((item) => item.id === linkedZones[0].quarryId)
                         : null;
                       const childStockpiles = stockpiles.filter((st) => st.surveyId === s.id);
+                      const zonePhotoEntries = Object.values(s.zonePhotos || {}).filter((zp) =>
+                        Boolean(zp?.photoUrl)
+                      );
+                      const linkedZoneBasePhotos = linkedZones.filter((z) => Boolean(z.photoUrl));
+                      const rowThumbUrl =
+                        s.photoUrl ||
+                        zonePhotoEntries[0]?.photoUrl ||
+                        linkedZoneBasePhotos[0]?.photoUrl;
+                      const totalFlightPhotosCount = isSingleZoneFlight
+                        ? rowThumbUrl
+                          ? 1
+                          : 0
+                        : (s.photoUrl ? 1 : 0) +
+                          zonePhotoEntries.length +
+                          linkedZoneBasePhotos.length;
                       return (
                         <tr key={s.id} className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition">
                           <td className="hidden md:table-cell p-2.5 lg:p-3 whitespace-nowrap">
@@ -2319,14 +2652,31 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                             <td className="hidden md:table-cell p-2.5 lg:p-3">
                               <div className="flex flex-wrap gap-1">
                                 {linkedZones.length > 0 ? (
-                                  linkedZones.map((lz) => (
-                                    <span
-                                      key={lz.id}
-                                      className="px-2 py-0.5 rounded bg-[#0b0f17] border border-gray-700 text-cyan-300 text-xs font-medium"
-                                    >
-                                      {lz.name}
-                                    </span>
-                                  ))
+                                  linkedZones.map((lz) => {
+                                    const hasZonePhoto =
+                                      !isSingleZoneFlight && Boolean(s.zonePhotos?.[lz.id]?.photoUrl);
+                                    return hasZonePhoto ? (
+                                      <button
+                                        type="button"
+                                        key={lz.id}
+                                        onClick={() =>
+                                          setPreviewFlightPhotos({ flight: s, focusZoneId: lz.id })
+                                        }
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#0b0f17] hover:bg-cyan-950/60 border border-cyan-500/40 text-cyan-300 text-xs font-medium transition cursor-pointer"
+                                        title={`Ver fotografía de la zona ${lz.name}`}
+                                      >
+                                        <span>{lz.name}</span>
+                                        <Camera className="w-3 h-3 text-sky-400 shrink-0" />
+                                      </button>
+                                    ) : (
+                                      <span
+                                        key={lz.id}
+                                        className="px-2 py-0.5 rounded bg-[#0b0f17] border border-gray-700 text-cyan-300 text-xs font-medium"
+                                      >
+                                        {lz.name}
+                                      </span>
+                                    );
+                                  })
                                 ) : (
                                   <span className="text-cyan-300 font-medium">{`Zona #${s.zoneId}`}</span>
                                 )}
@@ -2354,6 +2704,16 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                           </td>
                           <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">
                             <div className="inline-flex items-center gap-1 md:gap-1.5">
+                              {s.webUrl && onOpenFlightWeb && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenFlightWeb(s)}
+                                  className="p-1.5 sm:px-2 sm:py-1 bg-cyan-600/20 hover:bg-cyan-600/35 text-cyan-300 border border-cyan-500/40 rounded text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                                  title={`Abrir enlace web del vuelo (${s.webUrl})`}
+                                >
+                                  <Globe className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Web</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => {
@@ -2388,6 +2748,29 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             </div>
+                          </td>
+                          <td className="px-1.5 py-2.5 md:p-2.5 lg:p-3 text-center">
+                            {rowThumbUrl ? (
+                              <button
+                                type="button"
+                                onClick={() => setPreviewFlightPhotos({ flight: s })}
+                                className="relative inline-flex items-center justify-center w-9 h-9 md:w-10 md:h-10 rounded-lg overflow-hidden border border-gray-700 hover:border-sky-400 transition shrink-0 cursor-pointer bg-[#0b0f17]"
+                                title={`Ver fotografías de ${s.flightCode} (${totalFlightPhotosCount})`}
+                              >
+                                <img
+                                  src={getAuthenticatedPhotoSrc(rowThumbUrl)}
+                                  alt={`Foto ${s.flightCode}`}
+                                  className="w-full h-full object-cover"
+                                />
+                                {totalFlightPhotosCount > 1 && (
+                                  <span className="absolute bottom-0 right-0 px-1 bg-black/80 text-[9px] font-mono font-bold text-sky-300 rounded-tl">
+                                    +{totalFlightPhotosCount - 1}
+                                  </span>
+                                )}
+                              </button>
+                            ) : (
+                              <span className="text-xs text-gray-500">—</span>
+                            )}
                           </td>
                         </tr>
                       );
@@ -2469,7 +2852,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
             </div>
 
             {(() => {
-              const adminTableColCount = 11;
+              const adminTableColCount = 13;
 
               interface AdminZoneGroup {
                 key: string;
@@ -2478,6 +2861,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                 codeLabel: string;
                 quarryLabel: string;
                 sortKey: string;
+                zones: Zone[];
                 items: typeof sortedStockpiles;
               }
 
@@ -2517,6 +2901,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                     sortKey: hasZone
                       ? sortedLinked.map((z) => `${z.code} ${z.name}`).join(' ')
                       : 'zzzz-unassigned',
+                    zones: sortedLinked,
                     items: [],
                   };
                   groupsMap.set(key, grp);
@@ -2540,10 +2925,29 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
               const totalNet = totalFill - totalCut;
               const totalTon =
                 Math.round(sortedStockpiles.reduce((acc, st) => acc + st.tonnageEst, 0) * 10) / 10;
+              const hasAnyCost = sortedStockpiles.some(
+                (st) =>
+                  typeof st.costPerTonEur === 'number' &&
+                  Number.isFinite(st.costPerTonEur) &&
+                  st.costPerTonEur >= 0
+              );
+              const totalCostEur =
+                Math.round(
+                  sortedStockpiles.reduce((acc, st) => {
+                    if (
+                      typeof st.costPerTonEur === 'number' &&
+                      Number.isFinite(st.costPerTonEur) &&
+                      st.costPerTonEur >= 0
+                    ) {
+                      return acc + Math.abs(st.tonnageEst || 0) * st.costPerTonEur;
+                    }
+                    return acc;
+                  }, 0) * 100
+                ) / 100;
 
               return (
             <div className="overflow-x-auto -mx-1 px-1">
-              <table className="w-full md:min-w-[920px] text-left text-xs md:text-sm border-collapse">
+              <table className="w-full md:min-w-[1060px] text-left text-xs md:text-sm border-collapse">
                 <thead>
                   <tr className="bg-[#253657] border-y border-slate-500/70 border-b-2 border-b-blue-400/70 text-white uppercase font-bold tracking-wider text-[11px] md:text-xs">
                     <SortableTh label="Código" sortKey="code" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} className="hidden md:table-cell p-2.5 md:p-3" />
@@ -2555,8 +2959,10 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                     <SortableTh label="Relleno" sortKey="fill" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} align="right" className="hidden md:table-cell p-2.5 md:p-3 text-emerald-400" />
                     <SortableTh label="Desmonte" sortKey="cut" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} align="right" className="hidden md:table-cell p-2.5 md:p-3 text-red-400" />
                     <SortableTh label="Neto / Ton." sortKey="net" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} align="right" className="p-2 md:p-3" />
-                    <th className="hidden md:table-cell p-2.5 md:p-3 text-center">Foto</th>
+                    <SortableTh label="Coste / t" sortKey="costPerTon" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} align="right" className="hidden md:table-cell p-2.5 md:p-3 text-amber-200" />
+                    <SortableTh label="Coste Total" sortKey="totalCost" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} align="right" className="hidden md:table-cell p-2.5 md:p-3 text-emerald-300" />
                     <th className="p-2 md:p-3 text-right">Acciones</th>
+                    <th className="hidden md:table-cell p-2.5 md:p-3 text-center">Foto</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-800/60">
@@ -2573,6 +2979,59 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                       const gNet = gFill - gCut;
                       const gTon =
                         Math.round(group.items.reduce((acc, st) => acc + st.tonnageEst, 0) * 10) / 10;
+                      const gHasCost = group.items.some(
+                        (st) =>
+                          typeof st.costPerTonEur === 'number' &&
+                          Number.isFinite(st.costPerTonEur) &&
+                          st.costPerTonEur >= 0
+                      );
+                      const gTotalCost =
+                        Math.round(
+                          group.items.reduce((acc, st) => {
+                            if (
+                              typeof st.costPerTonEur === 'number' &&
+                              Number.isFinite(st.costPerTonEur) &&
+                              st.costPerTonEur >= 0
+                            ) {
+                              return acc + Math.abs(st.tonnageEst || 0) * st.costPerTonEur;
+                            }
+                            return acc;
+                          }, 0) * 100
+                        ) / 100;
+                      const groupZonesWithPhoto = group.zones.filter((z) => Boolean(z.photoUrl));
+                      const isSingleZoneGroup =
+                        group.zones.length <= 1 &&
+                        group.items.every((item) => {
+                          const s = surveys.find((sv) => sv.id === item.surveyId);
+                          return !s || getSurveyZoneIds(s).length <= 1;
+                        });
+                      const firstGroupFlightThumb = (() => {
+                        for (const item of group.items) {
+                          const s = surveys.find((sv) => sv.id === item.surveyId);
+                          if (!s) continue;
+                          const matchedZonePhoto = group.zones
+                            .map((z) => ({
+                              zoneId: z.id,
+                              url: s.zonePhotos?.[z.id]?.photoUrl,
+                            }))
+                            .find((entry) => Boolean(entry.url));
+                          if (matchedZonePhoto?.url) {
+                            return {
+                              survey: s,
+                              url: matchedZonePhoto.url,
+                              focusZoneId: matchedZonePhoto.zoneId,
+                            };
+                          }
+                          if (s.photoUrl) {
+                            return {
+                              survey: s,
+                              url: s.photoUrl,
+                              focusZoneId: undefined,
+                            };
+                          }
+                        }
+                        return null;
+                      })();
 
                       return (
                         <React.Fragment key={`admin-st-zone-${group.key}`}>
@@ -2607,7 +3066,43 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                                     <span className="text-gray-500" aria-hidden="true">·</span>
                                     <span className="text-cyan-300 font-semibold">
                                       {formatEsNumber(gNet)} m³ ({formatEsNumber(gTon, 1)} t)
+                                      {gHasCost ? ` · ${formatEsNumber(gTotalCost, 2)} €` : ''}
                                     </span>
+                                    {!(isSingleZoneGroup && firstGroupFlightThumb) &&
+                                      groupZonesWithPhoto.map((gz) => (
+                                        <button
+                                          key={`admin-grp-zone-thumb-${gz.id}`}
+                                          type="button"
+                                          onClick={() => setPreviewZonePhoto(gz)}
+                                          className="w-7 h-7 rounded-md overflow-hidden border border-cyan-500/40 hover:border-cyan-300 transition shrink-0 cursor-pointer bg-[#0b0f17]"
+                                          title={`Ver fotografía de la zona ${gz.name}`}
+                                        >
+                                          <img
+                                            src={getAuthenticatedPhotoSrc(gz.photoUrl!)}
+                                            alt={`Foto zona ${gz.name}`}
+                                            className="w-full h-full object-cover"
+                                          />
+                                        </button>
+                                      ))}
+                                    {firstGroupFlightThumb && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPreviewFlightPhotos({
+                                            flight: firstGroupFlightThumb.survey,
+                                            focusZoneId: firstGroupFlightThumb.focusZoneId ?? null,
+                                          })
+                                        }
+                                        className="w-7 h-7 rounded-md overflow-hidden border border-sky-500/40 hover:border-sky-300 transition shrink-0 cursor-pointer bg-[#0b0f17]"
+                                        title={`Ver fotografía del vuelo ${firstGroupFlightThumb.survey.flightCode}`}
+                                      >
+                                        <img
+                                          src={getAuthenticatedPhotoSrc(firstGroupFlightThumb.url)}
+                                          alt={`Foto vuelo ${firstGroupFlightThumb.survey.flightCode}`}
+                                          className="w-full h-full object-cover"
+                                        />
+                                      </button>
+                                    )}
                                   </div>
                                 </div>
                               </td>
@@ -2688,8 +3183,87 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                                 <td className="p-2 md:p-3 text-right font-mono whitespace-nowrap">
                                   <div className="text-blue-400 font-bold">{formatEsNumber(st.netVolumeM3)} m³</div>
                                   <div className="text-[11px] md:text-xs text-cyan-300">{formatEsNumber(st.tonnageEst)} t</div>
+                                  {typeof st.costPerTonEur === 'number' &&
+                                    Number.isFinite(st.costPerTonEur) &&
+                                    st.costPerTonEur >= 0 && (
+                                      <div className="md:hidden text-[10px] text-emerald-300 font-semibold">
+                                        {formatEsNumber(
+                                          Math.round(Math.abs(st.tonnageEst || 0) * st.costPerTonEur * 100) /
+                                            100,
+                                          2
+                                        )}{' '}
+                                        € ({formatEsNumber(st.costPerTonEur, 2)} €/t)
+                                      </div>
+                                    )}
                                   <div className="hidden md:block text-xs text-purple-300">
                                     {formatEsNumber(st.areaM2 ?? Math.round(Math.max(Math.abs(st.fillVolumeM3), Math.abs(st.cutVolumeM3)) / 6.2))} m²
+                                  </div>
+                                </td>
+                                <td className="hidden md:table-cell p-2.5 md:p-3 text-right font-mono whitespace-nowrap tabular-nums">
+                                  {typeof st.costPerTonEur === 'number' &&
+                                  Number.isFinite(st.costPerTonEur) &&
+                                  st.costPerTonEur >= 0 ? (
+                                    <span className="text-amber-200 font-semibold">
+                                      {formatEsNumber(st.costPerTonEur, 2)} €/t
+                                    </span>
+                                  ) : (
+                                    <span className="text-gray-500">—</span>
+                                  )}
+                                </td>
+                                <td className="hidden md:table-cell p-2.5 md:p-3 text-right font-mono whitespace-nowrap tabular-nums">
+                                  {typeof st.costPerTonEur === 'number' &&
+                                  Number.isFinite(st.costPerTonEur) &&
+                                  st.costPerTonEur >= 0 ? (
+                                    <span className="text-emerald-300 font-bold">
+                                      {formatEsNumber(
+                                        Math.round(Math.abs(st.tonnageEst || 0) * st.costPerTonEur * 100) /
+                                          100,
+                                        2
+                                      )}{' '}
+                                      €
+                                    </span>
+                                  ) : (
+                                    <span className="text-gray-500">—</span>
+                                  )}
+                                </td>
+                                <td className="p-2 md:p-3 text-right">
+                                  <div className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const firstZone = linkedZones[0];
+                                        const linkedQ = firstZone
+                                          ? quarries.find((item) => item.id === firstZone.quarryId)
+                                          : undefined;
+                                        setCopyStockpilesModal({
+                                          open: true,
+                                          clientId: linkedQ?.clientId ?? effectiveHeaderClient?.id,
+                                          zoneId: firstZone?.id,
+                                          sourceSurveyId: st.surveyId,
+                                          stockpileId: st.id,
+                                        });
+                                      }}
+                                      className="px-2 py-1 bg-cyan-600/15 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 rounded text-xs md:text-[13px] transition cursor-pointer"
+                                      title="Copiar este acopio a otro vuelo de la misma zona y cliente (sin desmonte ni terraplén)"
+                                    >
+                                      <Copy className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditStockpile(st)}
+                                      className="px-2 md:px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-indigo-300 border border-gray-700 rounded text-xs md:text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                                      title="Editar acopio"
+                                    >
+                                      <Edit className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Editar</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteStockpile(st)}
+                                      className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-xs md:text-[13px] transition cursor-pointer"
+                                      title="Eliminar Acopio"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
                                   </div>
                                 </td>
                                 <td className="hidden md:table-cell p-2.5 md:p-3 text-center">
@@ -2741,46 +3315,6 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                                     </label>
                                   </div>
                                 </td>
-                                <td className="p-2 md:p-3 text-right">
-                                  <div className="inline-flex items-center gap-1">
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        const firstZone = linkedZones[0];
-                                        const linkedQ = firstZone
-                                          ? quarries.find((item) => item.id === firstZone.quarryId)
-                                          : undefined;
-                                        setCopyStockpilesModal({
-                                          open: true,
-                                          clientId: linkedQ?.clientId ?? effectiveHeaderClient?.id,
-                                          zoneId: firstZone?.id,
-                                          sourceSurveyId: st.surveyId,
-                                          stockpileId: st.id,
-                                        });
-                                      }}
-                                      className="px-2 py-1 bg-cyan-600/15 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 rounded text-xs md:text-[13px] transition cursor-pointer"
-                                      title="Copiar este acopio a otro vuelo de la misma zona y cliente (sin desmonte ni terraplén)"
-                                    >
-                                      <Copy className="w-3.5 h-3.5" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => openEditStockpile(st)}
-                                      className="px-2 md:px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-indigo-300 border border-gray-700 rounded text-xs md:text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
-                                      title="Editar acopio"
-                                    >
-                                      <Edit className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Editar</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDeleteStockpile(st)}
-                                      className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-xs md:text-[13px] transition cursor-pointer"
-                                      title="Eliminar Acopio"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-                                </td>
                               </tr>
                             );
                           })}
@@ -2801,9 +3335,20 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                               <td className="p-2 md:px-3 md:py-2 text-right font-mono text-xs whitespace-nowrap">
                                 <div className="text-blue-400">{formatEsNumber(gNet)} m³</div>
                                 <div className="text-[11px] text-cyan-300">{formatEsNumber(gTon, 1)} t</div>
+                                {gHasCost && (
+                                  <div className="md:hidden text-[10px] text-emerald-300 font-semibold">
+                                    {formatEsNumber(gTotalCost, 2)} €
+                                  </div>
+                                )}
                               </td>
-                              <td className="hidden md:table-cell" />
+                              <td className="hidden md:table-cell p-2 md:px-3 md:py-2 text-right font-mono text-xs text-gray-500">
+                                —
+                              </td>
+                              <td className="hidden md:table-cell p-2 md:px-3 md:py-2 text-right font-mono text-xs text-emerald-300 font-semibold whitespace-nowrap tabular-nums">
+                                {gHasCost ? `${formatEsNumber(gTotalCost, 2)} €` : '—'}
+                              </td>
                               <td />
+                              <td className="hidden md:table-cell" />
                             </tr>
                           )}
                         </React.Fragment>
@@ -2828,9 +3373,20 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                       <td className="p-2 md:p-3 text-right font-mono text-xs md:text-sm whitespace-nowrap">
                         <div className="text-blue-400">{formatEsNumber(totalNet)} m³</div>
                         <div className="text-[11px] md:text-xs text-cyan-300">{formatEsNumber(totalTon, 1)} t</div>
+                        {hasAnyCost && (
+                          <div className="md:hidden text-[11px] text-emerald-300 font-semibold">
+                            {formatEsNumber(totalCostEur, 2)} €
+                          </div>
+                        )}
                       </td>
-                      <td className="hidden md:table-cell" />
+                      <td className="hidden md:table-cell p-2 md:p-3 text-right font-mono text-xs md:text-sm text-gray-500">
+                        —
+                      </td>
+                      <td className="hidden md:table-cell p-2 md:p-3 text-right font-mono text-xs md:text-sm text-emerald-300 whitespace-nowrap tabular-nums">
+                        {hasAnyCost ? `${formatEsNumber(totalCostEur, 2)} €` : '—'}
+                      </td>
                       <td />
+                      <td className="hidden md:table-cell" />
                     </tr>
                   </tfoot>
                 )}
@@ -3012,6 +3568,27 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                       className="rounded border-gray-700 bg-[#111827] text-cyan-500 w-4 h-4"
                     />
                     <span>{clientForm.viewer3dEnabled ? 'Activado' : 'Desactivado'}</span>
+                  </label>
+                </div>
+                <div className="sm:col-span-2 bg-[#0b0f17]/80 border border-sky-500/30 rounded-xl p-3 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold text-sky-300 flex items-center gap-1.5">
+                      <Globe className="w-3.5 h-3.5" /> Acceso a Visor Web de Vuelos
+                    </div>
+                    <div className="text-[11px] text-gray-400 mt-0.5">
+                      Permite que los usuarios de este cliente accedan a la pestaña Visor Web y abran las páginas web asociadas a cada vuelo.
+                    </div>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-white cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={clientForm.webViewerEnabled}
+                      onChange={(e) =>
+                        setClientForm({ ...clientForm, webViewerEnabled: e.target.checked })
+                      }
+                      className="rounded border-gray-700 bg-[#111827] text-sky-500 w-4 h-4"
+                    />
+                    <span>{clientForm.webViewerEnabled ? 'Activado' : 'Desactivado'}</span>
                   </label>
                 </div>
                 <div className="sm:col-span-2 bg-[#0b0f17]/80 border border-amber-500/30 rounded-xl p-3 flex items-center justify-between gap-3">
@@ -3356,7 +3933,11 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
               </h3>
               <button
                 type="button"
-                onClick={() => setShowZoneModal(false)}
+                onClick={() => {
+                  setPendingZonePhotoFile(null);
+                  setRemoveZonePhoto(false);
+                  setShowZoneModal(false);
+                }}
                 className="text-gray-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -3415,10 +3996,30 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                 </select>
               </div>
 
+              <ZonePhotoFormSection
+                photoUrl={zoneExistingPhotoUrl}
+                photoFileName={zoneExistingPhotoFileName}
+                pendingFile={pendingZonePhotoFile}
+                removePhoto={removeZonePhoto}
+                onChangeFile={(file) => {
+                  setPendingZonePhotoFile(file);
+                  setRemoveZonePhoto(false);
+                }}
+                onRemovePhoto={() => {
+                  setPendingZonePhotoFile(null);
+                  setRemoveZonePhoto(true);
+                }}
+                onError={(title, message) => onNotify(title, message)}
+              />
+
               <div className="pt-3 flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowZoneModal(false)}
+                  onClick={() => {
+                    setPendingZonePhotoFile(null);
+                    setRemoveZonePhoto(false);
+                    setShowZoneModal(false);
+                  }}
                   className="px-4 py-2 bg-gray-800 text-gray-300 rounded-lg cursor-pointer"
                 >
                   Cancelar
@@ -3446,7 +4047,13 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
               </h3>
               <button
                 type="button"
-                onClick={() => setShowFlightModal(false)}
+                onClick={() => {
+                  setPendingFlightGeneralFile(null);
+                  setRemoveFlightGeneralPhoto(false);
+                  setPendingFlightZoneFiles({});
+                  setRemovedFlightZonePhotoIds(new Set());
+                  setShowFlightModal(false);
+                }}
                 className="text-gray-400 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -3525,6 +4132,56 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                 </div>
               </div>
 
+              <div>
+                <label className="block text-gray-300 font-medium mb-1">Enlace Web del Vuelo (URL opcional):</label>
+                <input
+                  type="text"
+                  value={flightForm.webUrl}
+                  onChange={(e) => setFlightForm({ ...flightForm, webUrl: e.target.value })}
+                  placeholder="https://ejemplo.com/visor-vuelo"
+                  className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-cyan-300 font-mono"
+                />
+              </div>
+
+              <FlightPhotosFormSection
+                selectedZoneIds={flightForm.zoneIds}
+                zones={zones}
+                generalPhotoUrl={flightExistingPhotoUrl}
+                generalPhotoFileName={flightExistingPhotoFileName}
+                pendingGeneralFile={pendingFlightGeneralFile}
+                removeGeneralPhoto={removeFlightGeneralPhoto}
+                onChangeGeneralFile={(file) => {
+                  setPendingFlightGeneralFile(file);
+                  if (file) setRemoveFlightGeneralPhoto(false);
+                }}
+                onRemoveGeneralPhoto={() => {
+                  setPendingFlightGeneralFile(null);
+                  setRemoveFlightGeneralPhoto(true);
+                }}
+                zonePhotos={flightExistingZonePhotos}
+                pendingZoneFiles={pendingFlightZoneFiles}
+                removedZoneIds={removedFlightZonePhotoIds}
+                onChangeZoneFile={(zId, file) => {
+                  setPendingFlightZoneFiles((prev) => ({ ...prev, [zId]: file }));
+                  if (file) {
+                    setRemovedFlightZonePhotoIds((prev) => {
+                      const next = new Set(prev);
+                      next.delete(zId);
+                      return next;
+                    });
+                  }
+                }}
+                onRemoveZonePhoto={(zId) => {
+                  setPendingFlightZoneFiles((prev) => {
+                    const next = { ...prev };
+                    delete next[zId];
+                    return next;
+                  });
+                  setRemovedFlightZonePhotoIds((prev) => new Set(prev).add(zId));
+                }}
+                onError={(title, message) => onNotify(title, message)}
+              />
+
               {flightForm.id !== 'new' && (() => {
                 const editingFlightId = parseInt(flightForm.id, 10);
                 const childCount = stockpiles.filter((st) => st.surveyId === editingFlightId).length;
@@ -3536,7 +4193,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                         Este vuelo agrupa <strong>{childCount} acopios</strong>. Edita cada acopio individualmente en la pestaña Acopios para modificar su cubicación.
                       </div>
                     )}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-gray-300 font-medium mb-1">Relleno (+m³):</label>
                         <input
@@ -3565,20 +4222,6 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                           className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-red-400 font-mono disabled:opacity-60"
                         />
                       </div>
-                      <div>
-                        <label className="block text-gray-300 font-medium mb-1">GSD (cm/px):</label>
-                        <input
-                          type="number"
-                          step="0.1"
-                          min="0.1"
-                          required
-                          value={flightForm.groundResolutionCm}
-                          onChange={(e) =>
-                            setFlightForm({ ...flightForm, groundResolutionCm: parseFloat(e.target.value) || 1.8 })
-                          }
-                          className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-blue-300 font-mono"
-                        />
-                      </div>
                     </div>
                   </>
                 );
@@ -3587,7 +4230,13 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
               <div className="pt-3 flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowFlightModal(false)}
+                  onClick={() => {
+                    setPendingFlightGeneralFile(null);
+                    setRemoveFlightGeneralPhoto(false);
+                    setPendingFlightZoneFiles({});
+                    setRemovedFlightZonePhotoIds(new Set());
+                    setShowFlightModal(false);
+                  }}
                   className="px-4 py-2 bg-gray-800 text-gray-300 rounded-lg cursor-pointer"
                 >
                   Cancelar
@@ -3714,7 +4363,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                 </div>
               </div>
 
-              <div className="bg-[#0b0f17]/80 border border-gray-800 rounded-xl p-3">
+              <div className="bg-[#0b0f17]/80 border border-gray-800 rounded-xl p-3 space-y-2.5">
                 <MaterialDensitySelector
                   density={stockpileForm.densityTonM3}
                   materialName={stockpileForm.material}
@@ -3733,6 +4382,56 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                     }))
                   }
                 />
+                {(() => {
+                  const previewNet = (Number(stockpileForm.fillVolumeM3) || 0) - (Number(stockpileForm.cutVolumeM3) || 0);
+                  const previewDensity = Math.max(0.1, Number(stockpileForm.densityTonM3) || 1.68);
+                  const previewTons = Math.round(Math.abs(previewNet) * previewDensity * 10) / 10;
+                  const rawCost = String(stockpileForm.costPerTonEur ?? '').trim().replace(',', '.');
+                  const parsedCost = rawCost === '' ? NaN : Number(rawCost);
+                  const hasValidCost = rawCost !== '' && Number.isFinite(parsedCost) && parsedCost >= 0;
+                  const previewTotalCost = hasValidCost
+                    ? Math.round(previewTons * parsedCost * 100) / 100
+                    : null;
+
+                  return (
+                    <div className="pt-2 border-t border-gray-800/80 space-y-1.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <label htmlFor="admin-stockpile-cost-per-ton" className="text-emerald-300 font-semibold text-xs sm:text-sm">
+                          Coste del Material (€/t) <span className="text-gray-400 font-normal text-[11px]">(opcional)</span>:
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            id="admin-stockpile-cost-per-ton"
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={stockpileForm.costPerTonEur}
+                            onChange={(e) =>
+                              setStockpileForm({ ...stockpileForm, costPerTonEur: e.target.value })
+                            }
+                            placeholder="Opcional"
+                            className="w-28 bg-[#111827] border border-emerald-500/40 rounded-lg px-2.5 py-1 text-right text-emerald-300 font-mono font-bold outline-none focus:border-emerald-400 placeholder:text-gray-500 placeholder:font-normal"
+                          />
+                          <span className="text-xs font-mono text-gray-400">€/t</span>
+                        </div>
+                      </div>
+                      {previewTotalCost !== null ? (
+                        <div className="flex items-center justify-between text-[11px] bg-emerald-950/35 border border-emerald-500/30 rounded-lg px-2.5 py-1.5">
+                          <span className="text-gray-300">
+                            Coste total estimado ({formatEsNumber(previewTons, 1)} t × {formatEsNumber(parsedCost, 2)} €/t):
+                          </span>
+                          <span className="font-mono font-bold text-emerald-300">
+                            {formatEsNumber(previewTotalCost, 2)} €
+                          </span>
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-gray-500">
+                          Si se deja vacío, el coste no aparecerá en los informes PDF.
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -3917,53 +4616,11 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       )}
 
       {/* MODAL VISTA PREVIA AMPLIADA DE FOTO DE ACOPIO */}
-      {previewStockpilePhoto && previewStockpilePhoto.photoUrl && (
-        <div
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6"
-          onClick={() => setPreviewStockpilePhoto(null)}
-        >
-          <div
-            className="glass-panel w-full max-w-3xl p-4 sm:p-5 rounded-2xl border border-gray-700 shadow-2xl space-y-3"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-3 border-b border-gray-800 pb-3">
-              <div className="min-w-0">
-                <h3 className="font-bold text-white text-sm sm:text-base truncate flex items-center gap-2">
-                  <Camera className="w-4 h-4 text-cyan-400 shrink-0" />
-                  {previewStockpilePhoto.name} ({previewStockpilePhoto.code})
-                </h3>
-                <p className="text-xs text-gray-400 truncate">
-                  {previewStockpilePhoto.material}
-                  {previewStockpilePhoto.photoFileName ? ` · ${previewStockpilePhoto.photoFileName}` : ''}
-                </p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => handleDownloadStockpilePhoto(previewStockpilePhoto)}
-                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
-                >
-                  <Download className="w-4 h-4" /> Descargar Foto
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewStockpilePhoto(null)}
-                  className="p-1.5 text-gray-400 hover:text-white rounded-lg hover:bg-gray-800 transition cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
-            <div className="bg-[#0b0f17] rounded-xl border border-gray-800 p-2 flex items-center justify-center max-h-[75vh] overflow-hidden">
-              <img
-                src={getAuthenticatedPhotoSrc(previewStockpilePhoto.photoUrl)}
-                alt={`Fotografía de ${previewStockpilePhoto.name}`}
-                className="max-h-[70vh] w-auto object-contain rounded-lg"
-              />
-            </div>
-          </div>
-        </div>
-      )}
+      <StockpilePhotoModal
+        stockpile={previewStockpilePhoto}
+        onClose={() => setPreviewStockpilePhoto(null)}
+        onDownload={handleDownloadStockpilePhoto}
+      />
       <ConfirmDialog
         open={confirmDialog.open}
         title={confirmDialog.title}
@@ -4013,6 +4670,29 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
             `Se copiaron ${copied.length} ${copied.length === 1 ? 'acopio' : 'acopios'} de ${sourceSurvey.flightCode} a ${targetSurvey.flightCode} (${zone.name}) con desmonte y terraplén a 0 m³.`
           );
         }}
+      />
+
+      <FlightPhotosModal
+        flight={previewFlightPhotos?.flight ?? null}
+        zones={zones}
+        initialFocusZoneId={previewFlightPhotos?.focusZoneId ?? null}
+        isAdmin={isAdmin}
+        onClose={() => setPreviewFlightPhotos(null)}
+        onEditFlight={(fl) => openEditFlight(fl)}
+        onNotify={(title, message) => onNotify(title, message)}
+      />
+
+      <ZonePhotoModal
+        zone={previewZonePhoto}
+        quarry={
+          previewZonePhoto
+            ? quarries.find((q) => q.id === previewZonePhoto.quarryId) ?? null
+            : null
+        }
+        isAdmin={isAdmin}
+        onClose={() => setPreviewZonePhoto(null)}
+        onEditZone={(zn) => openEditZone(zn)}
+        onNotify={(title, message) => onNotify(title, message)}
       />
     </section>
   );

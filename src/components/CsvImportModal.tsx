@@ -445,7 +445,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                 <Info className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
                 <span>
                   {mode === 'flights'
-                    ? 'Columnas Vuelos: codigo_cliente; codigo_zona; codigo_vuelo; mision; fecha_levantamiento; estado; gsd_cm_px; dron_modelo; operador'
+                    ? 'Columnas Vuelos: codigo_cliente; codigo_zona; codigo_vuelo; mision; fecha_levantamiento; dron_modelo; operador'
                     : 'Columnas Acopios: codigo_cliente; codigo_vuelo; codigo_acopio; acopio; tipo; material; densidad_t_m3; cota_base_m; superficie_m2; relleno_m3; desmonte_m3; observaciones'}
                 </span>
               </div>
@@ -545,7 +545,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                       <SortableTh label="Código Vuelo" sortKey="flightCode" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="hidden sm:table-cell p-2 md:p-2.5" />
                       <SortableTh label="Misión" sortKey="missionName" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="p-2 md:p-2.5" />
                       <SortableTh label="Fecha" sortKey="surveyDate" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="hidden sm:table-cell p-2 md:p-2.5" />
-                      <SortableTh label="GSD / Detalle" sortKey="status" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="hidden md:table-cell p-2.5" />
+                      <SortableTh label="Dron / Detalle" sortKey="status" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="hidden md:table-cell p-2.5" />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-800/60">
@@ -603,7 +603,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                               <span className="text-red-300">{row.error}</span>
                             ) : (
                               <span className="text-gray-300 font-mono">
-                                GSD {row.groundResolutionCm}cm · {row.droneModel}
+                                {row.droneModel}
                               </span>
                             )}
                           </td>
