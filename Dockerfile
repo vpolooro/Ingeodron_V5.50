@@ -13,6 +13,8 @@ FROM node:22-bookworm-slim AS builder
 
 WORKDIR /app
 
+ENV NODE_OPTIONS=--max-old-space-size=2048
+
 # Copiar manifiestos para aprovechar la caché de capas de Docker
 COPY package.json package-lock.json* .npmrc* ./
 
@@ -21,7 +23,8 @@ RUN npm install --include=dev --legacy-peer-deps --no-audit --no-fund
 
 # Copiar el código fuente y compilar frontend (dist/) + servidor (dist-server/)
 COPY . .
-RUN NODE_ENV=production npm run build \
+RUN mkdir -p public \
+ && NODE_ENV=production npm run build \
  && npm run build:server
 
 # ------------------------------------------------------------------------------
@@ -36,7 +39,7 @@ ENV PORT=3000
 ENV FILES_ROOT_DIR=/app/storage
 ENV NODE_OPTIONS=--max-old-space-size=1536
 
-# Instalar únicamente dependencias de producción limpias (sin tsx ni devDependencies)
+# Instalar únicamente dependencias de producción limpias
 COPY package.json package-lock.json* .npmrc* ./
 RUN npm install --omit=dev --legacy-peer-deps --no-audit --no-fund \
  && npm cache clean --force
@@ -45,6 +48,7 @@ RUN npm install --omit=dev --legacy-peer-deps --no-audit --no-fund \
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/dist-server ./dist-server
 COPY --from=builder /app/public ./public
+COPY --from=builder /app/scripts ./scripts
 
 # Directorio persistente para archivos de clientes, logos, vuelos, usuarios y entregables
 RUN mkdir -p /app/storage
@@ -52,6 +56,6 @@ RUN mkdir -p /app/storage
 EXPOSE 3000
 
 HEALTHCHECK --interval=15s --timeout=5s --retries=10 --start-period=30s \
-  CMD node -e "fetch('http://127.0.0.1:3000/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
 CMD ["node", "dist-server/server.mjs"]

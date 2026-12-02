@@ -1,19 +1,18 @@
 # ==============================================================================
 # DOCKER COMPOSE — PORTAL INGEODRON v5.52
-# Instalación y compilación directa desde GitHub usando Dockerfile
-# Repositorio: https://github.com/vpolooro/Ingeodron_V5.50.git
+# Repositorio GitHub: https://github.com/vpolooro/Ingeodron_V5.50.git
 # ==============================================================================
-# Instalar y arrancar desde GitHub (repositorio público):
+# 1) Instalación recomendada (clonando el repositorio o desde Portainer/Dockge):
+#   git clone https://github.com/vpolooro/Ingeodron_V5.50.git
+#   cd Ingeodron_V5.50
 #   docker compose up -d --build
 #
-# Actualizar a la última versión de GitHub (forzar recompilación):
-#   docker compose build --no-cache && docker compose up -d
+# 2) Actualizar a la última versión desde GitHub:
+#   git pull
+#   docker compose build --pull --no-cache && docker compose up -d --force-recreate
 #
-# Compilar usando los archivos locales en lugar de GitHub:
-#   GIT_BUILD_CONTEXT=. docker compose up -d --build
-#
-# Si el repositorio es privado, define GIT_BUILD_CONTEXT con tu token:
-#   GIT_BUILD_CONTEXT="https://<GITHUB_TOKEN>@github.com/vpolooro/Ingeodron_V5.50.git#main" docker compose up -d --build
+# 3) Compilar directamente desde GitHub sin clonar el repositorio completo:
+#   GIT_BUILD_CONTEXT=https://github.com/vpolooro/Ingeodron_V5.50.git#main docker compose up -d --build
 #
 # Almacenamiento persistente en el host:
 #   ./storage/<Cliente>/<CodigoVuelo>-<NombreVuelo>/
@@ -21,7 +20,7 @@
 
 services:
   ingeodron-portal:
-    build: ${GIT_BUILD_CONTEXT:-https://github.com/vpolooro/Ingeodron_V5.50.git#main}
+    build: ${GIT_BUILD_CONTEXT:-.}
     container_name: ingeodron-portal
     restart: unless-stopped
     ports:
@@ -38,7 +37,7 @@ services:
     networks:
       - ingeodron-network
     healthcheck:
-      test: [ "CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" ]
+      test: [ "CMD", "node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" ]
       interval: 15s
       timeout: 5s
       retries: 10
