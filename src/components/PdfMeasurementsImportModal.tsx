@@ -27,6 +27,7 @@ import {
 import { localDataStore } from '../utils/localDataStore.ts';
 import { formatDateEu } from '../utils/dateUtils.ts';
 import { formatEsNumber } from '../utils/numberFormat.ts';
+import { formatSurveyZonesLabel, surveyIntersectsZones } from '../utils/surveyZones.ts';
 
 interface PdfMeasurementsImportModalProps {
   open: boolean;
@@ -149,7 +150,7 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
     const firstClientWithSurveys = clients.find((c) => {
       const qIds = new Set(quarries.filter((q) => q.clientId === c.id).map((q) => q.id));
       const zIds = new Set(zones.filter((z) => qIds.has(z.quarryId)).map((z) => z.id));
-      return surveys.some((s) => zIds.has(s.zoneId));
+      return surveys.some((s) => surveyIntersectsZones(s, zIds));
     });
 
     const initialClient = defaultClientId || firstClientWithSurveys?.id || clients[0]?.id || 0;
@@ -171,7 +172,7 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
       quarries.filter((q) => !selectedClientId || q.clientId === selectedClientId).map((q) => q.id)
     );
     const zIds = new Set(zones.filter((z) => qIds.has(z.quarryId)).map((z) => z.id));
-    return surveys.filter((s) => zIds.has(s.zoneId));
+    return surveys.filter((s) => surveyIntersectsZones(s, zIds));
   }, [selectedClientId, quarries, zones, surveys]);
 
   useEffect(() => {
@@ -518,10 +519,10 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
                   <option value={0}>Sin vuelos disponibles para este cliente</option>
                 ) : (
                   scopedSurveys.map((s) => {
-                    const zone = zones.find((z) => z.id === s.zoneId);
+                    const zonesLabel = formatSurveyZonesLabel(s, zones);
                     return (
                       <option key={s.id} value={s.id}>
-                        {s.flightCode} ({formatDateEu(s.surveyDate)}){zone ? ` • ${zone.name}` : ''}
+                        {s.flightCode} ({formatDateEu(s.surveyDate)}){zonesLabel ? ` • ${zonesLabel}` : ''}
                       </option>
                     );
                   })

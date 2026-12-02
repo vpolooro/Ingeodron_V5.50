@@ -1,6 +1,7 @@
 import { Client, Quarry, Zone, Survey, Stockpile, SurveyStatus } from '../types.ts';
 import { localDataStore } from './localDataStore.ts';
 import { formatDateEu } from './dateUtils.ts';
+import { surveyIntersectsZones } from './surveyZones.ts';
 
 export type CsvImportMode = 'flights' | 'stockpiles';
 
@@ -8,6 +9,7 @@ export interface ParsedFlightPreviewRow {
   rowNumber: number;
   client: Client | null;
   zone: Zone | null;
+  zones: Zone[];
   existingSurvey: Survey | null;
   action: 'create' | 'update' | 'error';
   error?: string;
@@ -272,6 +274,7 @@ export function previewFlightsCsvImport(
         rowNumber,
         client,
         zone: null,
+        zones: [],
         existingSurvey: null,
         action: 'error',
         error: 'Falta el "codigo_vuelo" en esta fila.',
@@ -291,6 +294,7 @@ export function previewFlightsCsvImport(
         rowNumber,
         client: null,
         zone: null,
+        zones: [],
         existingSurvey: null,
         action: 'error',
         error:
@@ -310,30 +314,50 @@ export function previewFlightsCsvImport(
 
     const clientQuarryIds = new Set(quarries.filter((q) => q.clientId === client.id).map((q) => q.id));
     const clientZones = zones.filter((z) => clientQuarryIds.has(z.quarryId));
-    const zoneRefRaw = pickField(record, ['codigo_zona', 'cod_zona', 'zona', 'zone_code', 'zone']);
-    let zone: Zone | null = null;
+    const zoneRefRaw = pickField(record, ['codigo_zona', 'cod_zona', 'zona', 'zonas', 'zone_code', 'zone']);
+    let resolvedZones: Zone[] = [];
+    let missingZoneToken = '';
     if (zoneRefRaw) {
-      const tok = normalizeMatchToken(zoneRefRaw);
-      zone =
-        clientZones.find(
+      const tokens = zoneRefRaw
+        .split(/[|+,;]+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const seenZoneIds = new Set<number>();
+      for (const rawTok of tokens) {
+        const tok = normalizeMatchToken(rawTok);
+        const found = clientZones.find(
           (z) => normalizeMatchToken(z.code) === tok || normalizeMatchToken(z.name) === tok
-        ) || null;
+        );
+        if (!found) {
+          missingZoneToken = rawTok;
+          break;
+        }
+        if (!seenZoneIds.has(found.id)) {
+          seenZoneIds.add(found.id);
+          resolvedZones.push(found);
+        }
+      }
     } else if (fallbackZoneId) {
-      zone = clientZones.find((z) => z.id === fallbackZoneId) || clientZones[0] || null;
-    } else {
-      zone = clientZones[0] || null;
+      const fb = clientZones.find((z) => z.id === fallbackZoneId) || clientZones[0] || null;
+      if (fb) resolvedZones = [fb];
+    } else if (clientZones[0]) {
+      resolvedZones = [clientZones[0]];
     }
 
-    if (!zone) {
+    const primaryZone = resolvedZones[0] || null;
+    if (missingZoneToken || !primaryZone) {
       return {
         rowNumber,
         client,
         zone: null,
+        zones: [],
         existingSurvey: null,
         action: 'error',
-        error: zoneRefRaw
-          ? `Zona "${zoneRefRaw}" no encontrada en las explotaciones de ${client.name}.`
-          : `El cliente ${client.name} no tiene zonas creadas.`,
+        error: missingZoneToken
+          ? `Zona "${missingZoneToken}" no encontrada en las explotaciones de ${client.name}.`
+          : zoneRefRaw
+            ? `Zona "${zoneRefRaw}" no encontrada en las explotaciones de ${client.name}.`
+            : `El cliente ${client.name} no tiene zonas creadas.`,
         flightCode,
         missionName,
         surveyDate,
@@ -349,14 +373,15 @@ export function previewFlightsCsvImport(
     const existingSurvey =
       surveys.find(
         (s) =>
-          clientZoneIds.has(s.zoneId) &&
+          surveyIntersectsZones(s, clientZoneIds) &&
           normalizeMatchToken(s.flightCode) === normalizeMatchToken(flightCode)
       ) || null;
 
     return {
       rowNumber,
       client,
-      zone,
+      zone: primaryZone,
+      zones: resolvedZones,
       existingSurvey,
       action: existingSurvey ? 'update' : 'create',
       flightCode,
@@ -480,7 +505,7 @@ export function previewStockpilesCsvImport(
     const clientZoneIds = new Set(
       zones.filter((z) => clientQuarryIds.has(z.quarryId)).map((z) => z.id)
     );
-    const clientSurveys = surveys.filter((s) => clientZoneIds.has(s.zoneId));
+    const clientSurveys = surveys.filter((s) => surveyIntersectsZones(s, clientZoneIds));
 
     let survey: Survey | null = null;
     if (flightRefRaw) {
@@ -559,13 +584,16 @@ export function commitFlightsCsvImport(rows: ParsedFlightPreviewRow[]): {
   let skipped = 0;
 
   for (const row of rows) {
-    if (row.action === 'error' || !row.zone) {
+    const rowZones = row.zones.length > 0 ? row.zones : row.zone ? [row.zone] : [];
+    if (row.action === 'error' || rowZones.length === 0) {
       skipped++;
       continue;
     }
+    const rowZoneIds = rowZones.map((z) => z.id);
     if (row.existingSurvey) {
       localDataStore.updateSurvey(row.existingSurvey.id, {
-        zoneId: row.zone.id,
+        zoneId: rowZoneIds[0],
+        zoneIds: rowZoneIds,
         flightCode: row.flightCode,
         surveyDate: row.surveyDate,
         status: row.status,
@@ -577,7 +605,8 @@ export function commitFlightsCsvImport(rows: ParsedFlightPreviewRow[]): {
       updated++;
     } else {
       localDataStore.createSurvey({
-        zoneId: row.zone.id,
+        zoneId: rowZoneIds[0],
+        zoneIds: rowZoneIds,
         flightCode: row.flightCode,
         surveyDate: row.surveyDate,
         status: row.status,
@@ -675,7 +704,6 @@ export function downloadFlightsCsvTemplate(options?: {
     'codigo_vuelo',
     'mision',
     'fecha_levantamiento',
-    'estado',
     'gsd_cm_px',
     'dron_modelo',
     'operador',
@@ -687,7 +715,6 @@ export function downloadFlightsCsvTemplate(options?: {
     'VUE-MOD-001',
     'Levantamiento Mensual Acopios',
     today,
-    'active',
     '1.8',
     'DJI Matrice 4E RTK',
     'INGEODRON',
@@ -699,7 +726,6 @@ export function downloadFlightsCsvTemplate(options?: {
     'VUE-MOD-002',
     'Control Frente Norte',
     today,
-    'pending',
     '2.0',
     'DJI Matrice 4E RTK',
     'INGEODRON',

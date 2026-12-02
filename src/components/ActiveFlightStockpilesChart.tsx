@@ -4,6 +4,11 @@ import { Stockpile, Survey, Zone } from '../types.ts';
 import { estimateStockpileAreaM2 } from '../utils/localDataStore.ts';
 import { formatDateEu } from '../utils/dateUtils.ts';
 import { formatEsInt, formatEsNumber } from '../utils/numberFormat.ts';
+import {
+  formatSurveyZoneCodesLabel,
+  formatSurveyZonesLabel,
+  getSurveyZones,
+} from '../utils/surveyZones.ts';
 
 interface ActiveFlightStockpilesChartProps {
   activeFlight: Survey | undefined;
@@ -113,22 +118,23 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
     const seen = new Set<number>();
     const list: Zone[] = [];
     representedSurveys.forEach((s) => {
-      const z = zoneById.get(s.zoneId);
-      if (z && !seen.has(z.id)) {
-        seen.add(z.id);
-        list.push(z);
-      }
+      getSurveyZones(s, zones).forEach((z) => {
+        if (!seen.has(z.id)) {
+          seen.add(z.id);
+          list.push(z);
+        }
+      });
     });
     if (list.length === 0) return zones;
     return list;
-  }, [representedSurveys, zoneById, zones]);
+  }, [representedSurveys, zones]);
 
   const singleFlight = representedSurveys.length === 1 ? representedSurveys[0] : activeFlight;
   const activeZone =
     representedZones.length === 1
       ? representedZones[0]
       : singleFlight
-        ? zoneById.get(singleFlight.zoneId)
+        ? getSurveyZones(singleFlight, zones)[0]
         : undefined;
 
   const chartItems = useMemo(() => {
@@ -211,7 +217,7 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
   const yTicks = [0, 0.25, 0.5, 0.75, 1];
   const hoveredItem = hoveredIdx !== null ? chartItems[hoveredIdx] : null;
   const hoveredSurvey = hoveredItem ? surveyById.get(hoveredItem.st.surveyId) : undefined;
-  const hoveredZone = hoveredSurvey ? zoneById.get(hoveredSurvey.zoneId) : undefined;
+  const hoveredZonesLabel = hoveredSurvey ? formatSurveyZonesLabel(hoveredSurvey, zones) : '';
 
   const flightCountBadge = representedSurveys.length || surveysCount || surveys.length;
 
@@ -252,9 +258,12 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono font-semibold">
                   <Plane className="w-3 h-3" /> {singleFlight.flightCode} ({formatDateEu(singleFlight.surveyDate)})
                 </span>
-                {activeZone && (
+                {(representedZones.length > 0 || activeZone) && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#0b0f17] border border-gray-800 text-cyan-300">
-                    <Layers className="w-3 h-3" /> {activeZone.name}
+                    <Layers className="w-3 h-3" />{' '}
+                    {representedZones.length > 1
+                      ? representedZones.map((z) => z.name).join(', ')
+                      : activeZone?.name || representedZones[0]?.name}
                   </span>
                 )}
                 <span>
@@ -341,9 +350,9 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
                       {hoveredSurvey.flightCode} ({formatDateEu(hoveredSurvey.surveyDate)})
                     </span>
                   )}
-                  {hoveredZone && (
+                  {hoveredZonesLabel && (
                     <span className="px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 text-[10px]">
-                      {hoveredZone.name}
+                      {hoveredZonesLabel}
                     </span>
                   )}
                   <span className="text-blue-400">{hoveredItem.st.material}</span>
@@ -779,7 +788,7 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
               const sharePct = totalValue > 0 ? Math.round((item.value / totalValue) * 1000) / 10 : 0;
               const isHovered = hoveredIdx === idx;
               const itemSurvey = surveyById.get(item.st.surveyId);
-              const itemZone = itemSurvey ? zoneById.get(itemSurvey.zoneId) : undefined;
+              const itemZoneCodes = itemSurvey ? formatSurveyZoneCodesLabel(itemSurvey, zones) : '';
               return (
                 <div
                   key={`legend-${item.st.id}`}
@@ -811,7 +820,7 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
                       <div className="text-[10px] font-mono text-gray-400 truncate">
                         {item.st.code}
                         {itemSurvey ? ` • ${itemSurvey.flightCode}` : ''}
-                        {itemZone ? ` • ${itemZone.code}` : ''}
+                        {itemZoneCodes ? ` • ${itemZoneCodes}` : ''}
                         {' • '}
                         {item.st.material}
                       </div>

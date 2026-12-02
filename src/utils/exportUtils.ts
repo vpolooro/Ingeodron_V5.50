@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx-js-style';
 import { Client, Quarry, Zone, Survey, Stockpile } from '../types.ts';
 import { formatDateEu } from './dateUtils.ts';
 import { formatEsNumber } from './numberFormat.ts';
+import { formatSurveyZonesLabel, getSurveyZones, surveyHasZone } from './surveyZones.ts';
 
 interface ExcelCellStyle {
   font?: Record<string, unknown>;
@@ -136,7 +137,7 @@ export function exportQuarryToExcel(
   surveys: Survey[],
   client?: Client | null,
   stockpiles?: Stockpile[],
-  options?: { filterSummary?: string; fileTag?: string; includeFlightStatus?: boolean }
+  options?: { filterSummary?: string; fileTag?: string }
 ): void {
   const wb = XLSX.utils.book_new();
 
@@ -278,11 +279,15 @@ export function exportQuarryToExcel(
     scopedStockpiles.length > 0
       ? scopedStockpiles.map((st) => {
           const s = surveys.find((item) => item.id === st.surveyId);
-          const z = s ? zones.find((item) => item.id === s.zoneId) : undefined;
+          const sZones = s ? getSurveyZones(s, zones) : [];
+          const zonesLabel =
+            sZones.length > 0
+              ? sZones.map((z) => `${z.name} (${z.code})`).join(', ')
+              : 'Zona General';
           return {
             'Código Acopio': st.code,
             'Acopio / Pila': st.name,
-            'Zona Perteneciente': z ? `${z.name} (${z.code})` : 'Zona General',
+            'Zona Perteneciente': zonesLabel,
             'Vuelo': s ? s.flightCode : 'N/D',
             'Fecha Medición': s ? formatDateEu(s.surveyDate) : 'N/D',
             'Material Clasificado': st.material,
@@ -299,7 +304,7 @@ export function exportQuarryToExcel(
           };
         })
       : zones.map((z) => {
-          const zoneSurveys = surveys.filter((s) => s.zoneId === z.id);
+          const zoneSurveys = surveys.filter((s) => surveyHasZone(s, z.id));
           const latestSurvey =
             zoneSurveys.length > 0
               ? [...zoneSurveys].sort(
@@ -377,9 +382,8 @@ export function exportQuarryToExcel(
   XLSX.utils.book_append_sheet(wb, wsZones, 'Volumenes y Acopios');
 
   // 3. Detalle Vuelos y Levantamientos Sheet
-  const includeFlightStatus = options?.includeFlightStatus !== false;
   const surveysRows: Array<Record<string, string | number>> = surveys.map((s) => {
-    const z = zones.find((item) => item.id === s.zoneId);
+    const zLabel = formatSurveyZonesLabel(s, zones);
     const flightSts = scopedStockpiles.filter((st) => st.surveyId === s.id);
     const hasFlightSts = flightSts.length > 0;
     const rowFill = hasFlightSts
@@ -397,9 +401,6 @@ export function exportQuarryToExcel(
     const row: Record<string, string | number> = {
       'Código Vuelo': s.flightCode,
     };
-    if (includeFlightStatus) {
-      row['Estado Vuelo'] = s.status ? s.status.toUpperCase() : 'ARCHIVED';
-    }
     const flightMaterial = hasFlightSts
       ? Array.from(new Set(flightSts.map((st) => st.material).filter(Boolean))).join(', ') || 'Árido clasificado'
       : 'Árido clasificado';
@@ -414,9 +415,9 @@ export function exportQuarryToExcel(
 
     Object.assign(row, {
       'Fecha Levantamiento': formatDateEu(s.surveyDate),
-      'Zona': z?.name || 'Zona General',
+      'Zona': zLabel || 'Zona General',
       'Nº Acopios': hasFlightSts ? flightSts.length : 1,
-      'Acopios': hasFlightSts ? flightSts.map((st) => st.name).join(', ') : z?.name || 'Acopio',
+      'Acopios': hasFlightSts ? flightSts.map((st) => st.name).join(', ') : zLabel || 'Acopio',
       'Material': flightMaterial,
       'Cota Base (m)': flightBaseElev,
       'Relleno (+ m³)': rowFill,
@@ -440,9 +441,6 @@ export function exportQuarryToExcel(
     const totalRow: Record<string, string | number> = {
       'Código Vuelo': 'TOTAL',
     };
-    if (includeFlightStatus) {
-      totalRow['Estado Vuelo'] = `${surveysRows.length} vuelos`;
-    }
     Object.assign(totalRow, {
       'Fecha Levantamiento': '-',
       'Zona': '-',
@@ -467,7 +465,6 @@ export function exportQuarryToExcel(
   const surveyHeaders = Object.keys(surveysRows[0] || {});
   wsSurveys['!cols'] = [
     { wch: 18 },
-    ...(includeFlightStatus ? [{ wch: 16 }] : []),
     { wch: 18 },
     { wch: 28 },
     { wch: 12 },

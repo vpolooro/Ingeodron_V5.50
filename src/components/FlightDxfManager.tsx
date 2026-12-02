@@ -29,6 +29,7 @@ import {
 } from '../utils/dxfOverlayParser.ts';
 import { formatDateEu } from '../utils/dateUtils.ts';
 import { formatEsInt, formatEsNumber } from '../utils/numberFormat.ts';
+import { surveyIntersectsZones } from '../utils/surveyZones.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 
 interface FlightDxfManagerProps {
@@ -117,7 +118,7 @@ export const FlightDxfManager: React.FC<FlightDxfManagerProps> = ({
   const quarrySurveys = useMemo(() => {
     const zIds = new Set(zones.filter((z) => z.quarryId === selectedQuarryId).map((z) => z.id));
     return surveys
-      .filter((s) => zIds.has(s.zoneId))
+      .filter((s) => surveyIntersectsZones(s, zIds))
       .sort((a, b) => (b.surveyDate || '').localeCompare(a.surveyDate || '') || b.id - a.id);
   }, [zones, surveys, selectedQuarryId]);
 

@@ -50,6 +50,7 @@ export type SurveyStatus = 'active' | 'archived' | 'pending';
 export interface Survey {
   id: number;
   zoneId: number;
+  zoneIds?: number[];
   status?: SurveyStatus;
   surveyDate: string;
   flightCode: string;

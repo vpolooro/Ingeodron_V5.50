@@ -20,8 +20,6 @@ import {
   X,
   Calendar,
   Clock,
-  Archive,
-  Filter,
   Package,
   Upload,
   Share2,
@@ -34,22 +32,37 @@ import {
   Eye,
   Loader2,
   Mail,
+  MapPin,
+  Copy,
+  GitCompareArrows,
+  Printer,
 } from 'lucide-react';
 import { IngeodronLogo } from './components/IngeodronLogo.tsx';
 import { LoginPage } from './components/LoginPage.tsx';
 import { AppErrorBoundary } from './components/AppErrorBoundary.tsx';
 import { ConfirmDialog } from './components/ConfirmDialog.tsx';
+import { CopyStockpilesModal } from './components/CopyStockpilesModal.tsx';
 import { SortableTh } from './components/SortableTh.tsx';
 import { MultiFlightSelect } from './components/MultiFlightSelect.tsx';
+import { MultiZonePicker } from './components/MultiZonePicker.tsx';
+import { MultiZoneSelect } from './components/MultiZoneSelect.tsx';
 import { MaterialDensitySelector } from './components/MaterialDensitySelector.tsx';
+import { buildZoneComparativeStockpiles } from './utils/stockpileComparison.ts';
 import { saveMaterialDensityCatalog } from './utils/materialDensities.ts';
-import { AppUser, Client, Quarry, Zone, Survey, Stockpile, Deliverable, FlightDxfOverlay, SurveyStatus } from './types.ts';
+import { AppUser, Client, Quarry, Zone, Survey, Stockpile, Deliverable, FlightDxfOverlay } from './types.ts';
 import type { PdfReportType } from './utils/pdfReportGenerator.ts';
 import { localDataStore } from './utils/localDataStore.ts';
 import { buildClientFolderName, buildFlightSubFolderName } from './utils/folderUtils.ts';
 import { formatDateEu, parseDateTimestamp } from './utils/dateUtils.ts';
 import { SortState, sortRowsBy, toggleSortState } from './utils/tableSortUtils.ts';
 import { downloadDeliverableFile } from './utils/deliverableDownload.ts';
+import {
+  formatSurveyZonesLabel,
+  getSurveyZoneIds,
+  getSurveyZones,
+  surveyHasZone,
+  surveyIntersectsZones,
+} from './utils/surveyZones.ts';
 
 const ClientsUsersAdminPanel = lazy(() =>
   import('./components/ClientsUsersAdminPanel.tsx').then((m) => ({ default: m.ClientsUsersAdminPanel }))
@@ -258,8 +271,7 @@ export default function App() {
   // Active flight selection & Filters
   const [activeFlightId, setActiveFlightId] = useState<number | 'all' | 'multi'>(0);
   const [selectedHeaderFlightIds, setSelectedHeaderFlightIds] = useState<number[]>([]);
-  const [activeZoneFilter, setActiveZoneFilter] = useState<string>('all');
-  const [flightStatusFilter, setFlightStatusFilter] = useState<'all' | SurveyStatus>('all');
+  const [selectedZoneFilterIds, setSelectedZoneFilterIds] = useState<number[]>([]);
   const [pdfReportType, setPdfReportType] = useState<PdfReportType>('standard');
   const [isGeneratingPdf, setIsGeneratingPdf] = useState<boolean>(false);
 
@@ -321,10 +333,19 @@ export default function App() {
   const [pendingStockpilePhotoPreview, setPendingStockpilePhotoPreview] = useState<string>('');
   const [uploadingStockpilePhotoId, setUploadingStockpilePhotoId] = useState<number | null>(null);
   const [previewStockpilePhoto, setPreviewStockpilePhoto] = useState<Stockpile | null>(null);
+  const [stockpilesTableViewMode, setStockpilesTableViewMode] = useState<'breakdown' | 'comparison'>('breakdown');
+  const [copyStockpilesModal, setCopyStockpilesModal] = useState<{
+    open: boolean;
+    clientId?: number;
+    zoneId?: number;
+    sourceSurveyId?: number;
+    stockpileId?: number;
+  }>({ open: false });
 
   const [modalFlightData, setModalFlightData] = useState({
     id: 'new',
     zoneId: 1,
+    zoneIds: [1] as number[],
     code: `VUE-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`,
     date: new Date().toISOString().slice(0, 10),
     title: 'Misión Fotogramétrica Ordinaria',
@@ -333,7 +354,6 @@ export default function App() {
     fillVolumeM3: 42000,
     cutVolumeM3: 150,
     gsd: 1.8,
-    status: 'active' as SurveyStatus,
   });
 
   const [modalFlightStockpiles, setModalFlightStockpiles] = useState<
@@ -457,7 +477,7 @@ export default function App() {
     const resolvedZoneIds = new Set(resolvedZones.map((z) => z.id));
     const surveysForReport = surveyA
       ? [surveyA]
-      : tableFilteredSurveys.filter((s) => resolvedZoneIds.has(s.zoneId));
+      : tableFilteredSurveys.filter((s) => surveyIntersectsZones(s, resolvedZoneIds));
     const surveyIdsForReport = new Set(surveysForReport.map((s) => s.id));
     const stockpilesForReport = surveyA
       ? currentStockpiles.filter((st) => surveyIdsForReport.has(st.surveyId))
@@ -562,6 +582,47 @@ export default function App() {
     } catch (err: any) {
       console.error('Error generating PDF report:', err);
       showToast('Error PDF', 'No se pudo generar el reporte: ' + err.message, 'error');
+    } finally {
+      setIsGeneratingPdf(false);
+    }
+  };
+
+  // Generate PDF of the visible flights list (available to both clients and admins)
+  const handlePrintFlightsListPdf = async () => {
+    if (!hasQuarryScope || sortedDisplayedSurveys.length === 0) {
+      showToast(
+        'Listado de Vuelos PDF',
+        'No hay vuelos visibles en la tabla actual para generar el PDF.'
+      );
+      return;
+    }
+
+    setIsGeneratingPdf(true);
+    try {
+      const { generateFlightsListPdfReport } = await import('./utils/pdfReportGenerator.ts');
+      const { fileName } = await generateFlightsListPdfReport({
+        client: activeClient,
+        quarry: consolidatedQuarryForExport,
+        quarries: scopedQuarries,
+        zones: currentQuarryZones,
+        surveys: sortedDisplayedSurveys,
+        stockpiles: currentStockpiles,
+        isAllQuarries,
+      });
+
+      showToast(
+        'PDF Listado de Vuelos',
+        `Descargado correctamente: ${fileName}`,
+        'success',
+        4000
+      );
+    } catch (err: any) {
+      console.error('Error generating flights list PDF:', err);
+      showToast(
+        'Error PDF',
+        'No se pudo generar el PDF del listado de vuelos: ' + (err?.message || 'Error desconocido'),
+        'error'
+      );
     } finally {
       setIsGeneratingPdf(false);
     }
@@ -732,23 +793,22 @@ export default function App() {
             : [resolvedQuarrySelection]
         );
         const qZones = zData.filter((z) => targetQuarryIds.has(z.quarryId));
-        if (activeZoneFilter !== 'all' && !qZones.some((z) => z.name === activeZoneFilter)) {
-          setActiveZoneFilter('all');
-        }
+        const qZoneIdsValid = new Set(qZones.map((z) => z.id));
+        setSelectedZoneFilterIds((prev) => prev.filter((id) => qZoneIdsValid.has(id)));
         const currentZ =
           (activeZone && qZones.find((z) => z.id === activeZone.id)) ||
           qZones[0] ||
           null;
 
         if (currentZ) {
-          const qZoneIds = qZones.map((z) => z.id);
+          const qZoneIdSet = new Set(qZones.map((z) => z.id));
           const scopedSurveys = sortSurveysNewestFirst(
-            sData.filter((s) => qZoneIds.includes(s.zoneId))
+            sData.filter((s) => surveyIntersectsZones(s, qZoneIdSet))
           );
           const firstFlight = scopedSurveys[0];
 
           if (scopedSurveys.length === 1 && firstFlight) {
-            const matchedZone = qZones.find((z) => z.id === firstFlight.zoneId) || currentZ;
+            const matchedZone = getSurveyZones(firstFlight, qZones)[0] || currentZ;
             setActiveZone(matchedZone);
             setActiveFlightId(firstFlight.id);
             setSelectedHeaderFlightIds([]);
@@ -775,7 +835,7 @@ export default function App() {
               (activeFlightId > 0 && scopedSurveys.find((s) => s.id === activeFlightId)) ||
               firstFlight;
             const matchedZone =
-              (matchedFlight && qZones.find((z) => z.id === matchedFlight.zoneId)) || currentZ;
+              (matchedFlight && getSurveyZones(matchedFlight, qZones)[0]) || currentZ;
             setActiveZone(matchedZone);
             setActiveFlightId(matchedFlight ? matchedFlight.id : 0);
             setSelectedHeaderFlightIds([]);
@@ -812,8 +872,7 @@ export default function App() {
     setLoggedClientId(nextClientId);
     setAdminSelectedClientId('all');
     setActiveTab('tab-flights');
-    setActiveZoneFilter('all');
-    setFlightStatusFilter('all');
+    setSelectedZoneFilterIds([]);
     setSelectedHeaderFlightIds([]);
     setIsLoggedIn(true);
 
@@ -832,11 +891,11 @@ export default function App() {
       const qZones = allZones.filter((z) => z.quarryId === targetQuarry.id);
       const qZoneIds = new Set(qZones.map((z) => z.id));
       const sortedQSurveys = sortSurveysNewestFirst(
-        allSurveys.filter((s) => qZoneIds.has(s.zoneId))
+        allSurveys.filter((s) => surveyIntersectsZones(s, qZoneIds))
       );
       const firstSurvey = sortedQSurveys[0];
       const firstZone =
-        (firstSurvey && qZones.find((z) => z.id === firstSurvey.zoneId)) ||
+        (firstSurvey && getSurveyZones(firstSurvey, qZones)[0]) ||
         qZones[0] ||
         null;
       setActiveZone(firstZone);
@@ -876,8 +935,7 @@ export default function App() {
     setSelectedQuarryId('all');
     setActiveZone(null);
     setActiveFlightId(0);
-    setActiveZoneFilter('all');
-    setFlightStatusFilter('all');
+    setSelectedZoneFilterIds([]);
     setSelectedHeaderFlightIds([]);
     setFlightDxfOverlays([]);
     setActiveTab('tab-flights');
@@ -893,7 +951,7 @@ export default function App() {
       if (currentSurveys.length === 1) {
         const soleFlight = currentSurveys[0];
         setActiveFlightId(soleFlight.id);
-        const targetZone = currentQuarryZones.find((z) => z.id === soleFlight.zoneId);
+        const targetZone = getSurveyZones(soleFlight, currentQuarryZones)[0];
         if (targetZone) {
           setActiveZone(targetZone);
         }
@@ -928,7 +986,7 @@ export default function App() {
     if (!flight) return;
 
     setActiveFlightId(flightSelection);
-    const targetZone = currentQuarryZones.find((z) => z.id === flight.zoneId);
+    const targetZone = getSurveyZones(flight, currentQuarryZones)[0];
     if (targetZone) {
       setActiveZone(targetZone);
     }
@@ -965,7 +1023,7 @@ export default function App() {
       setSelectedHeaderFlightIds([]);
       if (firstFlight) {
         setActiveFlightId(firstFlight.id);
-        const targetZone = currentQuarryZones.find((z) => z.id === firstFlight.zoneId);
+        const targetZone = getSurveyZones(firstFlight, currentQuarryZones)[0];
         if (targetZone) {
           setActiveZone(targetZone);
         }
@@ -981,7 +1039,7 @@ export default function App() {
       setSelectedHeaderFlightIds([]);
       const onlyFlight = currentSurveys.find((s) => s.id === onlyId);
       const targetZone = onlyFlight
-        ? currentQuarryZones.find((z) => z.id === onlyFlight.zoneId)
+        ? getSurveyZones(onlyFlight, currentQuarryZones)[0]
         : undefined;
       if (targetZone) {
         setActiveZone(targetZone);
@@ -1002,7 +1060,7 @@ export default function App() {
       return;
     }
     setActiveFlightId(firstFlight.id);
-    const targetZone = currentQuarryZones.find((z) => z.id === firstFlight.zoneId);
+    const targetZone = getSurveyZones(firstFlight, currentQuarryZones)[0];
     if (targetZone) {
       setActiveZone(targetZone);
     }
@@ -1044,7 +1102,7 @@ export default function App() {
 
   // Apply quarry selection state (shared by header selector, admin client switch, and admin directory)
   const selectQuarryRecord = (q: Quarry | 'all' | null, notifyChange = true) => {
-    setActiveZoneFilter('all');
+    setSelectedZoneFilterIds([]);
     setSelectedHeaderFlightIds([]);
 
     if (q === 'all') {
@@ -1056,11 +1114,11 @@ export default function App() {
         const allZones = zones.filter((z) => vIds.has(z.quarryId));
         const allZoneIds = new Set(allZones.map((z) => z.id));
         const sortedAllSurvs = sortSurveysNewestFirst(
-          surveys.filter((s) => allZoneIds.has(s.zoneId))
+          surveys.filter((s) => surveyIntersectsZones(s, allZoneIds))
         );
         const firstSurvey = sortedAllSurvs[0];
         const firstZone =
-          (firstSurvey && allZones.find((z) => z.id === firstSurvey.zoneId)) ||
+          (firstSurvey && getSurveyZones(firstSurvey, allZones)[0]) ||
           allZones[0] ||
           null;
         setActiveZone(firstZone);
@@ -1084,11 +1142,11 @@ export default function App() {
     if (qZones.length > 0) {
       const qZoneIds = new Set(qZones.map((z) => z.id));
       const sortedQSurveys = sortSurveysNewestFirst(
-        surveys.filter((s) => qZoneIds.has(s.zoneId))
+        surveys.filter((s) => surveyIntersectsZones(s, qZoneIds))
       );
       const firstSurvey = sortedQSurveys[0];
       const matchedZone =
-        (firstSurvey && qZones.find((z) => z.id === firstSurvey.zoneId)) || qZones[0];
+        (firstSurvey && getSurveyZones(firstSurvey, qZones)[0]) || qZones[0];
       setActiveZone(matchedZone);
       setActiveFlightId(firstSurvey ? firstSurvey.id : 0);
     } else {
@@ -1155,7 +1213,7 @@ export default function App() {
   const currentSurveys = useMemo(() => {
     if (!hasQuarryScope) return [];
     const qZoneIds = new Set(currentQuarryZones.map((z) => z.id));
-    return surveys.filter((s) => qZoneIds.has(s.zoneId));
+    return surveys.filter((s) => surveyIntersectsZones(s, qZoneIds));
   }, [surveys, currentQuarryZones, hasQuarryScope]);
 
   const headerSortedSurveys = useMemo(
@@ -1170,11 +1228,7 @@ export default function App() {
 
   const isAdminView = authenticatedRole === 'admin' && currentUserRole === 'admin';
 
-  // Status-filtered surveys for Tab 1 (Listado de Vuelos shows all flights of the header-selected Explotación; status filter applies to admins only)
-  const displayedSurveys = useMemo(() => {
-    if (!isAdminView || flightStatusFilter === 'all') return currentSurveys;
-    return currentSurveys.filter((s) => (s.status || 'archived') === flightStatusFilter);
-  }, [currentSurveys, flightStatusFilter, isAdminView]);
+  const displayedSurveys = currentSurveys;
 
   const sortedDisplayedSurveys = useMemo(() => {
     return sortRowsBy(displayedSurveys, flightsTableSort, (flight, key) => {
@@ -1188,9 +1242,7 @@ export default function App() {
           return Number.isFinite(ts) ? ts : null;
         }
         case 'zone':
-          return currentQuarryZones.find((z) => z.id === flight.zoneId)?.name || '';
-        case 'status':
-          return isAdminView ? flight.status || 'archived' : '';
+          return formatSurveyZonesLabel(flight, currentQuarryZones);
         case 'volume':
           return flight.fillVolumeM3;
         case 'gsd':
@@ -1199,21 +1251,7 @@ export default function App() {
           return '';
       }
     });
-  }, [displayedSurveys, flightsTableSort, currentQuarryZones, isAdminView]);
-
-  // Status counts for visual filtering chips
-  const flightStatusCounts = useMemo(() => {
-    let active = 0;
-    let pending = 0;
-    let archived = 0;
-    currentSurveys.forEach((s) => {
-      const st = s.status || 'archived';
-      if (st === 'active') active++;
-      else if (st === 'pending') pending++;
-      else if (st === 'archived') archived++;
-    });
-    return { all: currentSurveys.length, active, pending, archived };
-  }, [currentSurveys]);
+  }, [displayedSurveys, flightsTableSort, currentQuarryZones]);
 
   const isAllFlights = activeFlightId === 'all' && currentSurveys.length > 0;
   const isMultiFlights =
@@ -1278,22 +1316,48 @@ export default function App() {
   }, [headerSelectedSurveys, currentSurveys]);
 
   const headerSelectedZoneIds = useMemo(
-    () => new Set(headerSelectedSurveys.map((s) => s.zoneId)),
+    () => new Set(headerSelectedSurveys.flatMap((s) => getSurveyZoneIds(s))),
     [headerSelectedSurveys]
   );
   const hasMultipleSelectedFlightZones = headerSelectedZoneIds.size > 1;
+  const showZoneFilterControls = currentQuarryZones.length > 1 || hasMultipleSelectedFlightZones;
 
   useEffect(() => {
-    if (!hasMultipleSelectedFlightZones && activeZoneFilter !== 'all') {
-      setActiveZoneFilter('all');
+    if (selectedZoneFilterIds.length === 0) return;
+    const validIds = new Set(currentQuarryZones.map((z) => z.id));
+    const next = selectedZoneFilterIds.filter((id) => validIds.has(id));
+    if (next.length !== selectedZoneFilterIds.length) {
+      setSelectedZoneFilterIds(next);
     }
-  }, [hasMultipleSelectedFlightZones, activeZoneFilter]);
+  }, [currentQuarryZones, selectedZoneFilterIds]);
+
+  const handleToggleZoneFilter = (zoneId: number) => {
+    setSelectedZoneFilterIds((prev) => {
+      const exists = prev.includes(zoneId);
+      const next = exists ? prev.filter((id) => id !== zoneId) : [...prev, zoneId];
+      if (currentQuarryZones.length > 0 && next.length >= currentQuarryZones.length) {
+        return [];
+      }
+      if (next.length === 1) {
+        const z = currentQuarryZones.find((item) => item.id === next[0]);
+        if (z) setActiveZone(z);
+      }
+      return next;
+    });
+  };
+
+  const handleSelectSingleZoneFilter = (zoneId: number) => {
+    setSelectedZoneFilterIds([zoneId]);
+    const z = currentQuarryZones.find((item) => item.id === zoneId);
+    if (z) setActiveZone(z);
+  };
 
   const filteredQuarryZones = useMemo(() => {
-    if (!hasMultipleSelectedFlightZones || activeZoneFilter === 'all') return currentQuarryZones;
-    const matched = currentQuarryZones.filter((z) => z.name === activeZoneFilter);
+    if (selectedZoneFilterIds.length === 0) return currentQuarryZones;
+    const selectedSet = new Set(selectedZoneFilterIds);
+    const matched = currentQuarryZones.filter((z) => selectedSet.has(z.id));
     return matched.length > 0 ? matched : currentQuarryZones;
-  }, [currentQuarryZones, activeZoneFilter, hasMultipleSelectedFlightZones]);
+  }, [currentQuarryZones, selectedZoneFilterIds]);
 
   const activeClient = useMemo(() => {
     if (activeQuarry) {
@@ -1373,7 +1437,7 @@ export default function App() {
 
   const viewer3DSurveys = useMemo(() => {
     const zIds = new Set(viewer3DZones.map((z) => z.id));
-    return surveys.filter((s) => zIds.has(s.zoneId));
+    return surveys.filter((s) => surveyIntersectsZones(s, zIds));
   }, [surveys, viewer3DZones]);
 
   const headerSortedViewer3DSurveys = useMemo(
@@ -1422,7 +1486,7 @@ export default function App() {
     if ((activeFlightId === 'all' || activeFlightId === 'multi') && viewer3DFlight) {
       setActiveFlightId(viewer3DFlight.id);
       setSelectedHeaderFlightIds([]);
-      const targetZone = viewer3DZones.find((z) => z.id === viewer3DFlight.zoneId);
+      const targetZone = getSurveyZones(viewer3DFlight, viewer3DZones)[0];
       if (targetZone) {
         setActiveZone(targetZone);
       }
@@ -1444,7 +1508,7 @@ export default function App() {
       if (activeFlightId !== soleFlight.id) {
         setActiveFlightId(soleFlight.id);
         setSelectedHeaderFlightIds([]);
-        const targetZone = currentQuarryZones.find((z) => z.id === soleFlight.zoneId);
+        const targetZone = getSurveyZones(soleFlight, currentQuarryZones)[0];
         if (targetZone) {
           setActiveZone(targetZone);
         }
@@ -1525,7 +1589,7 @@ export default function App() {
   // Strictly reflects the flights selected in the header flight selector (filtered by zone if selected)
   const tableFilteredSurveys = useMemo(() => {
     const filteredZoneIds = new Set(filteredQuarryZones.map((z) => z.id));
-    return headerSelectedSurveys.filter((s) => filteredZoneIds.has(s.zoneId));
+    return headerSelectedSurveys.filter((s) => surveyIntersectsZones(s, filteredZoneIds));
   }, [filteredQuarryZones, headerSelectedSurveys]);
 
   const tableSortedStockpileRows = useMemo(() => {
@@ -1534,10 +1598,11 @@ export default function App() {
       .filter((st) => targetSurveyIds.has(st.surveyId))
       .map((st) => {
         const survey = currentSurveys.find((s) => s.id === st.surveyId);
-        const zone = survey
-          ? currentQuarryZones.find((z) => z.id === survey.zoneId)
-          : undefined;
-        return { st, survey, zone };
+        const surveyZones = survey
+          ? getSurveyZones(survey, currentQuarryZones)
+          : [];
+        const zone = surveyZones[0];
+        return { st, survey, zone, zones: surveyZones };
       });
 
     return sortRowsBy(rawRows, stockpilesTableSort, (r, key) => {
@@ -1549,7 +1614,7 @@ export default function App() {
         case 'flight':
           return r.survey?.flightCode || '';
         case 'zone':
-          return r.zone?.name || '';
+          return r.survey ? formatSurveyZonesLabel(r.survey, currentQuarryZones) : '';
         case 'material':
           return r.st.material;
         case 'density':
@@ -1580,14 +1645,20 @@ export default function App() {
   const tableFilteredZones = useMemo(() => {
     if (tableSortedStockpileRows.length > 0) {
       const rowZoneIds = new Set(
-        tableSortedStockpileRows
-          .map((r) => r.zone?.id ?? r.survey?.zoneId)
-          .filter((id): id is number => typeof id === 'number')
+        tableSortedStockpileRows.flatMap((r) =>
+          r.survey
+            ? getSurveyZoneIds(r.survey)
+            : r.zone
+              ? [r.zone.id]
+              : []
+        )
       );
       return filteredQuarryZones.filter((z) => rowZoneIds.has(z.id));
     }
     if (tableFilteredSurveys.length > 0) {
-      const surveyZoneIds = new Set(tableFilteredSurveys.map((s) => s.zoneId));
+      const surveyZoneIds = new Set(
+        tableFilteredSurveys.flatMap((s) => getSurveyZoneIds(s))
+      );
       return filteredQuarryZones.filter((z) => surveyZoneIds.has(z.id));
     }
     return [];
@@ -1595,9 +1666,14 @@ export default function App() {
 
   const tableFilterSummary = useMemo(() => {
     const zonePart =
-      !hasMultipleSelectedFlightZones || activeZoneFilter === 'all'
+      selectedZoneFilterIds.length === 0
         ? 'Todas las zonas'
-        : `Zona ${activeZoneFilter}`;
+        : filteredQuarryZones.length === 1
+          ? `Zona ${filteredQuarryZones[0].name}`
+          : `${filteredQuarryZones.length} zonas (${filteredQuarryZones
+              .slice(0, 2)
+              .map((z) => z.code)
+              .join(', ')}${filteredQuarryZones.length > 2 ? '…' : ''})`;
     const flightPart = isAllFlights
       ? 'Todos los vuelos'
       : isMultiFlights
@@ -1605,8 +1681,8 @@ export default function App() {
         : `Vuelo (${activeFlight?.flightCode || 'N/D'})`;
     return `Filtro tabla: ${zonePart} · ${flightPart}`;
   }, [
-    hasMultipleSelectedFlightZones,
-    activeZoneFilter,
+    selectedZoneFilterIds.length,
+    filteredQuarryZones,
     isAllFlights,
     isMultiFlights,
     headerSelectedSurveys.length,
@@ -1677,19 +1753,30 @@ export default function App() {
 
   const handleDeleteZone = (zone: Zone) => {
     if (authenticatedRole !== 'admin' || currentUserRole !== 'admin') return;
-    const zSurveys = surveys.filter((s) => s.zoneId === zone.id);
-    const zSurveyIds = new Set(zSurveys.map((s) => s.id));
-    const zStockpiles = stockpiles.filter((st) => zSurveyIds.has(st.surveyId));
+    const zSurveys = surveys.filter((s) => surveyHasZone(s, zone.id));
+    const exclusiveSurveys = zSurveys.filter(
+      (s) => getSurveyZoneIds(s).filter((zId) => zId !== zone.id).length === 0
+    );
+    const sharedSurveysCount = zSurveys.length - exclusiveSurveys.length;
+    const exclusiveSurveyIds = new Set(exclusiveSurveys.map((s) => s.id));
+    const zStockpiles = stockpiles.filter((st) => exclusiveSurveyIds.has(st.surveyId));
     const zDeliverablesCount = deliverables.filter(
-      (d) => d.surveyId !== undefined && zSurveyIds.has(d.surveyId)
+      (d) => d.surveyId !== undefined && exclusiveSurveyIds.has(d.surveyId)
     ).length;
 
     const details: string[] = [
       `Se eliminará la zona "${zone.name}" (${zone.code}) del listado de zonas.`,
-      zSurveys.length > 0
-        ? `Se borrarán ${zSurveys.length} vuelo(s) vinculados y sus carpetas asociadas.`
-        : 'No hay vuelos vinculados a esta zona.',
+      exclusiveSurveys.length > 0
+        ? `Se borrarán ${exclusiveSurveys.length} vuelo(s) exclusivos y sus carpetas asociadas.`
+        : sharedSurveysCount > 0
+          ? `Se desvinculará esta zona de ${sharedSurveysCount} vuelo(s) compartidos con otras zonas (sin borrar los vuelos).`
+          : 'No hay vuelos vinculados a esta zona.',
     ];
+    if (exclusiveSurveys.length > 0 && sharedSurveysCount > 0) {
+      details.push(
+        `${sharedSurveysCount} vuelo(s) compartidos con otras zonas conservarán sus datos y archivos.`
+      );
+    }
     if (zStockpiles.length > 0) {
       details.push(`Se eliminarán ${zStockpiles.length} acopio(s) asociados a esos vuelos.`);
     }
@@ -1700,7 +1787,7 @@ export default function App() {
     setConfirmDialog({
       open: true,
       title: 'Eliminar Zona y Vuelos Vinculados',
-      message: `¿Seguro que deseas eliminar por completo la zona "${zone.name}"? Esta acción no se puede deshacer.`,
+      message: `¿Seguro que deseas eliminar la zona "${zone.name}"? Esta acción no se puede deshacer.`,
       details,
       confirmLabel: 'Eliminar Zona',
       onConfirm: async () => {
@@ -1710,17 +1797,17 @@ export default function App() {
           zone,
           quarry: zQuarry,
           client: zClient,
-          surveys: zSurveys,
+          surveys: exclusiveSurveys,
           stockpiles: zStockpiles,
         });
         const result = localDataStore.deleteZone(zone.id);
-        if (activeZoneFilter === zone.name) setActiveZoneFilter('all');
+        setSelectedZoneFilterIds((prev) => prev.filter((id) => id !== zone.id));
         setConfirmDialog((prev) => ({ ...prev, open: false }));
         await fetchData();
         showToast(
           'Zona Eliminada',
           result.deletedSurveysCount > 0
-            ? `Se ha borrado "${zone.name}" junto con ${result.deletedSurveysCount} vuelo(s) y ${result.deletedStockpilesCount} acopio(s).`
+            ? `Se ha borrado "${zone.name}" junto con ${result.deletedSurveysCount} vuelo(s) exclusivos y ${result.deletedStockpilesCount} acopio(s).`
             : `La zona "${zone.name}" ha sido eliminada.`
         );
       },
@@ -1738,7 +1825,7 @@ export default function App() {
 
   const resolveStockpileUploadContext = (surveyId: number) => {
     const survey = surveys.find((s) => s.id === surveyId);
-    const zone = survey ? zones.find((z) => z.id === survey.zoneId) : undefined;
+    const zone = survey ? getSurveyZones(survey, zones)[0] : undefined;
     const quarry = zone ? quarries.find((q) => q.id === zone.quarryId) : undefined;
     const client = quarry ? clients.find((c) => c.id === quarry.clientId) : undefined;
     return {
@@ -2023,6 +2110,7 @@ export default function App() {
     setModalFlightData({
       id: 'new',
       zoneId: defaultZone.id,
+      zoneIds: [defaultZone.id],
       code: `VUE-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`,
       date: new Date().toISOString().slice(0, 10),
       title: 'Misión Fotogramétrica Ordinaria',
@@ -2031,7 +2119,6 @@ export default function App() {
       fillVolumeM3: 0,
       cutVolumeM3: 0,
       gsd: 1.8,
-      status: 'active',
     });
     setModalFlightStockpiles([
       {
@@ -2047,9 +2134,17 @@ export default function App() {
   };
 
   const handleOpenEditFlight = (flight: Survey) => {
+    const flightZoneIds = getSurveyZoneIds(flight);
+    const resolvedZoneIds =
+      flightZoneIds.length > 0
+        ? flightZoneIds
+        : currentQuarryZones[0]
+          ? [currentQuarryZones[0].id]
+          : [];
     setModalFlightData({
       id: flight.id.toString(),
-      zoneId: flight.zoneId,
+      zoneId: resolvedZoneIds[0] || flight.zoneId,
+      zoneIds: resolvedZoneIds,
       code: flight.flightCode,
       date: flight.surveyDate,
       title: flight.notes || '',
@@ -2058,7 +2153,6 @@ export default function App() {
       fillVolumeM3: flight.fillVolumeM3,
       cutVolumeM3: flight.cutVolumeM3,
       gsd: flight.groundResolutionCm || 1.8,
-      status: flight.status || 'archived',
     });
     setShowAddFlightModal(true);
   };
@@ -2066,8 +2160,18 @@ export default function App() {
   // Save new or edited flight
   const handleSaveFlight = async (e: React.FormEvent) => {
     e.preventDefault();
-    const targetZoneId = Number(modalFlightData.zoneId) || activeZone?.id || currentQuarryZones[0]?.id;
-    if (!targetZoneId) return;
+    const selectedZoneIds = Array.from(
+      new Set(
+        (modalFlightData.zoneIds || [])
+          .map((id) => Number(id))
+          .filter((id) => Number.isInteger(id) && id > 0)
+      )
+    );
+    if (selectedZoneIds.length === 0) {
+      showToast('Zona Requerida', 'Selecciona al menos una zona para guardar el vuelo.', 'error');
+      return;
+    }
+    const targetZoneId = selectedZoneIds[0];
 
     const gsd = Number(modalFlightData.gsd) || 1.8;
 
@@ -2097,7 +2201,8 @@ export default function App() {
         localDataStore.createSurvey(
           {
             zoneId: targetZoneId,
-            status: modalFlightData.status,
+            zoneIds: selectedZoneIds,
+            status: 'active',
             surveyDate: modalFlightData.date,
             flightCode: modalFlightData.code.trim(),
             droneModel: modalFlightData.droneModel.trim(),
@@ -2122,7 +2227,7 @@ export default function App() {
         const cut = Number(modalFlightData.cutVolumeM3) || 0;
         const updated = localDataStore.updateSurvey(flightId, {
           zoneId: targetZoneId,
-          status: modalFlightData.status,
+          zoneIds: selectedZoneIds,
           surveyDate: modalFlightData.date,
           flightCode: modalFlightData.code.trim(),
           droneModel: modalFlightData.droneModel.trim(),
@@ -2133,7 +2238,7 @@ export default function App() {
         });
 
         if (updated && updated.id === activeFlightId) {
-          const z = currentQuarryZones.find((item) => item.id === updated.zoneId);
+          const z = getSurveyZones(updated, currentQuarryZones)[0];
           if (z) {
             setActiveZone(z);
           }
@@ -2147,13 +2252,6 @@ export default function App() {
     } catch (err: any) {
       showToast('Error al Guardar Vuelo', err.message || 'No se pudo guardar el vuelo.');
     }
-  };
-
-  // Quick status toggle / change for flights
-  const handleUpdateFlightStatus = (surveyId: number, newStatus: SurveyStatus) => {
-    localDataStore.updateSurveyStatus(surveyId, newStatus);
-    fetchData();
-    showToast('Estado de Vuelo', `Vuelo actualizado a estado "${newStatus.toUpperCase()}"`);
   };
 
   // Delete an entire flight (survey + linked deliverables + directory) — Admin only
@@ -2177,7 +2275,7 @@ export default function App() {
       onConfirm: async () => {
         setConfirmDialog((prev) => ({ ...prev, open: false }));
         try {
-          const fZone = zones.find((z) => z.id === flight.zoneId);
+          const fZone = getSurveyZones(flight, zones)[0];
           const fQuarry = fZone ? quarries.find((q) => q.id === fZone.quarryId) : undefined;
           const fClient = fQuarry ? clients.find((c) => c.id === fQuarry.clientId) : undefined;
           await cleanupFlightStorage({
@@ -2279,7 +2377,7 @@ export default function App() {
       ? new Set(zones.filter((z) => z.quarryId === defaultQuarry.id).map((z) => z.id))
       : new Set<number>();
     const defaultQuarrySurveys = defaultQuarry
-      ? sortSurveysNewestFirst(surveys.filter((s) => defaultQuarryZoneIds.has(s.zoneId)))
+      ? sortSurveysNewestFirst(surveys.filter((s) => surveyIntersectsZones(s, defaultQuarryZoneIds)))
       : [];
     const defaultSurveyId =
       activeFlight && defaultQuarrySurveys.some((s) => s.id === activeFlight.id)
@@ -2916,7 +3014,6 @@ export default function App() {
                   mode={isAllFlights ? 'all' : 'custom_flights'}
                   customModeValue="custom_flights"
                   selectedFlightIds={headerFlightSelectionIds}
-                  showStatusIndicator={isAdminView}
                   variant="header"
                   align="right"
                   disabled={currentSurveys.length === 0}
@@ -3272,107 +3369,60 @@ export default function App() {
                       </span>
                     </h2>
                     <p className="text-xs text-gray-400 mt-1">
-                      {isAdminView
-                        ? `Registro de todos los vuelos (${currentSurveys.length}) con control visual de estado operativo (Activo, Pendiente, Archivado).`
-                        : `Listado completo de vuelos y levantamientos topográficos de la explotación seleccionada (${currentSurveys.length}).`}
+                      Listado completo de vuelos y levantamientos topográficos de la explotación seleccionada ({currentSurveys.length}).
                     </p>
                   </div>
 
-                  {authenticatedRole === 'admin' && currentUserRole === 'admin' && (
-                    <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          downloadFlightsCsvTemplate({
-                            client: activeClient || clients[0] || null,
-                            zones: currentQuarryZones,
-                          });
-                          showToast('Modelo CSV Vuelos', 'Plantilla CSV de vuelos descargada para rellenar e importar.');
-                        }}
-                        className="flex-1 sm:flex-initial justify-center px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-sky-300 border border-gray-700 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition cursor-pointer"
-                        title="Descargar archivo CSV modelo para carga masiva de vuelos"
-                      >
-                        <Download className="w-3.5 h-3.5" /> Modelo CSV
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setWorkspaceCsvMode('flights');
-                          setShowWorkspaceCsvModal(true);
-                        }}
-                        className="flex-1 sm:flex-initial justify-center px-3 py-1.5 bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold rounded-lg shadow flex items-center gap-1.5 transition cursor-pointer"
-                        title="Importar vuelos masivamente desde un archivo CSV"
-                      >
-                        <Upload className="w-3.5 h-3.5" /> Importar CSV
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleOpenAddFlight}
-                        className="flex-1 sm:flex-initial justify-center px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg shadow flex items-center gap-1.5 transition cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" /> Nuevo Vuelo
-                      </button>
-                    </div>
-                  )}
-                </div>
+                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                    <button
+                      type="button"
+                      disabled={isGeneratingPdf || sortedDisplayedSurveys.length === 0}
+                      onClick={handlePrintFlightsListPdf}
+                      className="flex-1 sm:flex-initial justify-center px-3 py-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-semibold rounded-lg shadow flex items-center gap-1.5 transition cursor-pointer"
+                      title="Imprimir o descargar PDF con el listado de vuelos"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      {isGeneratingPdf ? 'Generando...' : 'Imprimir PDF'}
+                    </button>
 
-                {/* Filter Chips by Survey Status (Admin only) */}
-                {isAdminView && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4 bg-[#303742] p-2.5 rounded-xl border border-gray-800">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs text-gray-400 font-medium mr-1 flex items-center gap-1.5">
-                        <Filter className="w-3.5 h-3.5 text-blue-400" /> Filtrar por Estado:
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setFlightStatusFilter('all')}
-                        className={`px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${flightStatusFilter === 'all'
-                          ? 'bg-blue-600 text-white shadow-sm'
-                          : 'bg-gray-800 text-gray-300 hover:bg-gray-700 border border-gray-700/60'
-                          }`}
-                      >
-                        Todos ({flightStatusCounts.all})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setFlightStatusFilter('active')}
-                        className={`px-3 py-1 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer ${flightStatusFilter === 'active'
-                          ? 'bg-emerald-600 text-white shadow-sm ring-1 ring-emerald-400/50'
-                          : 'bg-emerald-950/40 text-emerald-300 hover:bg-emerald-900/50 border border-emerald-500/30'
-                          }`}
-                      >
-                        <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-                        Activos ({flightStatusCounts.active})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setFlightStatusFilter('pending')}
-                        className={`px-3 py-1 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer ${flightStatusFilter === 'pending'
-                          ? 'bg-amber-600 text-white shadow-sm ring-1 ring-amber-400/50'
-                          : 'bg-amber-950/40 text-amber-300 hover:bg-amber-900/50 border border-amber-500/30'
-                          }`}
-                      >
-                        <span className="w-2 h-2 rounded-full bg-amber-400"></span>
-                        Pendientes ({flightStatusCounts.pending})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setFlightStatusFilter('archived')}
-                        className={`px-3 py-1 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer ${flightStatusFilter === 'archived'
-                          ? 'bg-slate-600 text-white shadow-sm ring-1 ring-slate-400/50'
-                          : 'bg-slate-900/60 text-slate-300 hover:bg-slate-800 border border-slate-700/60'
-                          }`}
-                      >
-                        <span className="w-2 h-2 rounded-full bg-slate-400"></span>
-                        Archivados ({flightStatusCounts.archived})
-                      </button>
-                    </div>
-
-                    <span className="text-[11px] text-gray-400 font-mono">
-                      Mostrando <strong className="text-white">{displayedSurveys.length}</strong> de {currentSurveys.length} vuelos
-                    </span>
+                    {authenticatedRole === 'admin' && currentUserRole === 'admin' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            downloadFlightsCsvTemplate({
+                              client: activeClient || clients[0] || null,
+                              zones: currentQuarryZones,
+                            });
+                            showToast('Modelo CSV Vuelos', 'Plantilla CSV de vuelos descargada para rellenar e importar.');
+                          }}
+                          className="flex-1 sm:flex-initial justify-center px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-sky-300 border border-gray-700 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition cursor-pointer"
+                          title="Descargar archivo CSV modelo para carga masiva de vuelos"
+                        >
+                          <Download className="w-3.5 h-3.5" /> Modelo CSV
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setWorkspaceCsvMode('flights');
+                            setShowWorkspaceCsvModal(true);
+                          }}
+                          className="flex-1 sm:flex-initial justify-center px-3 py-1.5 bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold rounded-lg shadow flex items-center gap-1.5 transition cursor-pointer"
+                          title="Importar vuelos masivamente desde un archivo CSV"
+                        >
+                          <Upload className="w-3.5 h-3.5" /> Importar CSV
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleOpenAddFlight}
+                          className="flex-1 sm:flex-initial justify-center px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg shadow flex items-center gap-1.5 transition cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" /> Nuevo Vuelo
+                        </button>
+                      </>
+                    )}
                   </div>
-                )}
+                </div>
 
                 {/* Admin Zone Management Strip inside Flights Tab */}
                 {authenticatedRole === 'admin' && currentUserRole === 'admin' && currentQuarryZones.length > 0 && (
@@ -3381,7 +3431,7 @@ export default function App() {
                       <Layers className="w-3.5 h-3.5 text-cyan-400" /> Zonas ({currentQuarryZones.length}):
                     </span>
                     {currentQuarryZones.map((z) => {
-                      const zFlightsCount = currentSurveys.filter((s) => s.zoneId === z.id).length;
+                      const zFlightsCount = currentSurveys.filter((s) => surveyHasZone(s, z.id)).length;
                       return (
                         <div
                           key={`flight-zone-chip-${z.id}`}
@@ -3404,7 +3454,7 @@ export default function App() {
                             type="button"
                             onClick={() => handleDeleteZone(z)}
                             className="p-0.5 text-red-400 hover:text-red-300 hover:bg-red-500/15 rounded cursor-pointer"
-                            title={`Eliminar zona ${z.name} y sus ${zFlightsCount} vuelo(s)`}
+                            title={`Eliminar zona ${z.name} (${zFlightsCount} vuelo(s) vinculados)`}
                             aria-label={`Eliminar zona ${z.name}`}
                           >
                             <Trash2 className="w-3 h-3" />
@@ -3417,7 +3467,9 @@ export default function App() {
 
                 {/* RESPONSIVE FLIGHTS TABLE (mobile hides secondary columns, desktop shows all) */}
                 {(() => {
-                  const flightsDistinctZoneIds = new Set(sortedDisplayedSurveys.map((s) => s.zoneId));
+                  const flightsDistinctZoneIds = new Set(
+                    sortedDisplayedSurveys.flatMap((s) => getSurveyZoneIds(s))
+                  );
                   const showFlightsZoneColumn =
                     currentQuarryZones.length > 1 || flightsDistinctZoneIds.size > 1;
                   return (
@@ -3460,16 +3512,6 @@ export default function App() {
                             className="hidden md:table-cell p-2.5 lg:p-3"
                           />
                         )}
-                        {isAdminView && (
-                          <SortableTh
-                            label="Estado del Vuelo"
-                            sortKey="status"
-                            sortState={flightsTableSort}
-                            onSort={(key) => setFlightsTableSort((prev) => toggleSortState(prev, key))}
-                            align="center"
-                            className="hidden md:table-cell p-2.5 lg:p-3"
-                          />
-                        )}
                         <SortableTh
                           label={
                             <>
@@ -3491,37 +3533,39 @@ export default function App() {
                         />
                         <th className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">
                           <span className="md:hidden">Acción</span>
-                          <span className="hidden md:inline">{isAdminView ? 'Acción de Trabajo' : 'Cubicación'}</span>
+                          <span className="hidden md:inline">{isAdminView ? 'Acciones' : 'Cubicación'}</span>
                         </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-800/60">
                       {sortedDisplayedSurveys.length === 0 ? (
                         <tr>
-                          <td colSpan={(isAdminView ? 8 : 7) - (showFlightsZoneColumn ? 0 : 1)} className="p-6 md:p-8 text-center text-gray-400">
-                            {isAdminView
-                              ? 'No hay vuelos que coincidan con el filtro de estado seleccionado.'
-                              : 'No hay vuelos registrados para esta explotación.'}
+                          <td colSpan={7 - (showFlightsZoneColumn ? 0 : 1)} className="p-6 md:p-8 text-center text-gray-400">
+                            No hay vuelos registrados para esta explotación.
                           </td>
                         </tr>
                       ) : (
                         sortedDisplayedSurveys.map((flight, rowIdx) => {
-                          const isActiveFlightSession =
-                            !isAllFlights && headerSelectedSurveyIds.has(flight.id);
-                          const linkedZone = currentQuarryZones.find((z) => z.id === flight.zoneId);
-                          const linkedQuarry = linkedZone ? quarries.find((q) => q.id === linkedZone.quarryId) : undefined;
+                          const linkedZones = getSurveyZones(flight, currentQuarryZones);
+                          const linkedZoneIds = getSurveyZoneIds(flight);
+                          const linkedQuarries = Array.from(
+                            new Map(
+                              linkedZones
+                                .map((z) => quarries.find((q) => q.id === z.quarryId))
+                                .filter((q): q is Quarry => Boolean(q))
+                                .map((q) => [q.id, q])
+                            ).values()
+                          );
                           const flightStockpiles = currentStockpiles.filter((st) => st.surveyId === flight.id);
-                          const currentStatus = flight.status || 'archived';
 
                           return (
                             <tr
                               key={flight.id}
-                              className={`transition ${isActiveFlightSession ? 'bg-emerald-950/35 border-l-2 border-emerald-400 hover:bg-emerald-950/45' : 'odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a]'
-                                }`}
+                              className="transition odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a]"
                             >
                               <td className="hidden md:table-cell p-2.5 lg:p-3 whitespace-nowrap">
                                 <div className="flex items-center gap-2">
-                                  <div className={`p-1.5 rounded-lg shrink-0 ${isActiveFlightSession ? 'bg-emerald-500/20 text-emerald-400' : 'bg-gray-800 text-blue-400'}`}>
+                                  <div className="p-1.5 rounded-lg shrink-0 bg-gray-800 text-blue-400">
                                     <Plane className="w-3.5 h-3.5" />
                                   </div>
                                   <span
@@ -3534,17 +3578,6 @@ export default function App() {
                               </td>
                               <td className="px-2 py-2.5 md:p-2.5 lg:p-3 font-semibold text-white max-w-[165px] sm:max-w-[230px] md:max-w-none">
                                 <div className="md:hidden flex items-center gap-1.5 text-[11px] font-mono text-sky-300 mb-0.5">
-                                  {isAdminView && (
-                                    <span
-                                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                        currentStatus === 'active'
-                                          ? 'bg-emerald-400'
-                                          : currentStatus === 'pending'
-                                            ? 'bg-amber-400'
-                                            : 'bg-slate-400'
-                                      }`}
-                                    />
-                                  )}
                                   <span className="truncate">{flight.flightCode}</span>
                                   <span className="text-gray-400">· {formatDateEu(flight.surveyDate)}</span>
                                 </div>
@@ -3552,16 +3585,13 @@ export default function App() {
                                   <span className="text-white text-xs md:text-sm font-bold truncate md:whitespace-normal block">
                                     {flight.notes || `Misión ${flight.flightCode}`}
                                   </span>
-                                  {isAdminView && isActiveFlightSession && (
-                                    <span className="hidden md:inline-flex px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-xs font-mono border border-emerald-500/40 items-center gap-1">
-                                      <CheckCircle className="w-3.5 h-3.5" /> ACTIVO PARA TRABAJAR
-                                    </span>
-                                  )}
                                 </div>
                                 <div className="md:hidden flex flex-wrap items-center gap-1 mt-1 text-[10px] font-normal">
-                                  {showFlightsZoneColumn && linkedZone && (
-                                    <span className="px-1.5 py-0.5 rounded bg-[#0b0f17] border border-gray-700 text-cyan-300 truncate max-w-[110px]">
-                                      {linkedZone.name}
+                                  {showFlightsZoneColumn && (linkedZones.length > 0 || linkedZoneIds.length > 0) && (
+                                    <span className="px-1.5 py-0.5 rounded bg-[#0b0f17] border border-gray-700 text-cyan-300 truncate max-w-[140px]">
+                                      {linkedZones.length > 0
+                                        ? linkedZones.map((z) => z.name).join(', ')
+                                        : linkedZoneIds.map((id) => `Zona #${id}`).join(', ')}
                                     </span>
                                   )}
                                   <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-mono">
@@ -3601,14 +3631,34 @@ export default function App() {
                                 <td className="hidden md:table-cell p-2.5 lg:p-3">
                                   <div className="space-y-1.5">
                                     <div className="flex flex-wrap items-center gap-1">
-                                      {isAllQuarries && linkedQuarry && (
-                                        <span className="inline-block px-2 py-0.5 rounded bg-blue-500/15 border border-blue-500/30 text-blue-300 text-xs font-semibold">
-                                          {linkedQuarry.name}
-                                        </span>
+                                      {isAllQuarries &&
+                                        linkedQuarries.map((q) => (
+                                          <span
+                                            key={`flight-q-${flight.id}-${q.id}`}
+                                            className="inline-block px-2 py-0.5 rounded bg-blue-500/15 border border-blue-500/30 text-blue-300 text-xs font-semibold"
+                                          >
+                                            {q.name}
+                                          </span>
+                                        ))}
+                                      {linkedZones.length > 0 ? (
+                                        linkedZones.map((z) => (
+                                          <span
+                                            key={`flight-z-${flight.id}-${z.id}`}
+                                            className="inline-block px-2 py-0.5 rounded bg-[#0b0f17] border border-gray-700 text-cyan-300 text-xs font-medium"
+                                          >
+                                            {z.name}
+                                          </span>
+                                        ))
+                                      ) : (
+                                        linkedZoneIds.map((zId) => (
+                                          <span
+                                            key={`flight-z-${flight.id}-${zId}`}
+                                            className="inline-block px-2 py-0.5 rounded bg-[#0b0f17] border border-gray-700 text-cyan-300 text-xs font-medium"
+                                          >
+                                            Zona #{zId}
+                                          </span>
+                                        ))
                                       )}
-                                      <span className="inline-block px-2 py-0.5 rounded bg-[#0b0f17] border border-gray-700 text-cyan-300 text-xs font-medium">
-                                        {linkedZone ? linkedZone.name : `Zona #${flight.zoneId}`}
-                                      </span>
                                     </div>
                                     <div className="flex flex-wrap items-center gap-1">
                                       <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-mono text-xs font-bold">
@@ -3624,59 +3674,6 @@ export default function App() {
                                           + Acopio
                                         </button>
                                       )}
-                                    </div>
-                                  </div>
-                                </td>
-                              )}
-
-                              {/* Indicador Visual de Estado (Admin only) */}
-                              {isAdminView && (
-                                <td className="hidden md:table-cell p-2.5 lg:p-3 text-center">
-                                  <div className="inline-flex flex-col items-center gap-1">
-                                    {currentStatus === 'active' && (
-                                      <span
-                                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shadow-sm"
-                                        title="Vuelo Activo: Procesado y disponible para cálculos volumétricos"
-                                      >
-                                        <CheckCircle className="w-3.5 h-3.5 text-emerald-400" />
-                                        <span>Activo (Active)</span>
-                                      </span>
-                                    )}
-
-                                    {currentStatus === 'pending' && (
-                                      <span
-                                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30 shadow-sm"
-                                        title="Vuelo Pendiente: En revisión, validación o calibración de puntos de apoyo GNSS"
-                                      >
-                                        <span className="w-2 h-2 rounded-full bg-amber-400"></span>
-                                        <Clock className="w-3.5 h-3.5 text-amber-400" />
-                                        <span>Pendiente (Pending)</span>
-                                      </span>
-                                    )}
-
-                                    {currentStatus === 'archived' && (
-                                      <span
-                                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-slate-500/15 text-slate-400 border border-slate-500/30 shadow-sm"
-                                        title="Vuelo Archivado: Histórico de campañas anteriores"
-                                      >
-                                        <span className="w-2 h-2 rounded-full bg-slate-400"></span>
-                                        <Archive className="w-3.5 h-3.5 text-slate-400" />
-                                        <span>Archivado</span>
-                                      </span>
-                                    )}
-
-                                    {/* Selector rápido para Administrador */}
-                                    <div className="flex items-center justify-center gap-1 mt-1">
-                                      <select
-                                        value={currentStatus}
-                                        onChange={(e) => handleUpdateFlightStatus(flight.id, e.target.value as SurveyStatus)}
-                                        className="bg-[#0b0f17] text-xs text-gray-300 border border-gray-700 rounded px-1.5 py-0.5 focus:outline-none hover:border-gray-500 cursor-pointer"
-                                        title="Cambiar estado del vuelo (Admin)"
-                                      >
-                                        <option value="active">Cambiar a Activo</option>
-                                        <option value="pending">Cambiar a Pendiente</option>
-                                        <option value="archived">Cambiar a Archivado</option>
-                                      </select>
                                     </div>
                                   </div>
                                 </td>
@@ -3698,29 +3695,6 @@ export default function App() {
                               </td>
                               <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">
                                 <div className="flex items-center justify-end gap-1 md:gap-1.5">
-                                  {isAdminView && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleActivateFlight(flight.id)}
-                                      className={`px-2 py-1 md:px-3 md:py-1.5 rounded-lg text-[11px] md:text-[13px] font-semibold shadow flex items-center gap-1 md:gap-1.5 transition cursor-pointer ${isActiveFlightSession
-                                        ? 'bg-emerald-600 text-white cursor-default ring-1 ring-emerald-400'
-                                        : 'bg-blue-600 hover:bg-blue-500 text-white'
-                                        }`}
-                                      title={isActiveFlightSession ? 'Vuelo actualmente activo para cálculos' : 'Activar este vuelo para trabajar'}
-                                    >
-                                      {isActiveFlightSession ? (
-                                        <>
-                                          <CheckCircle className="w-3.5 h-3.5" />
-                                          <span className="hidden sm:inline">Activo</span>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <Plane className="w-3.5 h-3.5" />
-                                          <span className="hidden md:inline">Activar para Trabajar</span>
-                                        </>
-                                      )}
-                                    </button>
-                                  )}
                                   <button
                                     type="button"
                                     onClick={() => handleActivateFlight(flight.id, 'tab-dashboard')}
@@ -3731,6 +3705,27 @@ export default function App() {
                                   </button>
                                   {authenticatedRole === 'admin' && currentUserRole === 'admin' && (
                                     <>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const firstZone = linkedZones[0];
+                                          const linkedQ = firstZone
+                                            ? quarries.find((q) => q.id === firstZone.quarryId)
+                                            : activeQuarry;
+                                          setCopyStockpilesModal({
+                                            open: true,
+                                            clientId: linkedQ?.clientId ?? activeClient?.id,
+                                            zoneId: firstZone?.id ?? linkedZoneIds[0],
+                                            sourceSurveyId: flight.id,
+                                          });
+                                        }}
+                                        disabled={flightStockpiles.length === 0}
+                                        className="hidden sm:inline-flex px-2 py-1.5 bg-cyan-600/15 hover:bg-cyan-600/30 disabled:opacity-40 text-cyan-300 rounded-lg border border-cyan-500/30 text-[13px] transition cursor-pointer items-center gap-1"
+                                        title="Copiar acopios de este vuelo a otro vuelo (sin desmonte ni terraplén)"
+                                        aria-label={`Copiar acopios del vuelo ${flight.flightCode}`}
+                                      >
+                                        <Copy className="w-3.5 h-3.5" />
+                                      </button>
                                       <button
                                         type="button"
                                         onClick={() => handleOpenEditFlight(flight)}
@@ -3778,7 +3773,7 @@ export default function App() {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-bold text-white text-sm">
-                        {isAdminView ? 'Vuelo de Trabajo Activo:' : 'Vuelo Seleccionado:'}
+                        Vuelo Seleccionado:
                       </span>
                       <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-mono border border-emerald-500/40 font-bold">
                         {isAllFlights
@@ -3880,7 +3875,7 @@ export default function App() {
 
                 <div className="hidden md:block glass-panel p-4 rounded-xl border border-gray-800 relative overflow-hidden group hover:border-purple-500/40 transition">
                   <div className="flex items-center justify-between text-xs text-gray-400 font-medium uppercase tracking-wider">
-                    <span>{isAdminView ? 'Vuelo Activo' : 'Vuelo Seleccionado'}</span>
+                    <span>Vuelo Seleccionado</span>
                     <span className="w-2 h-2 rounded-full bg-emerald-400" />
                   </div>
                   <h3 className="text-lg sm:text-xl font-bold text-white mt-1.5 truncate">
@@ -3973,6 +3968,24 @@ export default function App() {
                             </button>
                             <button
                               type="button"
+                              onClick={() =>
+                                setCopyStockpilesModal({
+                                  open: true,
+                                  clientId: activeClient?.id,
+                                  zoneId:
+                                    selectedZoneFilterIds.length === 1
+                                      ? selectedZoneFilterIds[0]
+                                      : activeZone?.id,
+                                  sourceSurveyId: activeFlight?.id,
+                                })
+                              }
+                              className="px-3 py-1.5 bg-cyan-700 hover:bg-cyan-600 text-white text-xs font-semibold rounded-lg shadow flex items-center gap-1 transition cursor-pointer"
+                              title="Copiar acopios sin desmonte ni terraplén de un vuelo a otro dentro de la misma zona y cliente"
+                            >
+                              <Copy className="w-3.5 h-3.5" /> Copiar a Vuelo
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => handleOpenAddStockpile(activeFlight?.id)}
                               className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg shadow flex items-center gap-1 transition cursor-pointer"
                             >
@@ -4051,7 +4064,6 @@ export default function App() {
                                 {
                                   filterSummary: tableFilterSummary,
                                   fileTag: 'Tabla_Filtrada',
-                                  includeFlightStatus: isAdminView,
                                 }
                               );
                               showToast(
@@ -4071,66 +4083,314 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Zone Filter Chips (hidden when selected flight(s) only span 1 zone) */}
-                    {hasMultipleSelectedFlightZones && (
+                    {/* Zone Filter Chips (multi-select when quarry or flights span multiple zones) */}
+                    {showZoneFilterControls && (
                       <div className="space-y-2 mb-4 bg-[#0b0f17]/60 p-2.5 rounded-xl border border-gray-800">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs text-gray-400 font-medium mr-1 flex items-center gap-1">
-                            <Sliders className="w-3.5 h-3.5 text-blue-500" /> Filtrar Zona:
+                          <span className="text-xs text-gray-400 font-medium mr-1 flex items-center gap-1 whitespace-nowrap">
+                            <Sliders className="w-3.5 h-3.5 text-blue-500" /> Filtrar Zona(s):
                           </span>
                           <button
                             type="button"
-                            onClick={() => setActiveZoneFilter('all')}
-                            className={`px-2.5 py-1 text-xs rounded-lg font-medium transition cursor-pointer ${activeZoneFilter === 'all'
-                              ? 'bg-blue-600 text-white'
-                              : 'bg-[#0b0f17] text-gray-300 border border-gray-700 hover:bg-gray-800'
-                              }`}
+                            onClick={() => setSelectedZoneFilterIds([])}
+                            className={`px-2.5 py-1 text-xs rounded-lg font-medium transition cursor-pointer whitespace-nowrap shrink-0 ${
+                              selectedZoneFilterIds.length === 0
+                                ? 'bg-blue-600 text-white'
+                                : 'bg-[#0b0f17] text-gray-300 border border-gray-700 hover:bg-gray-800'
+                            }`}
                           >
                             Todas las Zonas
                           </button>
-                          {currentQuarryZones.map((z) => (
-                            <div key={z.id} className="inline-flex items-center gap-0.5">
-                              <button
-                                type="button"
-                                onClick={() => setActiveZoneFilter(z.name)}
-                                className={`px-2.5 py-1 text-xs rounded-lg font-medium transition cursor-pointer ${activeZoneFilter === z.name
-                                  ? 'bg-blue-600 text-white'
-                                  : 'bg-[#0b0f17] text-gray-300 border border-gray-700 hover:bg-gray-800'
+                          {currentQuarryZones.map((z) => {
+                            const isZoneSelected = selectedZoneFilterIds.includes(z.id);
+                            return (
+                              <div key={z.id} className="inline-flex items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleZoneFilter(z.id)}
+                                  title={`Incluir o quitar ${z.code} — ${z.name} del filtro multi-zona`}
+                                  className={`px-2.5 py-1 text-xs rounded-lg font-medium transition cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                                    isZoneSelected
+                                      ? 'bg-blue-600 text-white shadow-sm'
+                                      : 'bg-[#0b0f17] text-gray-300 border border-gray-700 hover:bg-gray-800'
                                   }`}
-                              >
-                                {z.name}
-                              </button>
-                              {currentUserRole === 'admin' && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenEditZone(z)}
-                                  className="p-1 text-cyan-400 hover:text-cyan-300 hover:bg-gray-800 rounded cursor-pointer"
-                                  title={`Editar zona ${z.name}`}
                                 >
-                                  <Edit className="w-3 h-3" />
+                                  {isZoneSelected && <Check className="w-3 h-3 shrink-0" />}
+                                  <span>{z.name}</span>
                                 </button>
-                              )}
-                              {authenticatedRole === 'admin' && currentUserRole === 'admin' && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteZone(z)}
-                                  className="p-1 text-red-400 hover:text-red-300 hover:bg-red-500/15 rounded cursor-pointer"
-                                  title={`Eliminar zona ${z.name} y sus vuelos vinculados`}
-                                  aria-label={`Eliminar zona ${z.name}`}
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                </button>
-                              )}
-                            </div>
-                          ))}
+                                {currentUserRole === 'admin' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenEditZone(z)}
+                                    className="p-1 text-cyan-400 hover:text-cyan-300 hover:bg-gray-800 rounded cursor-pointer"
+                                    title={`Editar zona ${z.name}`}
+                                  >
+                                    <Edit className="w-3 h-3" />
+                                  </button>
+                                )}
+                                {authenticatedRole === 'admin' && currentUserRole === 'admin' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteZone(z)}
+                                    className="p-1 text-red-400 hover:text-red-300 hover:bg-red-500/15 rounded cursor-pointer"
+                                    title={`Eliminar zona ${z.name} y sus vuelos vinculados`}
+                                    aria-label={`Eliminar zona ${z.name}`}
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
                     )}
 
-                    {/* Table of individual Stockpiles (Responsive) */}
+                    {/* Segmented Switcher when >= 2 flights are selected: Desglose vs Comparativa entre Vuelos */}
+                    {tableFilteredSurveys.length >= 2 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                        <div
+                          className="inline-flex items-center bg-[#0b0f17] border border-gray-800 rounded-lg p-1 text-xs"
+                          role="tablist"
+                          aria-label="Modo de visualización de acopios"
+                        >
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={stockpilesTableViewMode === 'breakdown'}
+                            onClick={() => setStockpilesTableViewMode('breakdown')}
+                            className={`px-3 py-1.5 rounded-md font-semibold transition cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                              stockpilesTableViewMode === 'breakdown'
+                                ? 'bg-blue-600 text-white shadow-sm'
+                                : 'text-gray-400 hover:text-white'
+                            }`}
+                          >
+                            <CubesIcon className="w-3.5 h-3.5" />
+                            <span>Desglose por Acopio</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={stockpilesTableViewMode === 'comparison'}
+                            onClick={() => setStockpilesTableViewMode('comparison')}
+                            className={`px-3 py-1.5 rounded-md font-semibold transition cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                              stockpilesTableViewMode === 'comparison'
+                                ? 'bg-cyan-600 text-white shadow-sm'
+                                : 'text-gray-400 hover:text-white'
+                            }`}
+                          >
+                            <GitCompareArrows className="w-3.5 h-3.5" />
+                            <span>Comparativa entre Vuelos ({tableFilteredSurveys.length})</span>
+                          </button>
+                        </div>
+                        {stockpilesTableViewMode === 'comparison' && (
+                          <span className="text-[11px] text-gray-400">
+                            Comparación cronológica por acopio y zona entre los vuelos filtrados
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Table of individual Stockpiles OR Multi-Flight Comparison Matrix */}
                     <div>
-                      {(() => {
+                      {stockpilesTableViewMode === 'comparison' && tableFilteredSurveys.length >= 2 ? (
+                        (() => {
+                          const chronSurveys = [...tableFilteredSurveys].sort(
+                            (a, b) => a.surveyDate.localeCompare(b.surveyDate) || a.id - b.id
+                          );
+                          const compColCount = 3 + chronSurveys.length;
+                          const zoneBlocks = tableFilteredZones
+                            .map((z) => {
+                              const zSurveys = chronSurveys.filter((s) => surveyHasZone(s, z.id));
+                              if (zSurveys.length === 0) return null;
+                              const zSurveyIds = new Set(zSurveys.map((s) => s.id));
+                              const zStockpiles = tableFilteredStockpiles.filter((st) =>
+                                zSurveyIds.has(st.surveyId)
+                              );
+                              const compRows = buildZoneComparativeStockpiles(
+                                z,
+                                zStockpiles,
+                                zSurveys.length >= 2 ? zSurveys : chronSurveys
+                              );
+                              const quarryName = quarries.find((q) => q.id === z.quarryId)?.name || '';
+                              return { zone: z, zSurveys, quarryName, compRows };
+                            })
+                            .filter(
+                              (
+                                block
+                              ): block is {
+                                zone: Zone;
+                                zSurveys: Survey[];
+                                quarryName: string;
+                                compRows: ReturnType<typeof buildZoneComparativeStockpiles>;
+                              } => Boolean(block && block.compRows.length > 0)
+                            );
+
+                          return (
+                            <div className="overflow-x-auto -mx-1 px-1 sm:mx-0 sm:px-0">
+                              <table className="w-full md:min-w-[820px] text-left text-xs md:text-sm border-collapse">
+                                <thead>
+                                  <tr className="bg-[#253657] border-y border-slate-500/70 border-b-2 border-b-cyan-400/70 text-white uppercase font-bold tracking-wider text-[11px] md:text-xs">
+                                    <th className="hidden md:table-cell p-2.5 lg:p-3">Código</th>
+                                    <th className="px-2 py-2.5 md:p-2.5 lg:p-3">Acopio / Material</th>
+                                    {chronSurveys.map((s) => (
+                                      <th
+                                        key={`comp-th-${s.id}`}
+                                        className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right whitespace-nowrap"
+                                      >
+                                        <div className="font-mono text-sky-300">{s.flightCode}</div>
+                                        <div className="text-[10px] font-normal text-gray-300">
+                                          {formatDateEu(s.surveyDate)}
+                                        </div>
+                                      </th>
+                                    ))}
+                                    <th className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right whitespace-nowrap text-cyan-300">
+                                      Variación (1º → Últ.)
+                                    </th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-gray-800/60">
+                                  {zoneBlocks.length === 0 ? (
+                                    <tr>
+                                      <td colSpan={compColCount} className="p-6 text-center text-gray-400">
+                                        Selecciona al menos 2 vuelos que compartan una zona para comparar sus acopios.
+                                      </td>
+                                    </tr>
+                                  ) : (
+                                    zoneBlocks.map((block) => (
+                                      <React.Fragment key={`comp-zone-${block.zone.id}`}>
+                                        <tr className="bg-cyan-950/30 border-y border-cyan-800/60">
+                                          <td colSpan={compColCount} className="px-2.5 py-2 lg:px-3">
+                                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                                <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                                                <span className="font-bold text-white">
+                                                  {block.zone.name}
+                                                </span>
+                                                <span className="text-gray-500" aria-hidden="true">·</span>
+                                                <span className="font-mono text-[11px] font-semibold text-cyan-300">
+                                                  {block.zone.code}
+                                                </span>
+                                                {block.quarryName && (
+                                                  <>
+                                                    <span className="text-gray-500 hidden sm:inline" aria-hidden="true">·</span>
+                                                    <span className="text-[11px] text-gray-400 hidden sm:inline">
+                                                      {block.quarryName}
+                                                    </span>
+                                                  </>
+                                                )}
+                                              </div>
+                                              <div className="text-[11px] font-mono text-gray-300 tabular-nums">
+                                                {block.compRows.length}{' '}
+                                                {block.compRows.length === 1 ? 'acopio comparado' : 'acopios comparados'}
+                                                <span className="text-gray-500 mx-1.5" aria-hidden="true">·</span>
+                                                <span className="text-cyan-300">
+                                                  {block.zSurveys.length} {block.zSurveys.length === 1 ? 'vuelo' : 'vuelos'}
+                                                </span>
+                                              </div>
+                                            </div>
+                                          </td>
+                                        </tr>
+
+                                        {block.compRows.map((cRow, cIdx) => (
+                                          <tr
+                                            key={`comp-row-${block.zone.id}-${cRow.code}-${cIdx}`}
+                                            className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition"
+                                          >
+                                            <td className="hidden md:table-cell p-2.5 lg:p-3">
+                                              <span className="code-font text-[13px] font-semibold text-indigo-300 whitespace-nowrap">
+                                                {cRow.code}
+                                              </span>
+                                            </td>
+                                            <td className="px-2 py-2.5 md:p-2.5 lg:p-3">
+                                              <div className="font-semibold text-white">{cRow.name}</div>
+                                              <div className="text-[11px] text-blue-300 mt-0.5">
+                                                {cRow.material}
+                                              </div>
+                                            </td>
+                                            {chronSurveys.map((s) => {
+                                              const cell = cRow.bySurveyId.get(s.id);
+                                              if (!cell || !cell.hasData) {
+                                                return (
+                                                  <td
+                                                    key={`comp-cell-${block.zone.id}-${cIdx}-${s.id}`}
+                                                    className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right text-gray-500 font-mono"
+                                                  >
+                                                    —
+                                                  </td>
+                                                );
+                                              }
+                                              const isUncubed =
+                                                Math.abs(cell.fillM3) < 0.01 &&
+                                                Math.abs(cell.cutM3) < 0.01;
+                                              return (
+                                                <td
+                                                  key={`comp-cell-${block.zone.id}-${cIdx}-${s.id}`}
+                                                  className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right font-mono whitespace-nowrap tabular-nums"
+                                                >
+                                                  {isUncubed ? (
+                                                    <div>
+                                                      <div className="text-gray-400 font-semibold">0 m³</div>
+                                                      <div className="text-[10px] text-amber-300">
+                                                        Sin cubicar
+                                                      </div>
+                                                    </div>
+                                                  ) : (
+                                                    <div>
+                                                      <div className="text-blue-400 font-bold">
+                                                        {formatEsNumber(cell.netM3)} m³
+                                                      </div>
+                                                      <div className="text-[11px] text-cyan-300">
+                                                        {formatEsNumber(cell.tons, 1)} t
+                                                      </div>
+                                                      <div className="hidden lg:block text-[10px] text-gray-400">
+                                                        +{formatEsNumber(cell.fillM3)} / -{formatEsNumber(cell.cutM3)}
+                                                      </div>
+                                                    </div>
+                                                  )}
+                                                </td>
+                                              );
+                                            })}
+                                            <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right font-mono whitespace-nowrap tabular-nums">
+                                              {cRow.diffNetM3 === null || cRow.diffTons === null ? (
+                                                <span className="text-[11px] text-gray-500">1 vuelo</span>
+                                              ) : (
+                                                <div>
+                                                  <div
+                                                    className={`font-bold ${
+                                                      cRow.diffNetM3 > 0
+                                                        ? 'text-emerald-400'
+                                                        : cRow.diffNetM3 < 0
+                                                          ? 'text-rose-400'
+                                                          : 'text-gray-300'
+                                                    }`}
+                                                  >
+                                                    {cRow.diffNetM3 > 0 ? '+' : ''}
+                                                    {formatEsNumber(cRow.diffNetM3)} m³
+                                                  </div>
+                                                  <div className="text-[11px] text-gray-300">
+                                                    {cRow.diffTons > 0 ? '+' : ''}
+                                                    {formatEsNumber(cRow.diffTons, 1)} t
+                                                    {cRow.pctChange !== null
+                                                      ? ` (${cRow.pctChange > 0 ? '+' : ''}${formatEsNumber(cRow.pctChange, 1)}%)`
+                                                      : ''}
+                                                  </div>
+                                                </div>
+                                              )}
+                                            </td>
+                                          </tr>
+                                        ))}
+                                      </React.Fragment>
+                                    ))
+                                  )}
+                                </tbody>
+                              </table>
+                            </div>
+                          );
+                        })()
+                      ) : (() => {
                         const rows = tableSortedStockpileRows;
+                        const tableColCount = currentUserRole === 'admin' ? 11 : 10;
 
                         const sumFill = rows.reduce((acc, r) => acc + r.st.fillVolumeM3, 0);
                         const sumCut = rows.reduce((acc, r) => acc + r.st.cutVolumeM3, 0);
@@ -4143,6 +4403,74 @@ export default function App() {
                             );
                           return acc + area;
                         }, 0);
+
+                        interface ZoneTableGroup {
+                          key: string;
+                          hasZone: boolean;
+                          label: string;
+                          codeLabel: string;
+                          quarryLabel: string;
+                          sortKey: string;
+                          rows: typeof rows;
+                        }
+
+                        const groupsMap = new Map<string, ZoneTableGroup>();
+                        rows.forEach((row) => {
+                          const linkedZones =
+                            row.zones && row.zones.length > 0
+                              ? row.zones
+                              : row.zone
+                                ? [row.zone]
+                                : [];
+                          const sortedLinked = [...linkedZones].sort((a, b) =>
+                            (a.code || a.name).localeCompare(b.code || b.name, 'es', { numeric: true })
+                          );
+                          const hasZone = sortedLinked.length > 0;
+                          const key = hasZone
+                            ? `zone-${sortedLinked.map((z) => z.id).sort((a, b) => a - b).join('-')}`
+                            : 'unassigned';
+                          let grp = groupsMap.get(key);
+                          if (!grp) {
+                            const label = hasZone
+                              ? sortedLinked.map((z) => z.name).join(' · ')
+                              : 'Sin zona asignada';
+                            const codeLabel = sortedLinked
+                              .map((z) => z.code)
+                              .filter(Boolean)
+                              .join(' · ');
+                            const quarryLabel = Array.from(
+                              new Set(
+                                sortedLinked
+                                  .map((z) => quarries.find((q) => q.id === z.quarryId)?.name)
+                                  .filter((qName): qName is string => Boolean(qName))
+                              )
+                            ).join(', ');
+                            grp = {
+                              key,
+                              hasZone,
+                              label,
+                              codeLabel,
+                              quarryLabel,
+                              sortKey: hasZone
+                                ? sortedLinked.map((z) => `${z.code} ${z.name}`).join(' ')
+                                : 'zzzz-unassigned',
+                              rows: [],
+                            };
+                            groupsMap.set(key, grp);
+                          }
+                          grp.rows.push(row);
+                        });
+
+                        const zoneGroups = Array.from(groupsMap.values()).sort((a, b) => {
+                          if (a.hasZone !== b.hasZone) return a.hasZone ? -1 : 1;
+                          const cmp = a.sortKey.localeCompare(b.sortKey, 'es', { numeric: true });
+                          return stockpilesTableSort?.key === 'zone' &&
+                            stockpilesTableSort.direction === 'desc'
+                            ? -cmp
+                            : cmp;
+                        });
+                        const hasAnyZones = zoneGroups.some((g) => g.hasZone);
+                        const hasMultipleZoneGroups = zoneGroups.length > 1;
 
                         return (
                           <div className="overflow-x-auto -mx-1 px-1 sm:mx-0 sm:px-0">
@@ -4170,15 +4498,13 @@ export default function App() {
                                     onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
                                     className="hidden md:table-cell p-2.5 lg:p-3"
                                   />
-                                  {hasMultipleSelectedFlightZones && (
-                                    <SortableTh
-                                      label="Zona / Explotación"
-                                      sortKey="zone"
-                                      sortState={stockpilesTableSort}
-                                      onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
-                                      className="hidden md:table-cell p-2.5 lg:p-3"
-                                    />
-                                  )}
+                                  <SortableTh
+                                    label="Zona / Explotación"
+                                    sortKey="zone"
+                                    sortState={stockpilesTableSort}
+                                    onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
+                                    className="hidden md:table-cell p-2.5 lg:p-3"
+                                  />
                                   <SortableTh
                                     label="Material"
                                     sortKey="material"
@@ -4235,203 +4561,325 @@ export default function App() {
                               <tbody className="divide-y divide-gray-800/60">
                                 {rows.length === 0 ? (
                                   <tr>
-                                    <td colSpan={(currentUserRole === 'admin' ? 11 : 10) - (hasMultipleSelectedFlightZones ? 0 : 1)} className="p-6 text-center text-gray-400">
+                                    <td colSpan={tableColCount} className="p-6 text-center text-gray-400">
                                       No hay acopios registrados para el filtro seleccionado.
                                     </td>
                                   </tr>
                                 ) : (
-                                  rows.map(({ st, survey, zone }) => {
-                                    const areaVal =
-                                      st.areaM2 ??
+                                  zoneGroups.map((group) => {
+                                    const gFill = group.rows.reduce((acc, r) => acc + r.st.fillVolumeM3, 0);
+                                    const gCut = group.rows.reduce((acc, r) => acc + r.st.cutVolumeM3, 0);
+                                    const gNet = gFill - gCut;
+                                    const gTon =
                                       Math.round(
-                                        Math.max(Math.abs(st.fillVolumeM3 || 0), Math.abs(st.cutVolumeM3 || 0)) / 6.2
-                                      );
-                                    const linkedQuarry = zone
-                                      ? quarries.find((q) => q.id === zone.quarryId)
-                                      : activeQuarry;
+                                        group.rows.reduce((acc, r) => acc + r.st.tonnageEst, 0) * 10
+                                      ) / 10;
+                                    const gArea = group.rows.reduce((acc, r) => {
+                                      const area =
+                                        r.st.areaM2 ??
+                                        Math.round(
+                                          Math.max(
+                                            Math.abs(r.st.fillVolumeM3 || 0),
+                                            Math.abs(r.st.cutVolumeM3 || 0)
+                                          ) / 6.2
+                                        );
+                                      return acc + area;
+                                    }, 0);
+
                                     return (
-                                      <tr key={st.id} className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition">
-                                        <td className="hidden md:table-cell p-2.5 lg:p-3">
-                                          <span className="code-font text-[13px] font-semibold text-indigo-300 whitespace-nowrap">
-                                            {st.code}
-                                          </span>
-                                        </td>
-                                        <td className="px-2 py-2.5 md:p-2.5 lg:p-3 max-w-[155px] sm:max-w-[210px] md:max-w-none">
-                                          <div className="flex items-center gap-1.5">
-                                            <span className="font-semibold text-white truncate md:whitespace-normal">
-                                              {st.name}
-                                            </span>
-                                          </div>
-                                          <div className="md:hidden flex flex-wrap items-center gap-1 mt-0.5 text-[10px]">
-                                            {hasMultipleSelectedFlightZones && zone && (
-                                              <span className="text-cyan-300 truncate max-w-[95px]">
-                                                {zone.name}
-                                              </span>
-                                            )}
-                                            <button
-                                              type="button"
-                                              onClick={() => handleOpenEditStockpile(st)}
-                                              className="px-1.5 py-0.5 rounded bg-blue-500/10 border border-blue-500/30 text-blue-300 inline-flex items-center gap-0.5 truncate max-w-[115px] cursor-pointer"
-                                              title="Cambiar material y densidad"
-                                            >
-                                              <span className="truncate">{st.material}</span>
-                                            </button>
-                                          </div>
-                                        </td>
-                                        <td className="hidden md:table-cell p-2.5 lg:p-3">
-                                          {survey ? (
-                                            <div>
-                                              <div className="font-mono text-sky-300 font-semibold">
-                                                {survey.flightCode}
-                                              </div>
-                                              <div className="text-xs text-gray-400 font-mono">
-                                                {formatDateEu(survey.surveyDate)}
-                                              </div>
-                                            </div>
-                                          ) : (
-                                            <span className="text-gray-500">—</span>
-                                          )}
-                                        </td>
-                                        {hasMultipleSelectedFlightZones && (
-                                          <td className="hidden md:table-cell p-2.5 lg:p-3">
-                                            {zone ? (
-                                              <div>
-                                                <div className="text-cyan-300 font-medium">{zone.name}</div>
-                                                <div className="text-xs text-gray-400">
-                                                  {linkedQuarry?.name || zone.code}
+                                      <React.Fragment key={`zone-group-${group.key}`}>
+                                        {hasAnyZones && (
+                                          <tr className="bg-cyan-950/30 border-y border-cyan-800/60">
+                                            <td colSpan={tableColCount} className="px-2.5 py-2 lg:px-3">
+                                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                                  <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                                                  <span className="font-bold text-white">
+                                                    {group.label}
+                                                  </span>
+                                                  {group.codeLabel && (
+                                                    <>
+                                                      <span className="text-gray-500" aria-hidden="true">·</span>
+                                                      <span className="font-mono text-[11px] font-semibold text-cyan-300">
+                                                        {group.codeLabel}
+                                                      </span>
+                                                    </>
+                                                  )}
+                                                  {group.quarryLabel && (
+                                                    <>
+                                                      <span className="text-gray-500 hidden sm:inline" aria-hidden="true">·</span>
+                                                      <span className="text-[11px] text-gray-400 hidden sm:inline">
+                                                        {group.quarryLabel}
+                                                      </span>
+                                                    </>
+                                                  )}
+                                                </div>
+                                                <div className="flex items-center gap-2 text-[11px] font-mono text-gray-300 tabular-nums shrink-0">
+                                                  <span>
+                                                    {group.rows.length} {group.rows.length === 1 ? 'acopio' : 'acopios'}
+                                                  </span>
+                                                  <span className="text-gray-500" aria-hidden="true">·</span>
+                                                  <span className="text-cyan-300 font-semibold">
+                                                    {formatEsNumber(gNet)} m³ ({formatEsNumber(gTon, 1)} t)
+                                                  </span>
                                                 </div>
                                               </div>
-                                            ) : (
-                                              <span className="text-gray-500">—</span>
-                                            )}
-                                          </td>
+                                            </td>
+                                          </tr>
                                         )}
-                                        <td className="hidden md:table-cell p-2.5 lg:p-3">
-                                          <button
-                                            type="button"
-                                            onClick={() => handleOpenEditStockpile(st)}
-                                            className="text-left text-blue-400 hover:text-blue-300 inline-flex items-center gap-1.5 group cursor-pointer"
-                                            title="Cambiar material (catálogo o personalizado) y densidad"
-                                          >
-                                            <span>{st.material}</span>
-                                            <span className="p-1 bg-gray-800/80 group-hover:bg-gray-700 text-blue-400 rounded border border-gray-700 transition shrink-0">
-                                              <Sliders className="w-3 h-3" />
-                                            </span>
-                                          </button>
-                                        </td>
-                                        <td className="hidden md:table-cell p-2.5 lg:p-3 text-right whitespace-nowrap">
-                                          {currentUserRole === 'admin' ? (
-                                            <InlineDensityCell
-                                              value={st.densityTonM3 || 1.68}
-                                              stockpileName={st.name}
-                                              onCommit={(nextDensity) => handleQuickUpdateStockpileDensity(st, nextDensity)}
-                                            />
-                                          ) : (
-                                            <span className="font-mono text-amber-300 font-semibold text-sm">
-                                              {formatEsNumber(st.densityTonM3 || 1.68, 2)} t/m³
-                                            </span>
-                                          )}
-                                        </td>
-                                        <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right font-mono text-xs md:text-sm whitespace-nowrap">
-                                          <div className="text-emerald-400 font-semibold md:font-normal">
-                                            +{formatEsNumber(st.fillVolumeM3)} m³
-                                          </div>
-                                          {st.cutVolumeM3 > 0 && (
-                                            <div className="md:hidden text-[10px] text-red-400">
-                                              -{formatEsNumber(st.cutVolumeM3)} m³
-                                            </div>
-                                          )}
-                                        </td>
-                                        <td className="hidden md:table-cell p-2.5 lg:p-3 text-right font-mono text-red-400 whitespace-nowrap">
-                                          -{formatEsNumber(st.cutVolumeM3)} m³
-                                        </td>
-                                        <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right font-mono text-xs md:text-sm whitespace-nowrap">
-                                          <div className="text-blue-400 font-bold">
-                                            {formatEsNumber(st.netVolumeM3)} m³
-                                          </div>
-                                          <div className="text-[11px] md:text-[13px] text-cyan-300 font-bold">
-                                            {formatEsNumber(st.tonnageEst, 1)} t
-                                          </div>
-                                          <div className="hidden md:block text-xs text-purple-300">
-                                            {formatEsNumber(areaVal)} m²
-                                          </div>
-                                        </td>
-                                        <td className="px-1.5 py-2.5 md:p-2.5 lg:p-3 text-center">
-                                          <div className="inline-flex items-center justify-center gap-1 md:gap-1.5">
-                                            {st.photoUrl ? (
-                                              <button
-                                                type="button"
-                                                onClick={() => setPreviewStockpilePhoto(st)}
-                                                className="w-8 h-8 md:w-9 md:h-9 rounded-lg overflow-hidden border border-gray-700 hover:border-cyan-400 transition shrink-0 cursor-pointer"
-                                                title={`Ver fotografía de ${st.name}`}
-                                              >
-                                                <img
-                                                  src={getAuthenticatedPhotoSrc(st.photoUrl)}
-                                                  alt={`Foto ${st.name}`}
-                                                  className="w-full h-full object-cover"
-                                                />
-                                              </button>
-                                            ) : (
-                                              currentUserRole !== 'admin' && (
-                                                <span className="text-[11px] md:text-xs text-gray-500">
-                                                  <span className="md:hidden">—</span>
-                                                  <span className="hidden md:inline">Sin foto</span>
+
+                                        {group.rows.map(({ st, survey, zone, zones: surveyZones }) => {
+                                          const areaVal =
+                                            st.areaM2 ??
+                                            Math.round(
+                                              Math.max(Math.abs(st.fillVolumeM3 || 0), Math.abs(st.cutVolumeM3 || 0)) / 6.2
+                                            );
+                                          const linkedZones =
+                                            surveyZones && surveyZones.length > 0
+                                              ? surveyZones
+                                              : zone
+                                                ? [zone]
+                                                : [];
+                                          const linkedQuarries = Array.from(
+                                            new Map(
+                                              linkedZones
+                                                .map((z) => quarries.find((q) => q.id === z.quarryId))
+                                                .filter((q): q is Quarry => Boolean(q))
+                                                .map((q) => [q.id, q])
+                                            ).values()
+                                          );
+                                          return (
+                                            <tr key={st.id} className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition">
+                                              <td className="hidden md:table-cell p-2.5 lg:p-3">
+                                                <span className="code-font text-[13px] font-semibold text-indigo-300 whitespace-nowrap">
+                                                  {st.code}
                                                 </span>
-                                              )
-                                            )}
-                                            {currentUserRole === 'admin' && (
-                                              <label
-                                                className={`p-1.5 md:px-2 md:py-1 bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/40 rounded text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer ${
-                                                  uploadingStockpilePhotoId === st.id ? 'opacity-60 pointer-events-none' : ''
-                                                }`}
-                                                title={st.photoUrl ? 'Sustituir fotografía del acopio' : 'Subir fotografía del acopio'}
-                                              >
-                                                <Upload className="w-3.5 h-3.5" />
-                                                <span className={st.photoUrl ? '' : 'hidden md:inline'}>
-                                                  {uploadingStockpilePhotoId === st.id
-                                                    ? '...'
-                                                    : st.photoUrl
-                                                      ? ''
-                                                      : 'Subir'}
-                                                </span>
-                                                <input
-                                                  type="file"
-                                                  accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                                                  className="hidden"
-                                                  onChange={(e) => {
-                                                    const file = e.target.files?.[0];
-                                                    e.target.value = '';
-                                                    handleQuickUploadStockpilePhoto(st, file);
-                                                  }}
-                                                />
-                                              </label>
-                                            )}
-                                          </div>
-                                        </td>
-                                        {currentUserRole === 'admin' && (
-                                          <td className="px-1.5 py-2.5 md:p-2.5 lg:p-3 text-center">
-                                            <div className="inline-flex items-center gap-1">
-                                              <button
-                                                type="button"
-                                                onClick={() => handleOpenEditStockpile(st)}
-                                                className="p-1.5 md:px-2 md:py-1 bg-gray-800 hover:bg-gray-700 text-blue-400 rounded text-[13px] font-medium transition inline-flex items-center gap-1 cursor-pointer"
-                                                title="Editar acopio, vuelo, densidad, superficie y cubicación"
-                                              >
-                                                <Edit className="w-3.5 h-3.5" />
-                                                <span className="hidden xl:inline">Editar</span>
-                                              </button>
-                                              <button
-                                                type="button"
-                                                onClick={() => handleDeleteStockpile(st)}
-                                                className="hidden sm:inline-flex p-1.5 md:px-2 md:py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded text-[13px] transition cursor-pointer"
-                                                title="Borrar Acopio"
-                                              >
-                                                <Trash2 className="w-3.5 h-3.5" />
-                                              </button>
-                                            </div>
-                                          </td>
+                                              </td>
+                                              <td className="px-2 py-2.5 md:p-2.5 lg:p-3 max-w-[155px] sm:max-w-[210px] md:max-w-none">
+                                                <div className="flex items-center gap-1.5">
+                                                  <span className="font-semibold text-white truncate md:whitespace-normal">
+                                                    {st.name}
+                                                  </span>
+                                                </div>
+                                                <div className="md:hidden flex flex-wrap items-center gap-1 mt-0.5 text-[10px]">
+                                                  {linkedZones.length > 0 && (
+                                                    <span className="text-cyan-300 truncate max-w-[125px]">
+                                                      {linkedZones.map((z) => z.name).join(', ')}
+                                                    </span>
+                                                  )}
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleOpenEditStockpile(st)}
+                                                    className="px-1.5 py-0.5 rounded bg-blue-500/10 border border-blue-500/30 text-blue-300 inline-flex items-center gap-0.5 truncate max-w-[115px] cursor-pointer"
+                                                    title="Cambiar material y densidad"
+                                                  >
+                                                    <span className="truncate">{st.material}</span>
+                                                  </button>
+                                                </div>
+                                              </td>
+                                              <td className="hidden md:table-cell p-2.5 lg:p-3">
+                                                {survey ? (
+                                                  <div>
+                                                    <div className="font-mono text-sky-300 font-semibold">
+                                                      {survey.flightCode}
+                                                    </div>
+                                                    <div className="text-xs text-gray-400 font-mono">
+                                                      {formatDateEu(survey.surveyDate)}
+                                                    </div>
+                                                  </div>
+                                                ) : (
+                                                  <span className="text-gray-500">—</span>
+                                                )}
+                                              </td>
+                                              <td className="hidden md:table-cell p-2.5 lg:p-3">
+                                                {linkedZones.length > 0 ? (
+                                                  <div className="space-y-0.5">
+                                                    <div className="font-medium text-cyan-300">
+                                                      {linkedZones.map((z) => z.name).join(' · ')}
+                                                    </div>
+                                                    <div className="text-xs text-gray-400">
+                                                      {linkedZones.map((z) => z.code).filter(Boolean).join(' · ')}
+                                                      {linkedQuarries.length > 0
+                                                        ? ` · ${linkedQuarries.map((q) => q.name).join(', ')}`
+                                                        : ''}
+                                                    </div>
+                                                  </div>
+                                                ) : (
+                                                  <span className="text-gray-500">—</span>
+                                                )}
+                                              </td>
+                                              <td className="hidden md:table-cell p-2.5 lg:p-3">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenEditStockpile(st)}
+                                                  className="text-left text-blue-400 hover:text-blue-300 inline-flex items-center gap-1.5 group cursor-pointer"
+                                                  title="Cambiar material (catálogo o personalizado) y densidad"
+                                                >
+                                                  <span>{st.material}</span>
+                                                  <span className="p-1 bg-gray-800/80 group-hover:bg-gray-700 text-blue-400 rounded border border-gray-700 transition shrink-0">
+                                                    <Sliders className="w-3 h-3" />
+                                                  </span>
+                                                </button>
+                                              </td>
+                                              <td className="hidden md:table-cell p-2.5 lg:p-3 text-right whitespace-nowrap">
+                                                {currentUserRole === 'admin' ? (
+                                                  <InlineDensityCell
+                                                    value={st.densityTonM3 || 1.68}
+                                                    stockpileName={st.name}
+                                                    onCommit={(nextDensity) => handleQuickUpdateStockpileDensity(st, nextDensity)}
+                                                  />
+                                                ) : (
+                                                  <span className="font-mono text-amber-300 font-semibold text-sm">
+                                                    {formatEsNumber(st.densityTonM3 || 1.68, 2)} t/m³
+                                                  </span>
+                                                )}
+                                              </td>
+                                              <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right font-mono text-xs md:text-sm whitespace-nowrap">
+                                                <div className="text-emerald-400 font-semibold md:font-normal">
+                                                  +{formatEsNumber(st.fillVolumeM3)} m³
+                                                </div>
+                                                {st.cutVolumeM3 > 0 && (
+                                                  <div className="md:hidden text-[10px] text-red-400">
+                                                    -{formatEsNumber(st.cutVolumeM3)} m³
+                                                  </div>
+                                                )}
+                                              </td>
+                                              <td className="hidden md:table-cell p-2.5 lg:p-3 text-right font-mono text-red-400 whitespace-nowrap">
+                                                -{formatEsNumber(st.cutVolumeM3)} m³
+                                              </td>
+                                              <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right font-mono text-xs md:text-sm whitespace-nowrap">
+                                                <div className="text-blue-400 font-bold">
+                                                  {formatEsNumber(st.netVolumeM3)} m³
+                                                </div>
+                                                <div className="text-[11px] md:text-[13px] text-cyan-300 font-bold">
+                                                  {formatEsNumber(st.tonnageEst, 1)} t
+                                                </div>
+                                                <div className="hidden md:block text-xs text-purple-300">
+                                                  {formatEsNumber(areaVal)} m²
+                                                </div>
+                                              </td>
+                                              <td className="px-1.5 py-2.5 md:p-2.5 lg:p-3 text-center">
+                                                <div className="inline-flex items-center justify-center gap-1 md:gap-1.5">
+                                                  {st.photoUrl ? (
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => setPreviewStockpilePhoto(st)}
+                                                      className="w-8 h-8 md:w-9 md:h-9 rounded-lg overflow-hidden border border-gray-700 hover:border-cyan-400 transition shrink-0 cursor-pointer"
+                                                      title={`Ver fotografía de ${st.name}`}
+                                                    >
+                                                      <img
+                                                        src={getAuthenticatedPhotoSrc(st.photoUrl)}
+                                                        alt={`Foto ${st.name}`}
+                                                        className="w-full h-full object-cover"
+                                                      />
+                                                    </button>
+                                                  ) : (
+                                                    currentUserRole !== 'admin' && (
+                                                      <span className="text-[11px] md:text-xs text-gray-500">
+                                                        <span className="md:hidden">—</span>
+                                                        <span className="hidden md:inline">Sin foto</span>
+                                                      </span>
+                                                    )
+                                                  )}
+                                                  {currentUserRole === 'admin' && (
+                                                    <label
+                                                      className={`p-1.5 md:px-2 md:py-1 bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/40 rounded text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer ${
+                                                        uploadingStockpilePhotoId === st.id ? 'opacity-60 pointer-events-none' : ''
+                                                      }`}
+                                                      title={st.photoUrl ? 'Sustituir fotografía del acopio' : 'Subir fotografía del acopio'}
+                                                    >
+                                                      <Upload className="w-3.5 h-3.5" />
+                                                      <span className={st.photoUrl ? '' : 'hidden md:inline'}>
+                                                        {uploadingStockpilePhotoId === st.id
+                                                          ? '...'
+                                                          : st.photoUrl
+                                                            ? ''
+                                                            : 'Subir'}
+                                                      </span>
+                                                      <input
+                                                        type="file"
+                                                        accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                                                        className="hidden"
+                                                        onChange={(e) => {
+                                                          const file = e.target.files?.[0];
+                                                          e.target.value = '';
+                                                          handleQuickUploadStockpilePhoto(st, file);
+                                                        }}
+                                                      />
+                                                    </label>
+                                                  )}
+                                                </div>
+                                              </td>
+                                              {currentUserRole === 'admin' && (
+                                                <td className="px-1.5 py-2.5 md:p-2.5 lg:p-3 text-center">
+                                                  <div className="inline-flex items-center gap-1">
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => {
+                                                        const firstZone = linkedZones[0];
+                                                        const linkedQ = firstZone
+                                                          ? quarries.find((q) => q.id === firstZone.quarryId)
+                                                          : activeQuarry;
+                                                        setCopyStockpilesModal({
+                                                          open: true,
+                                                          clientId: linkedQ?.clientId ?? activeClient?.id,
+                                                          zoneId: firstZone?.id,
+                                                          sourceSurveyId: st.surveyId,
+                                                          stockpileId: st.id,
+                                                        });
+                                                      }}
+                                                      className="p-1.5 md:px-2 md:py-1 bg-cyan-600/15 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 rounded text-[13px] transition cursor-pointer"
+                                                      title="Copiar este acopio a otro vuelo de la misma zona y cliente (sin desmonte ni terraplén)"
+                                                    >
+                                                      <Copy className="w-3.5 h-3.5" />
+                                                    </button>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => handleOpenEditStockpile(st)}
+                                                      className="p-1.5 md:px-2 md:py-1 bg-gray-800 hover:bg-gray-700 text-blue-400 rounded text-[13px] font-medium transition inline-flex items-center gap-1 cursor-pointer"
+                                                      title="Editar acopio, vuelo, densidad, superficie y cubicación"
+                                                    >
+                                                      <Edit className="w-3.5 h-3.5" />
+                                                      <span className="hidden xl:inline">Editar</span>
+                                                    </button>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => handleDeleteStockpile(st)}
+                                                      className="hidden sm:inline-flex p-1.5 md:px-2 md:py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded text-[13px] transition cursor-pointer"
+                                                      title="Borrar Acopio"
+                                                    >
+                                                      <Trash2 className="w-3.5 h-3.5" />
+                                                    </button>
+                                                  </div>
+                                                </td>
+                                              )}
+                                            </tr>
+                                          );
+                                        })}
+
+                                        {hasMultipleZoneGroups && (
+                                          <tr className="bg-[#0b0f17]/70 border-t border-gray-700/80 font-semibold">
+                                            <td className="hidden md:table-cell" />
+                                            <td className="px-2 py-2 md:p-2.5 lg:px-3 text-left md:text-right text-cyan-300 text-[11px] md:text-xs">
+                                              Subtotal {group.label} ({group.rows.length})
+                                            </td>
+                                            <td colSpan={4} className="hidden md:table-cell" />
+                                            <td className="px-2 py-2 md:p-2.5 lg:px-3 text-right font-mono text-xs text-emerald-400 whitespace-nowrap">
+                                              +{formatEsNumber(gFill)} m³
+                                            </td>
+                                            <td className="hidden md:table-cell p-2.5 lg:px-3 text-right font-mono text-xs text-red-400 whitespace-nowrap">
+                                              -{formatEsNumber(gCut)} m³
+                                            </td>
+                                            <td className="px-2 py-2 md:p-2.5 lg:px-3 text-right font-mono text-xs whitespace-nowrap">
+                                              <div className="text-blue-400">{formatEsNumber(gNet)} m³</div>
+                                              <div className="text-[11px] text-cyan-300">{formatEsNumber(gTon, 1)} t</div>
+                                              <div className="hidden md:block text-[11px] text-purple-300">{formatEsNumber(gArea)} m²</div>
+                                            </td>
+                                            <td />
+                                            {currentUserRole === 'admin' && <td />}
+                                          </tr>
                                         )}
-                                      </tr>
+                                      </React.Fragment>
                                     );
                                   })
                                 )}
@@ -4443,7 +4891,7 @@ export default function App() {
                                     <span className="md:hidden">Totales ({rows.length})</span>
                                     <span className="hidden md:inline">Totales Filtrados ({rows.length} acopios):</span>
                                   </td>
-                                  <td colSpan={hasMultipleSelectedFlightZones ? 4 : 3} className="hidden md:table-cell" />
+                                  <td colSpan={4} className="hidden md:table-cell" />
                                   <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right font-mono text-xs md:text-sm text-emerald-400 whitespace-nowrap">
                                     +{formatEsNumber(sumFill)} m³
                                   </td>
@@ -4507,79 +4955,89 @@ export default function App() {
                         <FileText className="w-4 h-4 text-blue-500" /> Informe Técnico PDF según Filtros de Tabla
                       </h3>
                       <p className="text-xs text-gray-400 mt-0.5">
-                        El informe se genera con los mismos datos visualizados en la tabla según los filtros de zona, vuelo y ordenación activos, separado en tablas y gráficas por zona.
+                        Selecciona uno, varios o todos los vuelos y zonas. Con 2 o más vuelos se comparan automáticamente los acopios de las mismas zonas entre vuelos con tabla de variación y gráfica comparativa.
                       </p>
                     </div>
-                    <span className="text-[10px] uppercase font-bold px-2 py-0.5 bg-cyan-950/70 text-cyan-300 border border-cyan-800 rounded shrink-0">
-                      Según Filtros de Tabla
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {tableFilteredSurveys.length >= 2 && (
+                        <span className="text-[10px] uppercase font-bold px-2 py-0.5 bg-emerald-950/70 text-emerald-300 border border-emerald-700/60 rounded whitespace-nowrap">
+                          Comparativa Multi-Vuelo Activa
+                        </span>
+                      )}
+                      <span className="text-[10px] uppercase font-bold px-2 py-0.5 bg-cyan-950/70 text-cyan-300 border border-cyan-800 rounded whitespace-nowrap">
+                        Según Filtros de Tabla
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="bg-[#0b0f17]/70 p-3.5 rounded-xl border border-gray-800 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center text-xs">
+                  <div className="bg-[#0b0f17]/70 p-3.5 rounded-xl border border-gray-800 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start text-xs">
                     <div className="lg:col-span-4 space-y-1.5">
-                      <span className="text-gray-400 text-[11px] flex items-center gap-1">
-                        <Plane className="w-3 h-3 text-cyan-400" /> Vuelo(s) en Tabla (según filtro):
-                      </span>
-                      <div className="bg-[#0b0f17] border border-gray-700/80 rounded-lg px-3 py-2 flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-cyan-300 font-bold truncate">
-                            {tableFilteredSurveys.length === 0
-                              ? 'Sin vuelos en filtro'
-                              : tableFilteredSurveys.length === 1
-                                ? tableFilteredSurveys[0].flightCode
-                                : `${tableFilteredSurveys.length} vuelos (${tableFilteredSurveys
-                                    .map((s) => s.flightCode)
-                                    .slice(0, 2)
-                                    .join(', ')}${tableFilteredSurveys.length > 2 ? '…' : ''})`}
-                          </div>
-                          <div className="text-[10px] text-gray-400 truncate">
-                            {isAllFlights
-                              ? isAdminView
-                                ? 'Modo: Todos los vuelos activos'
-                                : 'Modo: Todos los vuelos seleccionados'
-                              : isMultiFlights
-                                ? `Selección en cabecera (${headerSelectedSurveys.length} vuelos)`
-                                : tableFilteredSurveys[0]?.surveyDate
-                                  ? `${isAdminView ? 'Vuelo activo' : 'Vuelo seleccionado'} · ${formatDateEu(tableFilteredSurveys[0].surveyDate)}`
-                                  : isAdminView
-                                    ? 'Vuelo activo'
-                                    : 'Vuelo seleccionado'}
-                          </div>
-                        </div>
-                        <span className="px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 text-[10px] font-semibold shrink-0">
+                      <span className="text-gray-400 text-[11px] flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1">
+                          <Plane className="w-3 h-3 text-cyan-400" /> Vuelo(s) para Tabla e Informe:
+                        </span>
+                        <span className="text-[10px] font-mono text-cyan-300 font-semibold">
                           {tableFilteredSurveys.length} {tableFilteredSurveys.length === 1 ? 'vuelo' : 'vuelos'}
                         </span>
-                      </div>
+                      </span>
+                      <MultiFlightSelect
+                        flights={headerSortedSurveys}
+                        zones={currentQuarryZones}
+                        mode={isAllFlights ? 'all' : 'custom_flights'}
+                        customModeValue="custom_flights"
+                        selectedFlightIds={headerFlightSelectionIds}
+                        fullWidth
+                        align="left"
+                        disabled={currentSurveys.length === 0}
+                        emptyLabel="Sin vuelos registrados"
+                        title="Seleccionar uno, varios o todos los vuelos para comparar en el informe PDF y en la tabla"
+                        presets={
+                          currentSurveys.length > 1
+                            ? [
+                                {
+                                  value: 'all',
+                                  label: `Todos los vuelos (${currentSurveys.length})`,
+                                },
+                              ]
+                            : []
+                        }
+                        onSelectPreset={(preset) => {
+                          if (preset === 'all') {
+                            handleActivateFlight('all');
+                          }
+                        }}
+                        onToggleFlight={handleToggleHeaderFlight}
+                        onSelectSingle={(flightId) => handleActivateFlight(flightId)}
+                        onClear={handleResetHeaderFlightToFirst}
+                        clearLabel="Limpiar"
+                        clearTitle="Limpiar selección y dejar solo el vuelo más reciente"
+                      />
+                      <p className="text-[10px] text-gray-400 leading-snug">
+                        {tableFilteredSurveys.length >= 2
+                          ? 'Se incluirán tablas comparativas y gráficas por acopio entre vuelos dentro de cada zona.'
+                          : 'Marca 2 o más vuelos para comparar evolución de acopios por zona con gráfica comparativa.'}
+                      </p>
                     </div>
 
                     <div className="lg:col-span-4 space-y-2 lg:border-l lg:border-r lg:border-gray-800 lg:px-4">
                       <div>
-                        <span className="text-gray-400 text-[11px] block mb-1">
-                          Zona(s) visualizadas en tabla e informe (tabla + gráfica por zona):
+                        <span className="text-gray-400 text-[11px] flex items-center justify-between gap-2 mb-1">
+                          <span>Zona(s) para Tabla e Informe:</span>
+                          <span className="text-[10px] font-mono text-blue-300 font-semibold">
+                            {tableFilteredZones.length} {tableFilteredZones.length === 1 ? 'zona' : 'zonas'}
+                          </span>
                         </span>
-                        <select
-                          value={activeZoneFilter}
+                        <MultiZoneSelect
+                          zones={currentQuarryZones}
+                          quarries={scopedQuarries}
+                          selectedZoneIds={selectedZoneFilterIds}
+                          onToggleZone={handleToggleZoneFilter}
+                          onSelectAll={() => setSelectedZoneFilterIds([])}
+                          onSelectSingle={handleSelectSingleZoneFilter}
                           disabled={currentQuarryZones.length === 0}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setActiveZoneFilter(val);
-                            if (val !== 'all') {
-                              const z = currentQuarryZones.find((item) => item.name === val);
-                              if (z) setActiveZone(z);
-                            }
-                          }}
-                          className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white font-medium focus:border-blue-500 outline-none disabled:opacity-50"
-                        >
-                          <option value="all">
-                            Todas las zonas ({tableFilteredZones.length}{' '}
-                            {tableFilteredZones.length === 1 ? 'zona visible' : 'zonas visibles'})
-                          </option>
-                          {currentQuarryZones.map((z) => (
-                            <option key={z.id} value={z.name}>
-                              {z.code} — {z.name}
-                            </option>
-                          ))}
-                        </select>
+                          align="left"
+                          title="Seleccionar una, varias o todas las zonas para filtrar la tabla y el informe PDF"
+                        />
                       </div>
 
                       <div>
@@ -5207,10 +5665,10 @@ export default function App() {
                     className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white cursor-pointer disabled:opacity-60"
                   >
                     {currentSurveys.map((s) => {
-                      const z = currentQuarryZones.find((item) => item.id === s.zoneId);
+                      const zLabel = formatSurveyZonesLabel(s, currentQuarryZones);
                       return (
                         <option key={s.id} value={s.id}>
-                          {s.flightCode} ({formatDateEu(s.surveyDate)}){z ? ` — ${z.name}` : ''}
+                          {s.flightCode} ({formatDateEu(s.surveyDate)}){zLabel ? ` — ${zLabel}` : ''}
                         </option>
                       );
                     })}
@@ -5591,21 +6049,18 @@ export default function App() {
               </div>
 
               <form onSubmit={handleSaveFlight} className="space-y-3 text-xs">
-                <div>
-                  <label className="block text-gray-300 font-medium mb-1">Zona Única Vinculada:</label>
-                  <select
-                    required
-                    value={modalFlightData.zoneId}
-                    onChange={(e) => setModalFlightData({ ...modalFlightData, zoneId: parseInt(e.target.value, 10) })}
-                    className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white cursor-pointer"
-                  >
-                    {currentQuarryZones.map((z) => (
-                      <option key={z.id} value={z.id}>
-                        {z.name} ({z.code})
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <MultiZonePicker
+                  zones={currentQuarryZones}
+                  selectedZoneIds={modalFlightData.zoneIds}
+                  quarries={quarries}
+                  onChange={(nextZoneIds) =>
+                    setModalFlightData((prev) => ({
+                      ...prev,
+                      zoneIds: nextZoneIds,
+                      zoneId: nextZoneIds[0] || prev.zoneId,
+                    }))
+                  }
+                />
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
@@ -5801,19 +6256,6 @@ export default function App() {
                   })()
                 )}
 
-                <div>
-                  <label className="block text-gray-300 font-medium mb-1">Estado Operativo del Vuelo:</label>
-                  <select
-                    value={modalFlightData.status}
-                    onChange={(e) => setModalFlightData({ ...modalFlightData, status: e.target.value as SurveyStatus })}
-                    className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white cursor-pointer"
-                  >
-                    <option value="active">🟢 Activo (Active) - Listo para cálculo de volúmenes</option>
-                    <option value="pending">🟡 Pendiente (Pending) - En proceso de revisión / calibración GNSS</option>
-                    <option value="archived">⚪ Archivado - Histórico consolidado</option>
-                  </select>
-                </div>
-
                 <div className="pt-3 flex justify-end gap-2">
                   <button
                     type="button"
@@ -5855,7 +6297,7 @@ export default function App() {
           const uploadQuarryZoneIds = new Set(
             zones.filter((z) => z.quarryId === selectedUploadQuarry?.id).map((z) => z.id)
           );
-          const uploadSurveysForQuarry = surveys.filter((s) => uploadQuarryZoneIds.has(s.zoneId));
+          const uploadSurveysForQuarry = surveys.filter((s) => surveyIntersectsZones(s, uploadQuarryZoneIds));
           const selectedFlight = uploadSurveysForQuarry.find((s) => s.id === Number(modalUploadData.surveyId));
           const uploadFlightFolder = selectedFlight
             ? buildFlightSubFolderName(selectedFlight.flightCode, selectedFlight.notes)
@@ -5910,7 +6352,7 @@ export default function App() {
                         onChange={(e) => {
                           const qId = parseInt(e.target.value, 10) || 0;
                           const zIds = new Set(zones.filter((z) => z.quarryId === qId).map((z) => z.id));
-                          const firstFlight = surveys.find((s) => zIds.has(s.zoneId));
+                          const firstFlight = surveys.find((s) => surveyIntersectsZones(s, zIds));
                           setModalUploadData((prev) => ({
                             ...prev,
                             quarryId: qId,
@@ -6320,6 +6762,27 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <CopyStockpilesModal
+        isOpen={copyStockpilesModal.open}
+        onClose={() => setCopyStockpilesModal({ open: false })}
+        clients={clients}
+        quarries={quarries}
+        zones={zones}
+        surveys={surveys}
+        stockpiles={stockpiles}
+        initialClientId={copyStockpilesModal.clientId}
+        initialZoneId={copyStockpilesModal.zoneId}
+        initialSourceSurveyId={copyStockpilesModal.sourceSurveyId}
+        initialStockpileId={copyStockpilesModal.stockpileId}
+        onCopied={async ({ copied, sourceSurvey, targetSurvey, zone }) => {
+          await fetchData();
+          showToast(
+            'Acopios Copiados',
+            `Se copiaron ${copied.length} ${copied.length === 1 ? 'acopio' : 'acopios'} de ${sourceSurvey.flightCode} a ${targetSurvey.flightCode} (${zone.name}) con desmonte y terraplén a 0 m³.`
+          );
+        }}
+      />
     </div>
   );
 }

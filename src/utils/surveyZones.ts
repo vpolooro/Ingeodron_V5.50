@@ -1,0 +1,89 @@
+import type { Survey, Zone } from '../types.ts';
+
+export function normalizeSurveyZoneIds(
+  zoneIds?: unknown,
+  fallbackZoneId?: unknown
+): number[] {
+  const result: number[] = [];
+  const seen = new Set<number>();
+
+  if (Array.isArray(zoneIds)) {
+    for (const raw of zoneIds) {
+      const num = Number(raw);
+      if (Number.isInteger(num) && num > 0 && !seen.has(num)) {
+        seen.add(num);
+        result.push(num);
+      }
+    }
+  }
+
+  const fb = Number(fallbackZoneId);
+  if (Number.isInteger(fb) && fb > 0 && !seen.has(fb)) {
+    if (result.length === 0) {
+      result.push(fb);
+    }
+  }
+
+  return result;
+}
+
+export function getSurveyZoneIds(
+  survey: Pick<Survey, 'zoneId' | 'zoneIds'> | null | undefined
+): number[] {
+  if (!survey) return [];
+  return normalizeSurveyZoneIds(survey.zoneIds, survey.zoneId);
+}
+
+export function surveyHasZone(
+  survey: Pick<Survey, 'zoneId' | 'zoneIds'> | null | undefined,
+  zoneId: number
+): boolean {
+  if (!survey || !Number.isInteger(zoneId) || zoneId <= 0) return false;
+  return getSurveyZoneIds(survey).includes(zoneId);
+}
+
+export function surveyIntersectsZones(
+  survey: Pick<Survey, 'zoneId' | 'zoneIds'> | null | undefined,
+  zoneIdSet: Set<number>
+): boolean {
+  if (!survey || zoneIdSet.size === 0) return false;
+  return getSurveyZoneIds(survey).some((id) => zoneIdSet.has(id));
+}
+
+export function getSurveyZones(
+  survey: Pick<Survey, 'zoneId' | 'zoneIds'> | null | undefined,
+  zones: Zone[]
+): Zone[] {
+  if (!survey || zones.length === 0) return [];
+  const zoneById = new Map<number, Zone>(zones.map((z) => [z.id, z]));
+  return getSurveyZoneIds(survey)
+    .map((id) => zoneById.get(id))
+    .filter((z): z is Zone => Boolean(z));
+}
+
+export function formatSurveyZonesLabel(
+  survey: Pick<Survey, 'zoneId' | 'zoneIds'> | null | undefined,
+  zones: Zone[]
+): string {
+  if (!survey) return '';
+  const linked = getSurveyZones(survey, zones);
+  if (linked.length > 0) {
+    return linked.map((z) => z.name).join(', ');
+  }
+  const ids = getSurveyZoneIds(survey);
+  if (ids.length > 0) {
+    return ids.map((id) => `Zona #${id}`).join(', ');
+  }
+  return '';
+}
+
+export function formatSurveyZoneCodesLabel(
+  survey: Pick<Survey, 'zoneId' | 'zoneIds'> | null | undefined,
+  zones: Zone[]
+): string {
+  if (!survey) return '';
+  const linked = getSurveyZones(survey, zones);
+  if (linked.length === 0) return '';
+  if (linked.length === 1) return linked[0].code;
+  return linked.map((z) => z.code).join(', ');
+}

@@ -7,6 +7,11 @@ import {
   INITIAL_STOCKPILES,
   estimateStockpileAreaM2,
 } from './initialPortalData.ts';
+import {
+  getSurveyZoneIds,
+  normalizeSurveyZoneIds,
+  surveyHasZone,
+} from './surveyZones.ts';
 
 export { estimateStockpileAreaM2 };
 
@@ -432,24 +437,50 @@ class LocalDataStore {
   }
 
   deleteZone(id: number): { deletedSurveysCount: number; deletedStockpilesCount: number } {
-    const zoneSurveys = this.getSurveys().filter((s) => s.zoneId === id);
-    const zoneSurveyIds = new Set(zoneSurveys.map((s) => s.id));
+    const allSurveys = this.getSurveys();
+    const exclusiveSurveys: Survey[] = [];
+    const updatedSurveys: Survey[] = [];
+    let unlinkedSharedCount = 0;
+
+    for (const s of allSurveys) {
+      if (!surveyHasZone(s, id)) {
+        updatedSurveys.push(s);
+        continue;
+      }
+      const remainingZoneIds = getSurveyZoneIds(s).filter((zId) => zId !== id);
+      if (remainingZoneIds.length === 0) {
+        exclusiveSurveys.push(s);
+      } else {
+        unlinkedSharedCount++;
+        updatedSurveys.push({
+          ...s,
+          zoneId: remainingZoneIds[0],
+          zoneIds: remainingZoneIds,
+        });
+      }
+    }
+
+    if (unlinkedSharedCount > 0) {
+      writeStorage(STORAGE_KEY_SURVEYS, updatedSurveys);
+    }
+
+    const exclusiveSurveyIds = new Set(exclusiveSurveys.map((s) => s.id));
     const deletedStockpilesCount = this.getStockpiles().filter((st) =>
-      zoneSurveyIds.has(st.surveyId)
+      exclusiveSurveyIds.has(st.surveyId)
     ).length;
 
-    zoneSurveys.forEach((s) => this.deleteSurvey(s.id));
+    exclusiveSurveys.forEach((s) => this.deleteSurvey(s.id));
 
     const zones = this.getZones().filter((z) => z.id !== id);
     writeStorage(STORAGE_KEY_ZONES, zones);
 
     return {
-      deletedSurveysCount: zoneSurveys.length,
+      deletedSurveysCount: exclusiveSurveys.length,
       deletedStockpilesCount,
     };
   }
 
-  // SURVEYS (VUELOS - Relationship: 1 Zone -> 0..N Surveys; 1 Survey -> 1 unique Zone)
+  // SURVEYS (VUELOS - Relationship: 1 Survey -> 1..N Zones)
   getSurveys(): Survey[] {
     const raw = readStorage<Survey[]>(STORAGE_KEY_SURVEYS, INITIAL_SURVEYS);
     let updated = false;
@@ -459,11 +490,15 @@ class LocalDataStore {
         maxElevationM?: unknown;
         minElevationM?: unknown;
       };
+      const normalizedZoneIds = normalizeSurveyZoneIds(legacy.zoneIds, legacy.zoneId);
+      const primaryZoneId = normalizedZoneIds[0] ?? legacy.zoneId;
       if (
         !legacy.status ||
         legacy.meanElevationM !== undefined ||
         legacy.maxElevationM !== undefined ||
-        legacy.minElevationM !== undefined
+        legacy.minElevationM !== undefined ||
+        !Array.isArray(legacy.zoneIds) ||
+        legacy.zoneId !== primaryZoneId
       ) {
         updated = true;
       }
@@ -476,7 +511,8 @@ class LocalDataStore {
           : 'archived');
       return {
         id: legacy.id,
-        zoneId: legacy.zoneId,
+        zoneId: primaryZoneId,
+        zoneIds: normalizedZoneIds.length > 0 ? normalizedZoneIds : [primaryZoneId],
         status: fallbackStatus,
         surveyDate: legacy.surveyDate,
         flightCode: legacy.flightCode,
@@ -504,11 +540,16 @@ class LocalDataStore {
     initialStockpiles?: Partial<Stockpile>[]
   ): Survey {
     const zones = this.getZones();
-    const ownerZoneId = Number(data.zoneId);
-    const zone = zones.find((z) => z.id === ownerZoneId);
-    if (!ownerZoneId || !zone) {
-      throw new Error('Cada vuelo debe pertenecer obligatoriamente a una única zona válida.');
+    const zoneById = new Map(zones.map((z) => [z.id, z]));
+    const requestedZoneIds = normalizeSurveyZoneIds(data.zoneIds, data.zoneId);
+    const validZones = requestedZoneIds
+      .map((id) => zoneById.get(id))
+      .filter((z): z is Zone => Boolean(z));
+    if (validZones.length === 0) {
+      throw new Error('Cada vuelo debe pertenecer obligatoriamente al menos a una zona válida.');
     }
+    const validZoneIds = validZones.map((z) => z.id);
+    const primaryZone = validZones[0];
 
     const surveys = this.getSurveys();
     const newId = surveys.length > 0 ? Math.max(...surveys.map((s) => s.id)) + 1 : 1;
@@ -519,7 +560,8 @@ class LocalDataStore {
 
     const survey: Survey = {
       id: newId,
-      zoneId: ownerZoneId,
+      zoneId: validZoneIds[0],
+      zoneIds: validZoneIds,
       status: (data.status as SurveyStatus) || 'active',
       surveyDate: data.surveyDate || new Date().toISOString().slice(0, 10),
       flightCode:
@@ -539,13 +581,18 @@ class LocalDataStore {
     surveys.push(survey);
     writeStorage(STORAGE_KEY_SURVEYS, surveys);
 
+    const defaultZoneLabel =
+      validZones.length === 1
+        ? primaryZone.name
+        : validZones.slice(0, 2).map((z) => z.name).join(' / ');
+
     // Enforce: every flight has 1 or several stockpiles (Acopios)
     const stockpilesToSeed =
       initialStockpiles && initialStockpiles.length > 0
         ? initialStockpiles
         : [
             {
-              name: `Acopio ${zone.name}`,
+              name: `Acopio ${defaultZoneLabel}`,
               code: `ACO-${survey.id}-01`,
               stockpileType: 'stockpile' as Stockpile['stockpileType'],
               material: 'Árido clasificado',
@@ -600,15 +647,19 @@ class LocalDataStore {
     if (idx === -1) return null;
 
     const current = surveys[idx];
-    let nextZoneId = current.zoneId;
-    if (data.zoneId !== undefined) {
-      const candidateZoneId = Number(data.zoneId);
-      const zoneExists = this.getZones().some((z) => z.id === candidateZoneId);
-      if (!candidateZoneId || !zoneExists) {
-        throw new Error('Cada vuelo debe pertenecer a una única zona válida.');
+    let nextZoneIds = getSurveyZoneIds(current);
+    if (data.zoneIds !== undefined || data.zoneId !== undefined) {
+      const existingZoneIds = new Set(this.getZones().map((z) => z.id));
+      const candidateZoneIds = normalizeSurveyZoneIds(
+        data.zoneIds !== undefined ? data.zoneIds : undefined,
+        data.zoneId !== undefined ? data.zoneId : current.zoneId
+      ).filter((zId) => existingZoneIds.has(zId));
+      if (candidateZoneIds.length === 0) {
+        throw new Error('Cada vuelo debe pertenecer al menos a una zona válida.');
       }
-      nextZoneId = candidateZoneId;
+      nextZoneIds = candidateZoneIds;
     }
+    const nextZoneId = nextZoneIds[0];
 
     const childStockpilesForDens = this.getStockpilesBySurvey(id);
     const density = childStockpilesForDens[0]?.densityTonM3 || 1.68;
@@ -625,6 +676,7 @@ class LocalDataStore {
       ...current,
       ...data,
       zoneId: nextZoneId,
+      zoneIds: nextZoneIds,
       fillVolumeM3: nextFill,
       cutVolumeM3: nextCut,
       netVolumeM3: nextNet,
@@ -681,7 +733,8 @@ class LocalDataStore {
     surveys.forEach((s) => {
       if (!surveyIdsWithStockpiles.has(s.id)) {
         mutated = true;
-        const z = zones.find((item) => item.id === s.zoneId);
+        const primaryZId = getSurveyZoneIds(s)[0] ?? s.zoneId;
+        const z = zones.find((item) => item.id === primaryZId);
         list.push({
           id: nextId++,
           surveyId: s.id,
@@ -853,6 +906,117 @@ class LocalDataStore {
     const remaining = stockpiles.filter((st) => st.id !== id);
     writeStorage(STORAGE_KEY_STOCKPILES, remaining);
     this.syncSurveyTotalsFromStockpiles(target.surveyId);
+  }
+
+  copyStockpilesToSurvey(params: {
+    sourceStockpileIds: number[];
+    targetSurveyId: number;
+    zoneId?: number;
+  }): { copied: Stockpile[]; targetSurvey: Survey } {
+    const uniqueSourceIds = Array.from(
+      new Set(
+        (params.sourceStockpileIds || [])
+          .map((id) => Number(id))
+          .filter((id) => Number.isInteger(id) && id > 0)
+      )
+    );
+    if (uniqueSourceIds.length === 0) {
+      throw new Error('Selecciona al menos un acopio para copiar.');
+    }
+
+    const surveys = this.getSurveys();
+    const zones = this.getZones();
+    const quarries = this.getQuarries();
+    const stockpiles = this.getStockpiles();
+
+    const targetSurveyId = Number(params.targetSurveyId);
+    const targetSurvey = surveys.find((s) => s.id === targetSurveyId);
+    if (!targetSurvey) {
+      throw new Error('Vuelo de destino no encontrado.');
+    }
+
+    const zoneById = new Map(zones.map((z) => [z.id, z]));
+    const quarryById = new Map(quarries.map((q) => [q.id, q]));
+
+    const getSurveyClientIds = (survey: Survey): Set<number> => {
+      const clientIds = new Set<number>();
+      getSurveyZoneIds(survey).forEach((zId) => {
+        const z = zoneById.get(zId);
+        const q = z ? quarryById.get(z.quarryId) : undefined;
+        if (q?.clientId) clientIds.add(q.clientId);
+      });
+      return clientIds;
+    };
+
+    const targetZoneIds = getSurveyZoneIds(targetSurvey);
+    if (targetZoneIds.length === 0) {
+      throw new Error('El vuelo de destino no tiene ninguna zona asignada.');
+    }
+    if (params.zoneId !== undefined && !targetZoneIds.includes(Number(params.zoneId))) {
+      throw new Error('El vuelo de destino no pertenece a la zona seleccionada.');
+    }
+    const targetClientIds = getSurveyClientIds(targetSurvey);
+
+    const stockpileById = new Map(stockpiles.map((st) => [st.id, st]));
+    const selectedSources = uniqueSourceIds
+      .map((id) => stockpileById.get(id))
+      .filter((st): st is Stockpile => Boolean(st));
+
+    if (selectedSources.length === 0) {
+      throw new Error('No se encontraron los acopios seleccionados.');
+    }
+
+    for (const st of selectedSources) {
+      const sourceSurvey = surveys.find((s) => s.id === st.surveyId);
+      if (!sourceSurvey) {
+        throw new Error(`No se encontró el vuelo de origen del acopio "${st.name}".`);
+      }
+      if (sourceSurvey.id === targetSurvey.id) {
+        throw new Error('El vuelo de origen y el vuelo de destino deben ser diferentes.');
+      }
+      const sourceZoneIds = getSurveyZoneIds(sourceSurvey);
+      const sameZone =
+        params.zoneId !== undefined
+          ? sourceZoneIds.includes(Number(params.zoneId)) && targetZoneIds.includes(Number(params.zoneId))
+          : sourceZoneIds.some((zId) => targetZoneIds.includes(zId));
+      if (!sameZone) {
+        throw new Error(
+          `El acopio "${st.name}" no pertenece a la misma zona que el vuelo de destino.`
+        );
+      }
+      const sourceClientIds = getSurveyClientIds(sourceSurvey);
+      const sameClient = Array.from(sourceClientIds).some((cId) => targetClientIds.has(cId));
+      if (!sameClient) {
+        throw new Error(
+          `El acopio "${st.name}" no pertenece al mismo cliente que el vuelo de destino.`
+        );
+      }
+    }
+
+    let nextId = stockpiles.length > 0 ? Math.max(...stockpiles.map((st) => st.id)) + 1 : 1;
+    const nowIso = new Date().toISOString();
+    const copied: Stockpile[] = selectedSources.map((st) => ({
+      id: nextId++,
+      surveyId: targetSurvey.id,
+      name: st.name,
+      code: st.code,
+      stockpileType: st.stockpileType || 'stockpile',
+      material: st.material || 'Grava 20/40',
+      densityTonM3: Math.max(0.1, Number(st.densityTonM3 ?? 1.68)),
+      baseElevationM: Number(st.baseElevationM ?? 115.0),
+      areaM2: 0,
+      cutVolumeM3: 0,
+      fillVolumeM3: 0,
+      netVolumeM3: 0,
+      tonnageEst: 0,
+      notes: st.notes,
+      createdAt: nowIso,
+    }));
+
+    const updatedStockpiles = [...stockpiles, ...copied];
+    writeStorage(STORAGE_KEY_STOCKPILES, updatedStockpiles);
+    this.syncSurveyTotalsFromStockpiles(targetSurvey.id);
+    return { copied, targetSurvey };
   }
 
   // DELIVERABLES

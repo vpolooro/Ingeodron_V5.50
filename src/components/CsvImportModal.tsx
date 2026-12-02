@@ -13,6 +13,7 @@ import {
   Info,
 } from 'lucide-react';
 import { Client, Quarry, Zone, Survey, Stockpile } from '../types.ts';
+import { surveyIntersectsZones } from '../utils/surveyZones.ts';
 import {
   CsvImportMode,
   ParsedFlightPreviewRow,
@@ -90,7 +91,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
   const scopedSurveys = useMemo(() => {
     if (!targetClient) return surveys;
     const zIds = new Set(scopedZones.map((z) => z.id));
-    return surveys.filter((s) => zIds.has(s.zoneId));
+    return surveys.filter((s) => surveyIntersectsZones(s, zIds));
   }, [targetClient, scopedZones, surveys]);
 
   useEffect(() => {
@@ -152,7 +153,11 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
         case 'client':
           return row.client ? `${row.client.code} ${row.client.name}` : '';
         case 'zone':
-          return row.zone ? `${row.zone.code} ${row.zone.name}` : '';
+          return row.zones.length > 0
+            ? row.zones.map((z) => `${z.code} ${z.name}`).join(', ')
+            : row.zone
+              ? `${row.zone.code} ${row.zone.name}`
+              : '';
         case 'flightCode':
           return row.flightCode;
         case 'missionName':
@@ -238,7 +243,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
       : zones;
     const sampleZoneIds = new Set(sampleZones.map((z) => z.id));
     const sampleSurveys = sampleClient
-      ? surveys.filter((s) => sampleZoneIds.has(s.zoneId))
+      ? surveys.filter((s) => surveyIntersectsZones(s, sampleZoneIds))
       : surveys;
 
     if (templateType === 'flights') {
@@ -540,7 +545,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                       <SortableTh label="Código Vuelo" sortKey="flightCode" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="hidden sm:table-cell p-2 md:p-2.5" />
                       <SortableTh label="Misión" sortKey="missionName" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="p-2 md:p-2.5" />
                       <SortableTh label="Fecha" sortKey="surveyDate" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="hidden sm:table-cell p-2 md:p-2.5" />
-                      <SortableTh label="Estado / Detalle" sortKey="status" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="hidden md:table-cell p-2.5" />
+                      <SortableTh label="GSD / Detalle" sortKey="status" sortState={flightsSort} onSort={(k) => setFlightsSort((p) => toggleSortState(p, k))} className="hidden md:table-cell p-2.5" />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-800/60">
@@ -576,7 +581,11 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                             {row.client ? `${row.client.code} · ${row.client.name}` : '—'}
                           </td>
                           <td className="hidden md:table-cell p-2.5 text-cyan-300">
-                            {row.zone ? `${row.zone.code} · ${row.zone.name}` : '—'}
+                            {row.zones.length > 0
+                              ? row.zones.map((z) => `${z.code} · ${z.name}`).join(', ')
+                              : row.zone
+                                ? `${row.zone.code} · ${row.zone.name}`
+                                : '—'}
                           </td>
                           <td className="hidden sm:table-cell p-2 md:p-2.5 font-mono text-sky-300 font-semibold">
                             {row.flightCode || '—'}
@@ -594,7 +603,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                               <span className="text-red-300">{row.error}</span>
                             ) : (
                               <span className="text-gray-300 font-mono">
-                                {row.status} · GSD {row.groundResolutionCm}cm
+                                GSD {row.groundResolutionCm}cm · {row.droneModel}
                               </span>
                             )}
                           </td>

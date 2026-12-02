@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Plane, RotateCcw } from 'lucide-react';
 import { Survey, Zone } from '../types.ts';
 import { formatDateEu } from '../utils/dateUtils.ts';
+import { formatSurveyZoneCodesLabel, getSurveyZones } from '../utils/surveyZones.ts';
 
 export interface FlightFilterPreset {
   value: string;
@@ -21,12 +22,12 @@ interface MultiFlightSelectProps {
   onClear?: () => void;
   clearLabel?: string;
   clearTitle?: string;
-  showStatusIndicator?: boolean;
   variant?: 'default' | 'header';
   align?: 'left' | 'right';
   disabled?: boolean;
   emptyLabel?: string;
   title?: string;
+  fullWidth?: boolean;
 }
 
 export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
@@ -42,12 +43,12 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
   onClear,
   clearLabel = 'Limpiar',
   clearTitle = 'Limpiar selección y seleccionar el primer vuelo del listado',
-  showStatusIndicator = true,
   variant = 'default',
   align = 'left',
   disabled = false,
   emptyLabel = 'Sin vuelos registrados',
   title,
+  fullWidth = false,
 }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -88,8 +89,8 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
         if (variant === 'header') {
           return `${f.flightCode} (${formatDateEu(f.surveyDate)})`;
         }
-        const z = zoneById.get(f.zoneId);
-        return `${f.flightCode} (${formatDateEu(f.surveyDate)})${z ? ` · ${z.code}` : ''}`;
+        const zCodes = formatSurveyZoneCodesLabel(f, zones);
+        return `${f.flightCode} (${formatDateEu(f.surveyDate)})${zCodes ? ` · ${zCodes}` : ''}`;
       }
       if (selected.length > 1) {
         const preview = selected
@@ -100,21 +101,22 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
       }
     }
     return presets.find((p) => p.value === mode)?.label || presets[0]?.label || 'Seleccionar vuelos';
-  }, [mode, customModeValue, selectedFlightIds, flights, zoneById, presets, variant, emptyLabel]);
+  }, [mode, customModeValue, selectedFlightIds, flights, zones, presets, variant, emptyLabel]);
 
   const filteredFlights = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return flights;
     return flights.filter((f) => {
-      const z = zoneById.get(f.zoneId);
+      const fZones = getSurveyZones(f, zones);
       return (
         f.flightCode.toLowerCase().includes(q) ||
         formatDateEu(f.surveyDate).toLowerCase().includes(q) ||
-        (z?.name || '').toLowerCase().includes(q) ||
-        (z?.code || '').toLowerCase().includes(q)
+        fZones.some(
+          (z) => z.name.toLowerCase().includes(q) || z.code.toLowerCase().includes(q)
+        )
       );
     });
-  }, [flights, query, zoneById]);
+  }, [flights, query, zones]);
 
   const isCustomActive = mode === customModeValue && selectedFlightIds.length > 0;
   const isDefaultFirstSelected =
@@ -127,7 +129,7 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
   return (
     <div
       ref={containerRef}
-      className={isHeader ? 'relative w-full min-w-0' : 'relative inline-block'}
+      className={isHeader || fullWidth ? 'relative w-full min-w-0' : 'relative inline-block'}
     >
       <button
         type="button"
@@ -137,7 +139,9 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
         className={
           isHeader
             ? `w-full bg-transparent text-emerald-300 font-bold text-sm sm:text-[15px] leading-tight focus:outline-none cursor-pointer inline-flex items-center justify-between gap-2 min-w-0 disabled:opacity-50 disabled:cursor-not-allowed`
-            : `bg-[#111827] border rounded-lg px-2.5 py-1 text-[11px] font-medium outline-none transition cursor-pointer inline-flex items-center justify-between gap-2 min-w-[220px] max-w-[330px] disabled:opacity-50 disabled:cursor-not-allowed ${
+            : `bg-[#111827] border rounded-lg ${
+                fullWidth ? 'w-full px-2.5 py-2 text-xs' : 'px-2.5 py-1 text-[11px] min-w-[220px] max-w-[330px]'
+              } font-medium outline-none transition cursor-pointer inline-flex items-center justify-between gap-2 disabled:opacity-50 disabled:cursor-not-allowed ${
                 open || isCustomActive
                   ? 'border-cyan-500 text-white'
                   : 'border-gray-700 text-white hover:border-gray-500'
@@ -225,13 +229,13 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
                 filteredFlights.map((flight) => {
                   const isChecked = isCustomActive && selectedFlightIds.includes(flight.id);
                   const isSoleSelected = isChecked && selectedFlightIds.length === 1;
-                  const fZone = zoneById.get(flight.zoneId);
-                  const statusDot =
-                    flight.status === 'active'
-                      ? 'bg-emerald-400'
-                      : flight.status === 'pending'
-                        ? 'bg-amber-400'
-                        : 'bg-gray-500';
+                  const fZones = getSurveyZones(flight, zones);
+                  const fZoneLabel =
+                    fZones.length === 1
+                      ? fZones[0].code
+                      : fZones.length > 1
+                        ? `${fZones[0].code} +${fZones.length - 1}`
+                        : '';
                   return (
                     <div
                       key={`mfs-${flight.id}`}
@@ -255,16 +259,16 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
                         >
                           {isChecked && <Check className="w-2.5 h-2.5" />}
                         </span>
-                        {showStatusIndicator && (
-                          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusDot}`} />
-                        )}
                         <span className="font-mono truncate">{flight.flightCode}</span>
                         <span className="text-[10px] text-gray-400 shrink-0">
                           ({formatDateEu(flight.surveyDate)})
                         </span>
-                        {fZone && (
-                          <span className="ml-auto text-[9px] px-1.5 py-0.5 rounded bg-gray-800 text-cyan-300 font-mono shrink-0">
-                            {fZone.code}
+                        {fZoneLabel && (
+                          <span
+                            title={fZones.map((z) => z.name).join(', ')}
+                            className="ml-auto text-[9px] px-1.5 py-0.5 rounded bg-gray-800 text-cyan-300 font-mono shrink-0"
+                          >
+                            {fZoneLabel}
                           </span>
                         )}
                       </button>

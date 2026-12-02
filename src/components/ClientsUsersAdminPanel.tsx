@@ -28,8 +28,9 @@ import {
   Camera,
   Sliders,
   Clock,
+  Copy,
 } from 'lucide-react';
-import { AppUser, Client, Quarry, Zone, Survey, Stockpile, SurveyStatus } from '../types.ts';
+import { AppUser, Client, Quarry, Zone, Survey, Stockpile } from '../types.ts';
 import { localDataStore } from '../utils/localDataStore.ts';
 import { buildClientFolderName } from '../utils/folderUtils.ts';
 import { formatDateEu } from '../utils/dateUtils.ts';
@@ -50,7 +51,16 @@ import {
   buildRenamedStockpilePhotoFileName,
 } from '../utils/stockpilePhotoUtils.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
+import { CopyStockpilesModal } from './CopyStockpilesModal.tsx';
 import { MaterialDensitySelector } from './MaterialDensitySelector.tsx';
+import { MultiZonePicker } from './MultiZonePicker.tsx';
+import {
+  formatSurveyZonesLabel,
+  getSurveyZoneIds,
+  getSurveyZones,
+  surveyHasZone,
+  surveyIntersectsZones,
+} from '../utils/surveyZones.ts';
 
 const CsvImportModal = lazy(() =>
   import('./CsvImportModal.tsx').then((m) => ({ default: m.CsvImportModal }))
@@ -192,6 +202,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
   const [flightForm, setFlightForm] = useState({
     id: 'new',
     zoneId: zones[0]?.id || 1,
+    zoneIds: zones[0]?.id ? [zones[0].id] : ([] as number[]),
     flightCode: '',
     surveyDate: new Date().toISOString().slice(0, 10),
     notes: '',
@@ -200,7 +211,6 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
     fillVolumeM3: 35000,
     cutVolumeM3: 150,
     groundResolutionCm: 1.8,
-    status: 'active' as SurveyStatus,
   });
 
   // Stockpile (Acopio) Modal state (Create or Edit)
@@ -225,6 +235,13 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
   const [pendingStockpilePhotoPreview, setPendingStockpilePhotoPreview] = useState<string>('');
   const [uploadingStockpilePhotoId, setUploadingStockpilePhotoId] = useState<number | null>(null);
   const [previewStockpilePhoto, setPreviewStockpilePhoto] = useState<Stockpile | null>(null);
+  const [copyStockpilesModal, setCopyStockpilesModal] = useState<{
+    open: boolean;
+    clientId?: number;
+    zoneId?: number;
+    sourceSurveyId?: number;
+    stockpileId?: number;
+  }>({ open: false });
 
   // Admin-only scoping strictly synced to header selectors: Cliente -> Explotación -> Vuelos
   const scopedClientId = isAdmin
@@ -272,7 +289,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
 
   const quarryScopedSurveys = !isAdmin
     ? surveys
-    : surveys.filter((s) => headerScopedZoneIds.has(s.zoneId));
+    : surveys.filter((s) => surveyIntersectsZones(s, headerScopedZoneIds));
 
   const headerSelectedSurveyIdSet = new Set(headerSelectedSurveys.map((s) => s.id));
 
@@ -339,34 +356,41 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
   // In Tab 5 -> Vuelos, administrator sees all flights belonging to the header-selected client and quarry
   const filteredFlights = quarryScopedSurveys.filter((s) => {
     if (!q) return true;
-    const linkedZone = zones.find((z) => z.id === s.zoneId);
-    const linkedQuarry = linkedZone ? quarries.find((item) => item.id === linkedZone.quarryId) : null;
-    const linkedClient = linkedQuarry ? clients.find((c) => c.id === linkedQuarry.clientId) : null;
+    const linkedZones = getSurveyZones(s, zones);
+    const linkedQuarryIds = new Set(linkedZones.map((z) => z.quarryId));
+    const linkedQuarries = quarries.filter((item) => linkedQuarryIds.has(item.id));
+    const linkedClients = clients.filter((c) =>
+      linkedQuarries.some((item) => item.clientId === c.id)
+    );
     return (
       s.flightCode.toLowerCase().includes(q) ||
       (s.notes || '').toLowerCase().includes(q) ||
       s.surveyDate.toLowerCase().includes(q) ||
       formatDateEu(s.surveyDate).toLowerCase().includes(q) ||
-      (linkedZone?.name || '').toLowerCase().includes(q) ||
-      (linkedQuarry?.name || '').toLowerCase().includes(q) ||
-      (linkedClient?.name || '').toLowerCase().includes(q)
+      linkedZones.some((z) => z.name.toLowerCase().includes(q) || z.code.toLowerCase().includes(q)) ||
+      linkedQuarries.some((item) => item.name.toLowerCase().includes(q)) ||
+      linkedClients.some((c) => c.name.toLowerCase().includes(q))
     );
   });
 
   const filteredStockpiles = headerScopedStockpiles.filter((st) => {
     if (!q) return true;
     const linkedSurvey = surveys.find((s) => s.id === st.surveyId);
-    const linkedZone = linkedSurvey ? zones.find((z) => z.id === linkedSurvey.zoneId) : null;
-    const linkedQuarry = linkedZone ? quarries.find((item) => item.id === linkedZone.quarryId) : null;
-    const linkedClient = linkedQuarry ? clients.find((c) => c.id === linkedQuarry.clientId) : null;
+    const linkedZones = linkedSurvey ? getSurveyZones(linkedSurvey, zones) : [];
+    const linkedQuarries = quarries.filter((item) =>
+      linkedZones.some((z) => z.quarryId === item.id)
+    );
+    const linkedClients = clients.filter((c) =>
+      linkedQuarries.some((item) => item.clientId === c.id)
+    );
     return (
       st.name.toLowerCase().includes(q) ||
       st.code.toLowerCase().includes(q) ||
       st.material.toLowerCase().includes(q) ||
       (linkedSurvey?.flightCode || '').toLowerCase().includes(q) ||
-      (linkedZone?.name || '').toLowerCase().includes(q) ||
-      (linkedQuarry?.name || '').toLowerCase().includes(q) ||
-      (linkedClient?.name || '').toLowerCase().includes(q)
+      linkedZones.some((z) => z.name.toLowerCase().includes(q) || z.code.toLowerCase().includes(q)) ||
+      linkedQuarries.some((item) => item.name.toLowerCase().includes(q)) ||
+      linkedClients.some((c) => c.name.toLowerCase().includes(q))
     );
   });
 
@@ -442,7 +466,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       case 'quarryName':
         return quarries.find((item) => item.id === z.quarryId)?.name || '';
       case 'surveysCount':
-        return surveys.filter((s) => s.zoneId === z.id).length;
+        return surveys.filter((s) => surveyHasZone(s, z.id)).length;
       default:
         return '';
     }
@@ -457,11 +481,9 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       case 'surveyDate':
         return s.surveyDate;
       case 'zoneName':
-        return zones.find((z) => z.id === s.zoneId)?.name || '';
+        return formatSurveyZonesLabel(s, zones);
       case 'stockpilesCount':
         return stockpiles.filter((st) => st.surveyId === s.id).length;
-      case 'status':
-        return s.status || 'archived';
       default:
         return '';
     }
@@ -469,7 +491,6 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
 
   const sortedStockpiles = sortRowsBy(filteredStockpiles, tableSorts.stockpiles, (st, key) => {
     const linkedSurvey = surveys.find((s) => s.id === st.surveyId);
-    const linkedZone = linkedSurvey ? zones.find((z) => z.id === linkedSurvey.zoneId) : null;
     switch (key) {
       case 'code':
         return st.code;
@@ -478,7 +499,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       case 'flight':
         return linkedSurvey?.flightCode || '';
       case 'zone':
-        return linkedZone?.name || '';
+        return linkedSurvey ? formatSurveyZonesLabel(linkedSurvey, zones) : '';
       case 'material':
         return st.material;
       case 'density':
@@ -753,7 +774,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
     const ownedQuarryIds = new Set(ownedQuarries.map((q) => q.id));
     const ownedZones = zones.filter((z) => ownedQuarryIds.has(z.quarryId));
     const ownedZoneIds = new Set(ownedZones.map((z) => z.id));
-    const ownedSurveys = surveys.filter((s) => ownedZoneIds.has(s.zoneId));
+    const ownedSurveys = surveys.filter((s) => surveyIntersectsZones(s, ownedZoneIds));
     const ownedSurveyIds = new Set(ownedSurveys.map((s) => s.id));
     const ownedStockpiles = stockpiles.filter((st) => ownedSurveyIds.has(st.surveyId));
 
@@ -944,7 +965,11 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
   const handleDeleteQuarry = (item: Quarry) => {
     const qZones = zones.filter((z) => z.quarryId === item.id);
     const qZoneIds = new Set(qZones.map((z) => z.id));
-    const qSurveys = surveys.filter((s) => qZoneIds.has(s.zoneId));
+    const qSurveys = surveys.filter(
+      (s) =>
+        surveyIntersectsZones(s, qZoneIds) &&
+        getSurveyZoneIds(s).every((zId) => qZoneIds.has(zId))
+    );
     const qSurveyIds = new Set(qSurveys.map((s) => s.id));
     const qStockpiles = stockpiles.filter((st) => qSurveyIds.has(st.surveyId));
     const qClient = clients.find((c) => c.id === item.clientId);
@@ -1027,17 +1052,28 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
   };
 
   const handleDeleteZone = (z: Zone) => {
-    const zSurveys = surveys.filter((s) => s.zoneId === z.id);
-    const zSurveyIds = new Set(zSurveys.map((s) => s.id));
-    const zStockpiles = stockpiles.filter((st) => zSurveyIds.has(st.surveyId));
+    const zSurveys = surveys.filter((s) => surveyHasZone(s, z.id));
+    const exclusiveSurveys = zSurveys.filter(
+      (s) => getSurveyZoneIds(s).filter((zId) => zId !== z.id).length === 0
+    );
+    const sharedSurveysCount = zSurveys.length - exclusiveSurveys.length;
+    const exclusiveSurveyIds = new Set(exclusiveSurveys.map((s) => s.id));
+    const zStockpiles = stockpiles.filter((st) => exclusiveSurveyIds.has(st.surveyId));
     const zQuarry = quarries.find((q) => q.id === z.quarryId);
     const zClient = zQuarry ? clients.find((c) => c.id === zQuarry.clientId) : undefined;
     const details: string[] = [
       `Se borrará la zona "${z.name}" (${z.code}) del registro de zonas.`,
-      zSurveys.length > 0
-        ? `Se eliminarán ${zSurveys.length} vuelo(s) vinculados junto con sus archivos y carpetas.`
-        : 'No hay vuelos vinculados a esta zona.',
+      exclusiveSurveys.length > 0
+        ? `Se eliminarán ${exclusiveSurveys.length} vuelo(s) exclusivos junto con sus archivos y carpetas.`
+        : sharedSurveysCount > 0
+          ? `Se desvinculará esta zona de ${sharedSurveysCount} vuelo(s) compartidos con otras zonas (sin borrar los vuelos).`
+          : 'No hay vuelos vinculados a esta zona.',
     ];
+    if (exclusiveSurveys.length > 0 && sharedSurveysCount > 0) {
+      details.push(
+        `${sharedSurveysCount} vuelo(s) compartidos con otras zonas conservarán sus datos y archivos.`
+      );
+    }
     if (zStockpiles.length > 0) {
       details.push(`Se eliminarán ${zStockpiles.length} acopio(s) asociados.`);
     }
@@ -1054,14 +1090,14 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
           zone: z,
           quarry: zQuarry,
           client: zClient,
-          surveys: zSurveys,
+          surveys: exclusiveSurveys,
           stockpiles: zStockpiles,
         });
         const result = localDataStore.deleteZone(z.id);
         onNotify(
           'Zona Eliminada',
           result.deletedSurveysCount > 0
-            ? `La zona "${z.name}" y sus ${result.deletedSurveysCount} vuelo(s) vinculados han sido eliminados.`
+            ? `La zona "${z.name}" y sus ${result.deletedSurveysCount} vuelo(s) exclusivos han sido eliminados.`
             : `La zona "${z.name}" ha sido eliminada.`
         );
         await onRefreshData();
@@ -1075,9 +1111,11 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       onNotify('Sin Zonas', 'Crea primero una zona o acopio para este cliente para registrar vuelos.');
       return;
     }
+    const initialZoneId = defaultZoneId || headerScopedZones[0].id;
     setFlightForm({
       id: 'new',
-      zoneId: defaultZoneId || headerScopedZones[0].id,
+      zoneId: initialZoneId,
+      zoneIds: [initialZoneId],
       flightCode: `VUE-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`,
       surveyDate: new Date().toISOString().slice(0, 10),
       notes: 'Levantamiento fotogramétrico ordinario',
@@ -1086,15 +1124,16 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       fillVolumeM3: 0,
       cutVolumeM3: 0,
       groundResolutionCm: 1.8,
-      status: 'active',
     });
     setShowFlightModal(true);
   };
 
   const openEditFlight = (s: Survey) => {
+    const linkedZoneIds = getSurveyZoneIds(s);
     setFlightForm({
       id: s.id.toString(),
-      zoneId: s.zoneId,
+      zoneId: linkedZoneIds[0] ?? s.zoneId,
+      zoneIds: linkedZoneIds,
       flightCode: s.flightCode,
       surveyDate: s.surveyDate,
       notes: s.notes || '',
@@ -1103,20 +1142,24 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       fillVolumeM3: s.fillVolumeM3,
       cutVolumeM3: s.cutVolumeM3,
       groundResolutionCm: s.groundResolutionCm || 1.8,
-      status: s.status || 'archived',
     });
     setShowFlightModal(true);
   };
 
   const handleSaveFlight = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (flightForm.zoneIds.length === 0) {
+      onNotify('Zona Requerida', 'Selecciona al menos una zona para guardar el vuelo.');
+      return;
+    }
     const fill = Number(flightForm.fillVolumeM3) || 0;
     const cut = Number(flightForm.cutVolumeM3) || 0;
     const gsd = Number(flightForm.groundResolutionCm) || 1.8;
 
     if (flightForm.id === 'new') {
       localDataStore.createSurvey({
-        zoneId: Number(flightForm.zoneId),
+        zoneId: flightForm.zoneIds[0],
+        zoneIds: flightForm.zoneIds,
         flightCode: flightForm.flightCode.trim(),
         surveyDate: flightForm.surveyDate.trim(),
         notes: flightForm.notes.trim(),
@@ -1125,14 +1168,15 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         fillVolumeM3: fill,
         cutVolumeM3: cut,
         groundResolutionCm: gsd,
-        status: flightForm.status,
+        status: 'active',
       });
       onNotify('Vuelo Creado', `Vuelo ${flightForm.flightCode.trim()} registrado correctamente.`);
     } else {
       const fId = parseInt(flightForm.id, 10);
       const childCount = stockpiles.filter((st) => st.surveyId === fId).length;
       localDataStore.updateSurvey(fId, {
-        zoneId: Number(flightForm.zoneId),
+        zoneId: flightForm.zoneIds[0],
+        zoneIds: flightForm.zoneIds,
         flightCode: flightForm.flightCode.trim(),
         surveyDate: flightForm.surveyDate.trim(),
         notes: flightForm.notes.trim(),
@@ -1140,7 +1184,6 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         operator: flightForm.operator.trim(),
         ...(childCount <= 1 ? { fillVolumeM3: fill, cutVolumeM3: cut } : {}),
         groundResolutionCm: gsd,
-        status: flightForm.status,
       });
       onNotify('Vuelo Actualizado', `Cambios guardados en el vuelo ${flightForm.flightCode.trim()}.`);
     }
@@ -1151,7 +1194,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
 
   const handleDeleteFlight = (s: Survey) => {
     const childStockpiles = stockpiles.filter((st) => st.surveyId === s.id);
-    const fZone = zones.find((z) => z.id === s.zoneId);
+    const fZone = getSurveyZones(s, zones)[0];
     const fQuarry = fZone ? quarries.find((q) => q.id === fZone.quarryId) : undefined;
     const fClient = fQuarry ? clients.find((c) => c.id === fQuarry.clientId) : undefined;
     setConfirmDialog({
@@ -1188,7 +1231,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
 
   const resolveStockpileUploadContext = (surveyId: number) => {
     const survey = surveys.find((s) => s.id === surveyId);
-    const zone = survey ? zones.find((z) => z.id === survey.zoneId) : undefined;
+    const zone = survey ? getSurveyZones(survey, zones)[0] : undefined;
     const quarry = zone ? quarries.find((q) => q.id === zone.quarryId) : undefined;
     const client = quarry ? clients.find((c) => c.id === quarry.clientId) : undefined;
     return {
@@ -1418,8 +1461,84 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
   };
 
   return (
-    <section className="space-y-6">
-      <div className="glass-panel p-3.5 sm:p-5 rounded-xl border border-gray-800 space-y-5">
+    <section className="space-y-5">
+      {/* Selector horizontal de subsecciones (mismo estilo que Tab 6) */}
+      <div className="glass-panel p-2 rounded-2xl border border-gray-800 inline-flex flex-wrap gap-1.5 max-w-full">
+        <button
+          type="button"
+          onClick={() => setSubTab('clients')}
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
+            subTab === 'clients'
+              ? 'bg-blue-600 text-white shadow'
+              : 'text-gray-400 hover:text-white hover:bg-gray-800/70'
+          }`}
+        >
+          <Building2 className="w-4 h-4" />
+          <span>Clientes ({headerScopedClients.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('users')}
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
+            subTab === 'users'
+              ? 'bg-emerald-600 text-white shadow'
+              : 'text-gray-400 hover:text-white hover:bg-gray-800/70'
+          }`}
+        >
+          <KeyRound className="w-4 h-4" />
+          <span>Usuarios ({headerScopedUsers.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('quarries')}
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
+            subTab === 'quarries'
+              ? 'bg-amber-600 text-white shadow'
+              : 'text-gray-400 hover:text-white hover:bg-gray-800/70'
+          }`}
+        >
+          <Layers className="w-4 h-4" />
+          <span>Explotaciones ({headerScopedQuarries.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('zones')}
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
+            subTab === 'zones'
+              ? 'bg-cyan-600 text-white shadow'
+              : 'text-gray-400 hover:text-white hover:bg-gray-800/70'
+          }`}
+        >
+          <Boxes className="w-4 h-4" />
+          <span>Zonas ({headerScopedZones.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('flights')}
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
+            subTab === 'flights'
+              ? 'bg-sky-600 text-white shadow'
+              : 'text-gray-400 hover:text-white hover:bg-gray-800/70'
+          }`}
+        >
+          <Plane className="w-4 h-4" />
+          <span>Vuelos ({quarryScopedSurveys.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('stockpiles')}
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition cursor-pointer whitespace-nowrap shrink-0 ${
+            subTab === 'stockpiles'
+              ? 'bg-indigo-600 text-white shadow'
+              : 'text-gray-400 hover:text-white hover:bg-gray-800/70'
+          }`}
+        >
+          <Package className="w-4 h-4" />
+          <span>Acopios ({headerScopedStockpiles.length})</span>
+        </button>
+      </div>
+
+      <div className="glass-panel p-4 sm:p-6 rounded-2xl border border-gray-800 space-y-5">
         {/* Header */}
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-b border-gray-800 pb-4">
           <div className="min-w-0 space-y-1">
@@ -1484,122 +1603,114 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full xl:w-auto">
-            <button
-              type="button"
-              onClick={openCreateClient}
-              className="px-2.5 sm:px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg shadow flex items-center justify-center gap-1.5 transition cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5 shrink-0" /> Nuevo Cliente
-            </button>
-            <button
-              type="button"
-              onClick={openCreateUser}
-              className="px-2.5 sm:px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg shadow flex items-center justify-center gap-1.5 transition cursor-pointer"
-            >
-              <UserPlus className="w-3.5 h-3.5 shrink-0" /> Nuevo Usuario
-            </button>
-            <button
-              type="button"
-              onClick={() => openCreateQuarry()}
-              className="px-2.5 sm:px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-amber-300 border border-gray-700 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5 transition cursor-pointer"
-            >
-              <Layers className="w-3.5 h-3.5 shrink-0" /> Nueva Explotación
-            </button>
-            <button
-              type="button"
-              onClick={() => openCreateZone()}
-              className="px-2.5 sm:px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-cyan-300 border border-gray-700 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5 transition cursor-pointer"
-            >
-              <Boxes className="w-3.5 h-3.5 shrink-0" /> Nueva Zona
-            </button>
-            <button
-              type="button"
-              onClick={() => openCreateFlight()}
-              className="px-2.5 sm:px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-sky-300 border border-gray-700 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5 transition cursor-pointer"
-            >
-              <Plane className="w-3.5 h-3.5 shrink-0" /> Nuevo Vuelo
-            </button>
-            <button
-              type="button"
-              onClick={() => openCreateStockpile()}
-              className="px-2.5 sm:px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-indigo-300 border border-gray-700 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5 transition cursor-pointer"
-            >
-              <Package className="w-3.5 h-3.5 shrink-0" /> Nuevo Acopio
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setCsvImportMode(subTab === 'stockpiles' ? 'stockpiles' : 'flights');
-                setShowCsvImportModal(true);
-              }}
-              className="px-2.5 sm:px-3 py-1.5 bg-emerald-700/90 hover:bg-emerald-600 text-white border border-emerald-500/40 text-xs font-semibold rounded-lg shadow flex items-center justify-center gap-1.5 transition cursor-pointer"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" /> Importar / Modelo CSV
-            </button>
+          <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto xl:justify-end">
+            {subTab === 'clients' && (
+              <button
+                type="button"
+                onClick={openCreateClient}
+                className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg shadow inline-flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>Nuevo Cliente</span>
+              </button>
+            )}
+            {subTab === 'users' && (
+              <button
+                type="button"
+                onClick={openCreateUser}
+                className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-lg shadow inline-flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+              >
+                <UserPlus className="w-4 h-4 shrink-0" />
+                <span>Nuevo Usuario</span>
+              </button>
+            )}
+            {subTab === 'quarries' && (
+              <button
+                type="button"
+                onClick={() => openCreateQuarry()}
+                className="px-3.5 py-2 bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold rounded-lg shadow inline-flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>Nueva Explotación</span>
+              </button>
+            )}
+            {subTab === 'zones' && (
+              <button
+                type="button"
+                onClick={() => openCreateZone()}
+                className="px-3.5 py-2 bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold rounded-lg shadow inline-flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>Nueva Zona</span>
+              </button>
+            )}
+            {subTab === 'flights' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCsvImportMode('flights');
+                    setShowCsvImportModal(true);
+                  }}
+                  className="px-3 py-2 bg-[#0b0f17] hover:bg-gray-800 text-emerald-300 border border-emerald-500/40 text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                  <span>Importar / Modelo CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openCreateFlight()}
+                  className="px-3.5 py-2 bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold rounded-lg shadow inline-flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span>Nuevo Vuelo</span>
+                </button>
+              </>
+            )}
+            {subTab === 'stockpiles' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCsvImportMode('stockpiles');
+                    setShowCsvImportModal(true);
+                  }}
+                  className="px-3 py-2 bg-[#0b0f17] hover:bg-gray-800 text-emerald-300 border border-emerald-500/40 text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                  <span>Importar / Modelo CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openCreateStockpile()}
+                  className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-lg shadow inline-flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span>Nuevo Acopio</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
 
-        {/* Subtabs & Search bar */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5 sm:gap-2 bg-[#0b0f17] p-1 rounded-xl border border-gray-800 overflow-x-auto max-w-full">
-            <button
-              type="button"
-              onClick={() => setSubTab('clients')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap ${subTab === 'clients' ? 'bg-blue-600 text-white shadow' : 'text-gray-400 hover:text-white'
-                }`}
-            >
-              <Building2 className="w-3.5 h-3.5" /> Clientes ({headerScopedClients.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('users')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap ${subTab === 'users' ? 'bg-emerald-600 text-white shadow' : 'text-gray-400 hover:text-white'
-                }`}
-            >
-              <KeyRound className="w-3.5 h-3.5" /> Usuarios ({headerScopedUsers.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('quarries')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap ${subTab === 'quarries' ? 'bg-amber-600 text-white shadow' : 'text-gray-400 hover:text-white'
-                }`}
-            >
-              <Layers className="w-3.5 h-3.5" /> Explotaciones ({headerScopedQuarries.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('zones')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap ${subTab === 'zones' ? 'bg-cyan-600 text-white shadow' : 'text-gray-400 hover:text-white'
-                }`}
-            >
-              <Boxes className="w-3.5 h-3.5" /> Zonas ({headerScopedZones.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('flights')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap ${subTab === 'flights' ? 'bg-sky-600 text-white shadow' : 'text-gray-400 hover:text-white'
-                }`}
-            >
-              <Plane className="w-3.5 h-3.5" /> Vuelos ({quarryScopedSurveys.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('stockpiles')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap ${subTab === 'stockpiles' ? 'bg-indigo-600 text-white shadow' : 'text-gray-400 hover:text-white'
-                }`}
-            >
-              <Package className="w-3.5 h-3.5" /> Acopios ({headerScopedStockpiles.length})
-            </button>
+        {/* Search bar & active section counter */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="text-xs text-gray-400">
+            {subTab === 'clients' && `Listado de clientes (${sortedClients.length})`}
+            {subTab === 'users' && `Cuentas y credenciales de acceso (${sortedUsers.length})`}
+            {subTab === 'quarries' && `Explotaciones registradas (${sortedQuarries.length})`}
+            {subTab === 'zones' && `Zonas operativas (${sortedZones.length})`}
+            {subTab === 'flights' && `Vuelos y levantamientos (${sortedFlights.length})`}
+            {subTab === 'stockpiles' && `Acopios cubicados (${sortedStockpiles.length})`}
           </div>
 
-          <div className="relative w-full lg:w-64">
+          <div className="relative w-full sm:w-72">
             <Search className="w-3.5 h-3.5 text-gray-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Buscar por nombre, CIF o email..."
+              placeholder="Buscar por nombre, CIF, código o email..."
               className="w-full bg-[#0b0f17] border border-gray-700 focus:border-blue-500 rounded-lg pl-8 pr-3 py-1.5 text-xs text-white placeholder-gray-500 outline-none"
             />
           </div>
@@ -2041,7 +2152,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                     const linkedClient = linkedQuarry
                       ? clients.find((c) => c.id === linkedQuarry.clientId)
                       : null;
-                    const zSurveysCount = surveys.filter((s) => s.zoneId === z.id).length;
+                    const zSurveysCount = surveys.filter((s) => surveyHasZone(s, z.id)).length;
                     return (
                       <tr key={z.id} className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition">
                         <td className="hidden md:table-cell p-2.5 lg:p-3 whitespace-nowrap">
@@ -2129,7 +2240,9 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
               </div>
             </div>
             {(() => {
-              const distinctAdminFlightZoneIds = new Set(sortedFlights.map((s) => s.zoneId));
+              const distinctAdminFlightZoneIds = new Set(
+                sortedFlights.flatMap((s) => getSurveyZoneIds(s))
+              );
               const showAdminFlightsZoneCol =
                 headerScopedZones.length > 1 || distinctAdminFlightZoneIds.size > 1;
               return (
@@ -2152,28 +2265,27 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                     />
                     <SortableTh label="Fecha" sortKey="surveyDate" sortState={tableSorts.flights} onSort={(k) => handleTableSort('flights', k)} className="hidden md:table-cell p-2.5 lg:p-3" />
                     {showAdminFlightsZoneCol && (
-                      <SortableTh label="Zona / Explotación" sortKey="zoneName" sortState={tableSorts.flights} onSort={(k) => handleTableSort('flights', k)} className="hidden md:table-cell p-2.5 lg:p-3" />
+                      <SortableTh label="Zonas / Explotación" sortKey="zoneName" sortState={tableSorts.flights} onSort={(k) => handleTableSort('flights', k)} className="hidden md:table-cell p-2.5 lg:p-3" />
                     )}
                     <SortableTh label="Acopios" sortKey="stockpilesCount" sortState={tableSorts.flights} onSort={(k) => handleTableSort('flights', k)} align="center" className="px-2 py-2.5 md:p-2.5 lg:p-3" />
-                    <SortableTh label="Estado" sortKey="status" sortState={tableSorts.flights} onSort={(k) => handleTableSort('flights', k)} align="center" className="hidden sm:table-cell px-2 py-2.5 md:p-2.5 lg:p-3" />
                     <th className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-800/60">
                   {sortedFlights.length === 0 ? (
                     <tr>
-                      <td colSpan={showAdminFlightsZoneCol ? 7 : 6} className="p-6 text-center text-gray-400">
+                      <td colSpan={showAdminFlightsZoneCol ? 6 : 5} className="p-6 text-center text-gray-400">
                         No hay vuelos que coincidan con la búsqueda.
                       </td>
                     </tr>
                   ) : (
                     sortedFlights.map((s) => {
-                      const linkedZone = zones.find((z) => z.id === s.zoneId);
-                      const linkedQuarry = linkedZone
-                        ? quarries.find((item) => item.id === linkedZone.quarryId)
+                      const linkedZones = getSurveyZones(s, zones);
+                      const linkedZonesText = formatSurveyZonesLabel(s, zones);
+                      const linkedQuarry = linkedZones[0]
+                        ? quarries.find((item) => item.id === linkedZones[0].quarryId)
                         : null;
                       const childStockpiles = stockpiles.filter((st) => st.surveyId === s.id);
-                      const st = s.status || 'archived';
                       return (
                         <tr key={s.id} className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition">
                           <td className="hidden md:table-cell p-2.5 lg:p-3 whitespace-nowrap">
@@ -2189,8 +2301,8 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                               {s.notes || `Misión ${s.flightCode}`}
                             </div>
                             {showAdminFlightsZoneCol && (
-                              <div className="md:hidden text-[10px] text-cyan-300 truncate">
-                                {linkedZone?.name || `Zona #${s.zoneId}`}
+                              <div className="md:hidden text-[10px] text-cyan-300 truncate" title={linkedZonesText}>
+                                {linkedZonesText || `Zona #${s.zoneId}`}
                               </div>
                             )}
                             <div className="hidden md:block text-xs text-gray-400 font-mono">
@@ -2205,12 +2317,25 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                           </td>
                           {showAdminFlightsZoneCol && (
                             <td className="hidden md:table-cell p-2.5 lg:p-3">
-                              <div className="text-cyan-300 font-medium">
-                                {linkedZone?.name || `Zona #${s.zoneId}`}
+                              <div className="flex flex-wrap gap-1">
+                                {linkedZones.length > 0 ? (
+                                  linkedZones.map((lz) => (
+                                    <span
+                                      key={lz.id}
+                                      className="px-2 py-0.5 rounded bg-[#0b0f17] border border-gray-700 text-cyan-300 text-xs font-medium"
+                                    >
+                                      {lz.name}
+                                    </span>
+                                  ))
+                                ) : (
+                                  <span className="text-cyan-300 font-medium">{`Zona #${s.zoneId}`}</span>
+                                )}
                               </div>
-                              <div className="text-xs text-gray-400">
-                                {linkedQuarry?.name || ''}
-                              </div>
+                              {linkedQuarry?.name && (
+                                <div className="text-xs text-gray-400 mt-0.5">
+                                  {linkedQuarry.name}
+                                </div>
+                              )}
                             </td>
                           )}
                           <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-center">
@@ -2227,20 +2352,26 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                               </button>
                             </div>
                           </td>
-                          <td className="hidden sm:table-cell px-2 py-2.5 md:p-2.5 lg:p-3 text-center">
-                            <span
-                              className={`px-2 py-0.5 rounded text-[11px] md:text-xs font-bold uppercase border ${st === 'active'
-                                ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                                : st === 'pending'
-                                  ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
-                                  : 'bg-slate-500/15 text-slate-400 border-slate-500/30'
-                                }`}
-                            >
-                              {st === 'active' ? 'Activo' : st === 'pending' ? 'Pendiente' : 'Archivado'}
-                            </span>
-                          </td>
                           <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">
                             <div className="inline-flex items-center gap-1 md:gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const firstZoneId = getSurveyZoneIds(s)[0];
+                                  const q = linkedQuarry;
+                                  setCopyStockpilesModal({
+                                    open: true,
+                                    clientId: q?.clientId ?? effectiveHeaderClient?.id,
+                                    zoneId: firstZoneId,
+                                    sourceSurveyId: s.id,
+                                  });
+                                }}
+                                disabled={childStockpiles.length === 0}
+                                className="p-1.5 sm:px-2 sm:py-1 bg-cyan-600/15 hover:bg-cyan-600/30 disabled:opacity-40 text-cyan-300 border border-cyan-500/30 rounded text-[13px] transition cursor-pointer"
+                                title="Copiar acopios de este vuelo a otro vuelo (sin desmonte ni terraplén)"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => openEditFlight(s)}
@@ -2300,6 +2431,21 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                 >
                   <Upload className="w-3.5 h-3.5" /> Importar Acopios CSV
                 </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCopyStockpilesModal({
+                      open: true,
+                      clientId: effectiveHeaderClient?.id,
+                      sourceSurveyId:
+                        headerScopedSurveys.length === 1 ? headerScopedSurveys[0].id : undefined,
+                    })
+                  }
+                  className="px-2.5 py-1 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+                  title="Copiar acopios sin desmonte ni terraplén a otro vuelo de la misma zona y cliente"
+                >
+                  <Copy className="w-3.5 h-3.5" /> Copiar Acopios a Vuelo
+                </button>
               </div>
             </div>
             {/* Resumen sincronizado con selector de vuelos en cabecera */}
@@ -2323,14 +2469,78 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
             </div>
 
             {(() => {
-              const distinctAdminStockpileZoneIds = new Set(
-                sortedStockpiles
-                  .map((st) => surveys.find((s) => s.id === st.surveyId)?.zoneId)
-                  .filter((id): id is number => typeof id === 'number')
-              );
-              const showAdminStockpilesZoneCol =
-                distinctAdminStockpileZoneIds.size > 1 ||
-                (headerScopedSurveys.length > 1 && headerScopedZones.length > 1);
+              const adminTableColCount = 11;
+
+              interface AdminZoneGroup {
+                key: string;
+                hasZone: boolean;
+                label: string;
+                codeLabel: string;
+                quarryLabel: string;
+                sortKey: string;
+                items: typeof sortedStockpiles;
+              }
+
+              const groupsMap = new Map<string, AdminZoneGroup>();
+              sortedStockpiles.forEach((st) => {
+                const linkedSurvey = surveys.find((s) => s.id === st.surveyId);
+                const linkedZones = linkedSurvey ? getSurveyZones(linkedSurvey, zones) : [];
+                const sortedLinked = [...linkedZones].sort((a, b) =>
+                  (a.code || a.name).localeCompare(b.code || b.name, 'es', { numeric: true })
+                );
+                const hasZone = sortedLinked.length > 0;
+                const key = hasZone
+                  ? `zone-${sortedLinked.map((z) => z.id).sort((a, b) => a - b).join('-')}`
+                  : 'unassigned';
+                let grp = groupsMap.get(key);
+                if (!grp) {
+                  const label = hasZone
+                    ? sortedLinked.map((z) => z.name).join(' · ')
+                    : 'Sin zona asignada';
+                  const codeLabel = sortedLinked
+                    .map((z) => z.code)
+                    .filter(Boolean)
+                    .join(' · ');
+                  const quarryLabel = Array.from(
+                    new Set(
+                      sortedLinked
+                        .map((z) => quarries.find((q) => q.id === z.quarryId)?.name)
+                        .filter((qName): qName is string => Boolean(qName))
+                    )
+                  ).join(', ');
+                  grp = {
+                    key,
+                    hasZone,
+                    label,
+                    codeLabel,
+                    quarryLabel,
+                    sortKey: hasZone
+                      ? sortedLinked.map((z) => `${z.code} ${z.name}`).join(' ')
+                      : 'zzzz-unassigned',
+                    items: [],
+                  };
+                  groupsMap.set(key, grp);
+                }
+                grp.items.push(st);
+              });
+
+              const zoneGroups = Array.from(groupsMap.values()).sort((a, b) => {
+                if (a.hasZone !== b.hasZone) return a.hasZone ? -1 : 1;
+                const cmp = a.sortKey.localeCompare(b.sortKey, 'es', { numeric: true });
+                return tableSorts.stockpiles?.key === 'zone' &&
+                  tableSorts.stockpiles.direction === 'desc'
+                  ? -cmp
+                  : cmp;
+              });
+              const hasAnyZones = zoneGroups.some((g) => g.hasZone);
+              const hasMultipleZoneGroups = zoneGroups.length > 1;
+
+              const totalFill = sortedStockpiles.reduce((acc, st) => acc + st.fillVolumeM3, 0);
+              const totalCut = sortedStockpiles.reduce((acc, st) => acc + st.cutVolumeM3, 0);
+              const totalNet = totalFill - totalCut;
+              const totalTon =
+                Math.round(sortedStockpiles.reduce((acc, st) => acc + st.tonnageEst, 0) * 10) / 10;
+
               return (
             <div className="overflow-x-auto -mx-1 px-1">
               <table className="w-full md:min-w-[920px] text-left text-xs md:text-sm border-collapse">
@@ -2339,9 +2549,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                     <SortableTh label="Código" sortKey="code" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} className="hidden md:table-cell p-2.5 md:p-3" />
                     <SortableTh label="Acopio" sortKey="name" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} className="p-2 md:p-3" />
                     <SortableTh label="Vuelo Vinculado" sortKey="flight" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} className="hidden md:table-cell p-2.5 md:p-3" />
-                    {showAdminStockpilesZoneCol && (
-                      <SortableTh label="Zona / Explotación" sortKey="zone" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} className="hidden md:table-cell p-2.5 md:p-3" />
-                    )}
+                    <SortableTh label="Zona / Explotación" sortKey="zone" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} className="hidden md:table-cell p-2.5 md:p-3" />
                     <SortableTh label="Material" sortKey="material" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} className="hidden md:table-cell p-2.5 md:p-3" />
                     <SortableTh label="Densidad" sortKey="density" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} align="right" className="hidden md:table-cell p-2.5 md:p-3 text-amber-300" />
                     <SortableTh label="Relleno" sortKey="fill" sortState={tableSorts.stockpiles} onSort={(k) => handleTableSort('stockpiles', k)} align="right" className="hidden md:table-cell p-2.5 md:p-3 text-emerald-400" />
@@ -2354,157 +2562,278 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                 <tbody className="divide-y divide-gray-800/60">
                   {sortedStockpiles.length === 0 ? (
                     <tr>
-                      <td colSpan={showAdminStockpilesZoneCol ? 11 : 10} className="p-6 text-center text-gray-400">
+                      <td colSpan={adminTableColCount} className="p-6 text-center text-gray-400">
                         No hay acopios que coincidan con la búsqueda.
                       </td>
                     </tr>
                   ) : (
-                    sortedStockpiles.map((st) => {
-                      const linkedSurvey = surveys.find((s) => s.id === st.surveyId);
-                      const linkedZone = linkedSurvey ? zones.find((z) => z.id === linkedSurvey.zoneId) : null;
-                      const linkedQuarry = linkedZone ? quarries.find((item) => item.id === linkedZone.quarryId) : null;
+                    zoneGroups.map((group) => {
+                      const gFill = group.items.reduce((acc, st) => acc + st.fillVolumeM3, 0);
+                      const gCut = group.items.reduce((acc, st) => acc + st.cutVolumeM3, 0);
+                      const gNet = gFill - gCut;
+                      const gTon =
+                        Math.round(group.items.reduce((acc, st) => acc + st.tonnageEst, 0) * 10) / 10;
+
                       return (
-                        <tr key={st.id} className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition">
-                          <td className="hidden md:table-cell p-2.5 md:p-3">
-                            <span className="code-font text-[13px] font-semibold text-indigo-300 whitespace-nowrap">
-                              {st.code}
-                            </span>
-                          </td>
-                          <td className="p-2 md:p-3">
-                            <div className="font-semibold text-white leading-tight">{st.name}</div>
-                            <div className="md:hidden mt-1 flex flex-wrap items-center gap-1 text-[10px]">
-                              <span className="font-mono text-indigo-300 bg-indigo-500/10 border border-indigo-500/20 px-1.5 py-0.5 rounded">
-                                {st.code}
-                              </span>
-                              {showAdminStockpilesZoneCol && (
-                                <span className="text-cyan-300 bg-cyan-500/10 border border-cyan-500/20 px-1.5 py-0.5 rounded">
-                                  {linkedZone?.name || 'Zona'}
-                                </span>
-                              )}
-                              <span className="text-blue-300 bg-blue-500/10 border border-blue-500/20 px-1.5 py-0.5 rounded">
-                                {st.material} · {formatEsNumber(st.densityTonM3 || 1.68, 2)} t/m³
-                              </span>
-                            </div>
-                          </td>
-                          <td className="hidden md:table-cell p-2.5 md:p-3">
-                            <div className="font-mono text-sky-300 font-semibold">
-                              {linkedSurvey?.flightCode || `Vuelo #${st.surveyId}`}
-                            </div>
-                            <div className="text-xs text-gray-400 font-mono">
-                              {linkedSurvey?.surveyDate ? formatDateEu(linkedSurvey.surveyDate) : ''}
-                            </div>
-                          </td>
-                          {showAdminStockpilesZoneCol && (
-                            <td className="hidden md:table-cell p-2.5 md:p-3">
-                              <div className="text-cyan-300 font-medium">{linkedZone?.name || 'Zona'}</div>
-                              <div className="text-xs text-gray-400">{linkedQuarry?.name || ''}</div>
-                            </td>
+                        <React.Fragment key={`admin-st-zone-${group.key}`}>
+                          {hasAnyZones && (
+                            <tr className="bg-cyan-950/30 border-y border-cyan-800/60">
+                              <td colSpan={adminTableColCount} className="px-2.5 py-2 md:px-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                    <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                                    <span className="font-bold text-white">{group.label}</span>
+                                    {group.codeLabel && (
+                                      <>
+                                        <span className="text-gray-500" aria-hidden="true">·</span>
+                                        <span className="font-mono text-[11px] font-semibold text-cyan-300">
+                                          {group.codeLabel}
+                                        </span>
+                                      </>
+                                    )}
+                                    {group.quarryLabel && (
+                                      <>
+                                        <span className="text-gray-500 hidden sm:inline" aria-hidden="true">·</span>
+                                        <span className="text-[11px] text-gray-400 hidden sm:inline">
+                                          {group.quarryLabel}
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-2 text-[11px] font-mono text-gray-300 tabular-nums shrink-0">
+                                    <span>
+                                      {group.items.length} {group.items.length === 1 ? 'acopio' : 'acopios'}
+                                    </span>
+                                    <span className="text-gray-500" aria-hidden="true">·</span>
+                                    <span className="text-cyan-300 font-semibold">
+                                      {formatEsNumber(gNet)} m³ ({formatEsNumber(gTon, 1)} t)
+                                    </span>
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
                           )}
-                          <td className="hidden md:table-cell p-2.5 md:p-3">
-                            <button
-                              type="button"
-                              onClick={() => openEditStockpile(st)}
-                              className="text-left text-blue-400 hover:text-blue-300 inline-flex items-center gap-1.5 group cursor-pointer"
-                              title="Cambiar material (catálogo o personalizado) y densidad"
-                            >
-                              <span>{st.material}</span>
-                              <span className="p-1 bg-gray-800/80 group-hover:bg-gray-700 text-blue-400 rounded border border-gray-700 transition shrink-0">
-                                <Sliders className="w-3 h-3" />
-                              </span>
-                            </button>
-                          </td>
-                          <td className="hidden md:table-cell p-2.5 md:p-3 text-right whitespace-nowrap">
-                            <div className="font-mono text-[13px] font-semibold text-amber-400">
-                              {formatEsNumber(st.densityTonM3 || 1.68, 2)} t/m³
-                            </div>
-                          </td>
-                          <td className="hidden md:table-cell p-2.5 md:p-3 text-right font-mono text-[13px] text-emerald-400 whitespace-nowrap">
-                            +{formatEsNumber(st.fillVolumeM3)} m³
-                          </td>
-                          <td className="hidden md:table-cell p-2.5 md:p-3 text-right font-mono text-[13px] text-red-400 whitespace-nowrap">
-                            -{formatEsNumber(st.cutVolumeM3)} m³
-                          </td>
-                          <td className="p-2 md:p-3 text-right font-mono whitespace-nowrap">
-                            <div className="text-blue-400 font-bold">{formatEsNumber(st.netVolumeM3)} m³</div>
-                            <div className="text-[11px] md:text-xs text-cyan-300">{formatEsNumber(st.tonnageEst)} t</div>
-                            <div className="hidden md:block text-xs text-purple-300">
-                              {formatEsNumber(st.areaM2 ?? Math.round(Math.max(Math.abs(st.fillVolumeM3), Math.abs(st.cutVolumeM3)) / 6.2))} m²
-                            </div>
-                          </td>
-                          <td className="hidden md:table-cell p-2.5 md:p-3 text-center">
-                            <div className="inline-flex items-center justify-center gap-1.5">
-                              {st.photoUrl && (
-                                <>
+
+                          {group.items.map((st) => {
+                            const linkedSurvey = surveys.find((s) => s.id === st.surveyId);
+                            const linkedZones = linkedSurvey ? getSurveyZones(linkedSurvey, zones) : [];
+                            const linkedZonesText = linkedSurvey ? formatSurveyZonesLabel(linkedSurvey, zones) : '';
+                            const linkedQuarries = Array.from(
+                              new Set(
+                                linkedZones
+                                  .map((z) => quarries.find((item) => item.id === z.quarryId)?.name)
+                                  .filter((name): name is string => Boolean(name))
+                              )
+                            ).join(', ');
+                            return (
+                              <tr key={st.id} className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition">
+                                <td className="hidden md:table-cell p-2.5 md:p-3">
+                                  <span className="code-font text-[13px] font-semibold text-indigo-300 whitespace-nowrap">
+                                    {st.code}
+                                  </span>
+                                </td>
+                                <td className="p-2 md:p-3">
+                                  <div className="font-semibold text-white leading-tight">{st.name}</div>
+                                  <div className="md:hidden mt-1 flex flex-wrap items-center gap-1 text-[10px]">
+                                    <span className="font-mono text-indigo-300 bg-indigo-500/10 border border-indigo-500/20 px-1.5 py-0.5 rounded">
+                                      {st.code}
+                                    </span>
+                                    <span className="text-cyan-300 bg-cyan-500/10 border border-cyan-500/20 px-1.5 py-0.5 rounded">
+                                      {linkedZonesText || 'Sin zona'}
+                                    </span>
+                                    <span className="text-blue-300 bg-blue-500/10 border border-blue-500/20 px-1.5 py-0.5 rounded">
+                                      {st.material} · {formatEsNumber(st.densityTonM3 || 1.68, 2)} t/m³
+                                    </span>
+                                  </div>
+                                </td>
+                                <td className="hidden md:table-cell p-2.5 md:p-3">
+                                  <div className="font-mono text-sky-300 font-semibold">
+                                    {linkedSurvey?.flightCode || `Vuelo #${st.surveyId}`}
+                                  </div>
+                                  <div className="text-xs text-gray-400 font-mono">
+                                    {linkedSurvey?.surveyDate ? formatDateEu(linkedSurvey.surveyDate) : ''}
+                                  </div>
+                                </td>
+                                <td className="hidden md:table-cell p-2.5 md:p-3">
+                                  <div className="text-cyan-300 font-medium">{linkedZonesText || 'Sin zona'}</div>
+                                  <div className="text-xs text-gray-400">
+                                    {linkedZones.map((z) => z.code).filter(Boolean).join(' · ')}
+                                    {linkedQuarries ? ` · ${linkedQuarries}` : ''}
+                                  </div>
+                                </td>
+                                <td className="hidden md:table-cell p-2.5 md:p-3">
                                   <button
                                     type="button"
-                                    onClick={() => setPreviewStockpilePhoto(st)}
-                                    className="w-9 h-9 rounded-lg overflow-hidden border border-gray-700 hover:border-cyan-400 transition shrink-0 cursor-pointer"
-                                    title={`Ver fotografía de ${st.name}`}
+                                    onClick={() => openEditStockpile(st)}
+                                    className="text-left text-blue-400 hover:text-blue-300 inline-flex items-center gap-1.5 group cursor-pointer"
+                                    title="Cambiar material (catálogo o personalizado) y densidad"
                                   >
-                                    <img
-                                      src={getAuthenticatedPhotoSrc(st.photoUrl)}
-                                      alt={`Foto ${st.name}`}
-                                      className="w-full h-full object-cover"
-                                    />
+                                    <span>{st.material}</span>
+                                    <span className="p-1 bg-gray-800/80 group-hover:bg-gray-700 text-blue-400 rounded border border-gray-700 transition shrink-0">
+                                      <Sliders className="w-3 h-3" />
+                                    </span>
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDownloadStockpilePhoto(st)}
-                                    className="px-2 py-1 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/40 rounded text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer"
-                                    title={`Descargar foto (${st.photoFileName || st.code})`}
-                                  >
-                                    <Download className="w-3.5 h-3.5" />
-                                  </button>
-                                </>
-                              )}
-                              <label
-                                className={`px-2 py-1 bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/40 rounded text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer ${
-                                  uploadingStockpilePhotoId === st.id ? 'opacity-60 pointer-events-none' : ''
-                                }`}
-                                title={st.photoUrl ? 'Sustituir fotografía del acopio' : 'Subir fotografía del acopio'}
-                              >
-                                <Upload className="w-3.5 h-3.5" />
-                                <span>
-                                  {uploadingStockpilePhotoId === st.id ? '...' : st.photoUrl ? '' : 'Subir'}
-                                </span>
-                                <input
-                                  type="file"
-                                  accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                                  className="hidden"
-                                  onChange={(e) => {
-                                    const file = e.target.files?.[0];
-                                    e.target.value = '';
-                                    handleQuickUploadStockpilePhoto(st, file);
-                                  }}
-                                />
-                              </label>
-                            </div>
-                          </td>
-                          <td className="p-2 md:p-3 text-right">
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => openEditStockpile(st)}
-                                className="px-2 md:px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-indigo-300 border border-gray-700 rounded text-xs md:text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
-                                title="Editar acopio"
-                              >
-                                <Edit className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Editar</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteStockpile(st)}
-                                className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-xs md:text-[13px] transition cursor-pointer"
-                                title="Eliminar Acopio"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
+                                </td>
+                                <td className="hidden md:table-cell p-2.5 md:p-3 text-right whitespace-nowrap">
+                                  <div className="font-mono text-[13px] font-semibold text-amber-400">
+                                    {formatEsNumber(st.densityTonM3 || 1.68, 2)} t/m³
+                                  </div>
+                                </td>
+                                <td className="hidden md:table-cell p-2.5 md:p-3 text-right font-mono text-[13px] text-emerald-400 whitespace-nowrap">
+                                  +{formatEsNumber(st.fillVolumeM3)} m³
+                                </td>
+                                <td className="hidden md:table-cell p-2.5 md:p-3 text-right font-mono text-[13px] text-red-400 whitespace-nowrap">
+                                  -{formatEsNumber(st.cutVolumeM3)} m³
+                                </td>
+                                <td className="p-2 md:p-3 text-right font-mono whitespace-nowrap">
+                                  <div className="text-blue-400 font-bold">{formatEsNumber(st.netVolumeM3)} m³</div>
+                                  <div className="text-[11px] md:text-xs text-cyan-300">{formatEsNumber(st.tonnageEst)} t</div>
+                                  <div className="hidden md:block text-xs text-purple-300">
+                                    {formatEsNumber(st.areaM2 ?? Math.round(Math.max(Math.abs(st.fillVolumeM3), Math.abs(st.cutVolumeM3)) / 6.2))} m²
+                                  </div>
+                                </td>
+                                <td className="hidden md:table-cell p-2.5 md:p-3 text-center">
+                                  <div className="inline-flex items-center justify-center gap-1.5">
+                                    {st.photoUrl && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => setPreviewStockpilePhoto(st)}
+                                          className="w-9 h-9 rounded-lg overflow-hidden border border-gray-700 hover:border-cyan-400 transition shrink-0 cursor-pointer"
+                                          title={`Ver fotografía de ${st.name}`}
+                                        >
+                                          <img
+                                            src={getAuthenticatedPhotoSrc(st.photoUrl)}
+                                            alt={`Foto ${st.name}`}
+                                            className="w-full h-full object-cover"
+                                          />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDownloadStockpilePhoto(st)}
+                                          className="px-2 py-1 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/40 rounded text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer"
+                                          title={`Descargar foto (${st.photoFileName || st.code})`}
+                                        >
+                                          <Download className="w-3.5 h-3.5" />
+                                        </button>
+                                      </>
+                                    )}
+                                    <label
+                                      className={`px-2 py-1 bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/40 rounded text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer ${
+                                        uploadingStockpilePhotoId === st.id ? 'opacity-60 pointer-events-none' : ''
+                                      }`}
+                                      title={st.photoUrl ? 'Sustituir fotografía del acopio' : 'Subir fotografía del acopio'}
+                                    >
+                                      <Upload className="w-3.5 h-3.5" />
+                                      <span>
+                                        {uploadingStockpilePhotoId === st.id ? '...' : st.photoUrl ? '' : 'Subir'}
+                                      </span>
+                                      <input
+                                        type="file"
+                                        accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                                        className="hidden"
+                                        onChange={(e) => {
+                                          const file = e.target.files?.[0];
+                                          e.target.value = '';
+                                          handleQuickUploadStockpilePhoto(st, file);
+                                        }}
+                                      />
+                                    </label>
+                                  </div>
+                                </td>
+                                <td className="p-2 md:p-3 text-right">
+                                  <div className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const firstZone = linkedZones[0];
+                                        const linkedQ = firstZone
+                                          ? quarries.find((item) => item.id === firstZone.quarryId)
+                                          : undefined;
+                                        setCopyStockpilesModal({
+                                          open: true,
+                                          clientId: linkedQ?.clientId ?? effectiveHeaderClient?.id,
+                                          zoneId: firstZone?.id,
+                                          sourceSurveyId: st.surveyId,
+                                          stockpileId: st.id,
+                                        });
+                                      }}
+                                      className="px-2 py-1 bg-cyan-600/15 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 rounded text-xs md:text-[13px] transition cursor-pointer"
+                                      title="Copiar este acopio a otro vuelo de la misma zona y cliente (sin desmonte ni terraplén)"
+                                    >
+                                      <Copy className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditStockpile(st)}
+                                      className="px-2 md:px-2.5 py-1 bg-gray-800 hover:bg-gray-700 text-indigo-300 border border-gray-700 rounded text-xs md:text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                                      title="Editar acopio"
+                                    >
+                                      <Edit className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Editar</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteStockpile(st)}
+                                      className="px-2 py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 rounded text-xs md:text-[13px] transition cursor-pointer"
+                                      title="Eliminar Acopio"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+
+                          {hasMultipleZoneGroups && (
+                            <tr className="bg-[#0b0f17]/70 border-t border-gray-700/80 font-semibold">
+                              <td className="hidden md:table-cell" />
+                              <td className="p-2 md:px-3 md:py-2 text-left md:text-right text-cyan-300 text-[11px] md:text-xs">
+                                Subtotal {group.label} ({group.items.length})
+                              </td>
+                              <td colSpan={4} className="hidden md:table-cell" />
+                              <td className="hidden md:table-cell p-2 md:px-3 md:py-2 text-right font-mono text-xs text-emerald-400 whitespace-nowrap">
+                                +{formatEsNumber(gFill)} m³
+                              </td>
+                              <td className="hidden md:table-cell p-2 md:px-3 md:py-2 text-right font-mono text-xs text-red-400 whitespace-nowrap">
+                                -{formatEsNumber(gCut)} m³
+                              </td>
+                              <td className="p-2 md:px-3 md:py-2 text-right font-mono text-xs whitespace-nowrap">
+                                <div className="text-blue-400">{formatEsNumber(gNet)} m³</div>
+                                <div className="text-[11px] text-cyan-300">{formatEsNumber(gTon, 1)} t</div>
+                              </td>
+                              <td className="hidden md:table-cell" />
+                              <td />
+                            </tr>
+                          )}
+                        </React.Fragment>
                       );
                     })
                   )}
                 </tbody>
+                {sortedStockpiles.length > 0 && (
+                  <tfoot className="bg-[#0b0f17]/90 font-bold border-t border-gray-700">
+                    <tr>
+                      <td className="hidden md:table-cell" />
+                      <td className="p-2 md:p-3 text-left md:text-right text-gray-300 uppercase text-[11px] md:text-xs">
+                        Totales ({sortedStockpiles.length} acopios):
+                      </td>
+                      <td colSpan={4} className="hidden md:table-cell" />
+                      <td className="hidden md:table-cell p-2 md:p-3 text-right font-mono text-xs md:text-sm text-emerald-400 whitespace-nowrap">
+                        +{formatEsNumber(totalFill)} m³
+                      </td>
+                      <td className="hidden md:table-cell p-2 md:p-3 text-right font-mono text-xs md:text-sm text-red-400 whitespace-nowrap">
+                        -{formatEsNumber(totalCut)} m³
+                      </td>
+                      <td className="p-2 md:p-3 text-right font-mono text-xs md:text-sm whitespace-nowrap">
+                        <div className="text-blue-400">{formatEsNumber(totalNet)} m³</div>
+                        <div className="text-[11px] md:text-xs text-cyan-300">{formatEsNumber(totalTon, 1)} t</div>
+                      </td>
+                      <td className="hidden md:table-cell" />
+                      <td />
+                    </tr>
+                  </tfoot>
+                )}
               </table>
             </div>
               );
@@ -3125,24 +3454,19 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
             </div>
 
             <form onSubmit={handleSaveFlight} className="space-y-3 text-xs">
-              <div>
-                <label className="block text-gray-300 font-medium mb-1">Zona / Acopio Vinculada:</label>
-                <select
-                  required
-                  value={flightForm.zoneId}
-                  onChange={(e) => setFlightForm({ ...flightForm, zoneId: parseInt(e.target.value, 10) })}
-                  className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white cursor-pointer"
-                >
-                  {headerScopedZones.map((z) => {
-                    const qItem = quarries.find((item) => item.id === z.quarryId);
-                    return (
-                      <option key={z.id} value={z.id}>
-                        {z.name} ({z.code}){qItem ? ` — ${qItem.name}` : ''}
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
+              <MultiZonePicker
+                zones={headerScopedZones}
+                quarries={quarries}
+                selectedZoneIds={flightForm.zoneIds}
+                onChange={(nextZoneIds) =>
+                  setFlightForm({
+                    ...flightForm,
+                    zoneIds: nextZoneIds,
+                    zoneId: nextZoneIds[0] ?? flightForm.zoneId,
+                  })
+                }
+                label="Zonas Vinculadas al Vuelo:"
+              />
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -3260,19 +3584,6 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                 );
               })()}
 
-              <div>
-                <label className="block text-gray-300 font-medium mb-1">Estado del Vuelo:</label>
-                <select
-                  value={flightForm.status}
-                  onChange={(e) => setFlightForm({ ...flightForm, status: e.target.value as SurveyStatus })}
-                  className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white cursor-pointer"
-                >
-                  <option value="active">Activo (Active)</option>
-                  <option value="pending">Pendiente (Pending)</option>
-                  <option value="archived">Archivado</option>
-                </select>
-              </div>
-
               <div className="pt-3 flex justify-end gap-2">
                 <button
                   type="button"
@@ -3324,10 +3635,10 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                   className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white cursor-pointer"
                 >
                   {(quarryScopedSurveys.length > 0 ? quarryScopedSurveys : headerScopedSurveys).map((s) => {
-                    const zItem = zones.find((z) => z.id === s.zoneId);
+                    const zLabel = formatSurveyZonesLabel(s, zones);
                     return (
                       <option key={s.id} value={s.id}>
-                        {s.flightCode} ({formatDateEu(s.surveyDate)}){zItem ? ` — ${zItem.name}` : ''}
+                        {s.flightCode} ({formatDateEu(s.surveyDate)}){zLabel ? ` — ${zLabel}` : ''}
                       </option>
                     );
                   })}
@@ -3682,6 +3993,27 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
           />
         </Suspense>
       )}
+
+      <CopyStockpilesModal
+        isOpen={copyStockpilesModal.open}
+        onClose={() => setCopyStockpilesModal({ open: false })}
+        clients={clients}
+        quarries={quarries}
+        zones={zones}
+        surveys={surveys}
+        stockpiles={stockpiles}
+        initialClientId={copyStockpilesModal.clientId}
+        initialZoneId={copyStockpilesModal.zoneId}
+        initialSourceSurveyId={copyStockpilesModal.sourceSurveyId}
+        initialStockpileId={copyStockpilesModal.stockpileId}
+        onCopied={async ({ copied, sourceSurvey, targetSurvey, zone }) => {
+          await onRefreshData();
+          onNotify(
+            'Acopios Copiados',
+            `Se copiaron ${copied.length} ${copied.length === 1 ? 'acopio' : 'acopios'} de ${sourceSurvey.flightCode} a ${targetSurvey.flightCode} (${zone.name}) con desmonte y terraplén a 0 m³.`
+          );
+        }}
+      />
     </section>
   );
 };

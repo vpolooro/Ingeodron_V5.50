@@ -22,6 +22,10 @@ import {
   INITIAL_ZONES,
 } from './src/utils/initialPortalData.ts';
 import type { FlightDxfOverlay, Quarry, Stockpile, Survey, Zone } from './src/types.ts';
+import {
+  normalizeSurveyZoneIds,
+  surveyIntersectsZones,
+} from './src/utils/surveyZones.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const SESSION_SECRET =
@@ -1242,7 +1246,7 @@ async function startServer(): Promise<void> {
       const quarryIds = new Set(scopedQuarries.map((q) => q.id));
       const scopedZones = portalData.zones.filter((z) => quarryIds.has(z.quarryId));
       const zoneIds = new Set(scopedZones.map((z) => z.id));
-      const scopedSurveys = portalData.surveys.filter((s) => zoneIds.has(s.zoneId));
+      const scopedSurveys = portalData.surveys.filter((s) => surveyIntersectsZones(s, zoneIds));
       const surveyIds = new Set(scopedSurveys.map((s) => s.id));
       const scopedStockpiles = portalData.stockpiles.filter((st) => surveyIds.has(st.surveyId));
 
@@ -1315,11 +1319,20 @@ async function startServer(): Promise<void> {
         return;
       }
 
+      const normalizedSurveys = body.surveys?.map((s) => {
+        const ids = normalizeSurveyZoneIds(s.zoneIds, s.zoneId);
+        return {
+          ...s,
+          zoneId: ids[0] ?? s.zoneId,
+          zoneIds: ids,
+        };
+      });
+
       const saved = hasEntityUpdates
         ? writePortalData({
             quarries: body.quarries ?? currentPortal.quarries,
             zones: body.zones ?? currentPortal.zones,
-            surveys: body.surveys ?? currentPortal.surveys,
+            surveys: normalizedSurveys ?? currentPortal.surveys,
             stockpiles: body.stockpiles ?? currentPortal.stockpiles,
           })
         : writePortalData({
