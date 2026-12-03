@@ -295,23 +295,29 @@ function drawFlightAndZonesSubtitle(
   if (leftNaturalW + minCenterGap + rightNaturalW <= innerWidth) {
     leftMaxW = leftNaturalW;
     rightMaxW = rightNaturalW;
+  } else if (effectiveZones.length === 1) {
+    const minLeftFloor = Math.min(leftNaturalW, Math.max(dateW + 2, innerWidth * 0.42));
+    const availableRight = innerWidth - minLeftFloor - minCenterGap;
+    rightMaxW = Math.min(rightNaturalW, Math.max(innerWidth * 0.48, availableRight));
+    leftMaxW = innerWidth - rightMaxW - minCenterGap;
   } else {
-    const minLeftShare = Math.min(leftNaturalW, innerWidth * 0.50);
-    const minRightShare = Math.min(rightNaturalW, innerWidth * 0.44);
+    const minLeftShare = Math.min(leftNaturalW, innerWidth * 0.46);
+    const minRightShare = Math.min(rightNaturalW, innerWidth * 0.50);
     if (minLeftShare + minCenterGap + minRightShare <= innerWidth) {
       rightMaxW = Math.min(rightNaturalW, innerWidth - minLeftShare - minCenterGap);
       leftMaxW = innerWidth - rightMaxW - minCenterGap;
     } else {
-      rightMaxW = innerWidth * 0.44;
+      rightMaxW = innerWidth * 0.50;
       leftMaxW = innerWidth - rightMaxW - minCenterGap;
     }
   }
 
-  // Layout Right (Zones) into 1 or more right-aligned rows inside rightMaxW
+  // Layout Right (Zones) into 1 or more right-aligned rows inside rightMaxW, wrapping long zone names cleanly across lines inside their chip
   interface PositionedChip {
-    label: string;
+    lines: string[];
     accent: ZonePdfAccent;
     w: number;
+    h: number;
     row: number;
   }
   const positionedChips: PositionedChip[] = [];
@@ -320,41 +326,59 @@ function drawFlightAndZonesSubtitle(
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(chipFontSize);
+  const chipLineStepMm = (chipFontSize / doc.internal.scaleFactor) * doc.getLineHeightFactor();
+
   measuredChips.forEach((mc) => {
     const rowLimitW = rightMaxW;
-    const chipMaxAllowW = rowLimitW - (rIdx === 0 ? zoneBadgeW + badgeGap : 0);
-    const cappedW = Math.min(mc.chipW, Math.max(15, chipMaxAllowW));
-    const displayLabel =
-      mc.chipW > cappedW
-        ? (doc.splitTextToSize(mc.rawLabel, cappedW - 5.4) as string[])[0] || mc.rawLabel
-        : mc.rawLabel;
+    const chipMaxAllowW = Math.max(18, rowLimitW - (rIdx === 0 ? zoneBadgeW + badgeGap : 0));
+    const neededW =
+      (curRowUsedW > (rIdx === 0 ? zoneBadgeW + badgeGap : 0) ? chipGapX : 0) +
+      Math.min(mc.chipW, chipMaxAllowW);
 
-    const neededW = (curRowUsedW > (rIdx === 0 ? zoneBadgeW + badgeGap : 0) ? chipGapX : 0) + cappedW;
-    if (curRowUsedW + neededW > rowLimitW + 0.1 && positionedChips.some((c) => c.row === rIdx)) {
+    if (
+      (curRowUsedW + neededW > rowLimitW + 0.1 || (mc.chipW > chipMaxAllowW && curRowUsedW > (rIdx === 0 ? zoneBadgeW + badgeGap : 0))) &&
+      positionedChips.some((c) => c.row === rIdx)
+    ) {
       rIdx += 1;
       curRowUsedW = 0;
     }
 
-    const rowChipsMaxW = rIdx === 0 ? rowLimitW - zoneBadgeW - badgeGap : rowLimitW;
-    const finalW = Math.min(cappedW, Math.max(15, rowChipsMaxW));
-    const finalLabel =
-      mc.chipW > finalW
-        ? (doc.splitTextToSize(mc.rawLabel, finalW - 5.4) as string[])[0] || mc.rawLabel
-        : displayLabel;
+    const rowChipsMaxW = Math.max(18, rIdx === 0 ? rowLimitW - zoneBadgeW - badgeGap : rowLimitW);
+    let finalLines: string[];
+    let finalW: number;
+    if (mc.chipW <= rowChipsMaxW) {
+      finalLines = [mc.rawLabel];
+      finalW = mc.chipW;
+    } else {
+      const textMaxW = Math.max(12, rowChipsMaxW - 5.2);
+      finalLines = doc.splitTextToSize(mc.rawLabel, textMaxW) as string[];
+      if (finalLines.length === 0) finalLines = [mc.rawLabel];
+      const maxLineW = Math.max(...finalLines.map((l) => doc.getTextWidth(l)));
+      finalW = Math.min(rowChipsMaxW, Math.max(13, maxLineW + 5.2));
+    }
+
+    const finalH = chipH + Math.max(0, finalLines.length - 1) * chipLineStepMm;
 
     curRowUsedW +=
       (curRowUsedW > (rIdx === 0 ? zoneBadgeW + badgeGap : 0) ? chipGapX : 0) + finalW;
 
     positionedChips.push({
-      label: finalLabel,
+      lines: finalLines,
       accent: mc.accent,
       w: finalW,
+      h: finalH,
       row: rIdx,
     });
   });
 
   const rightRowCount = rIdx + 1;
-  const rightTotalH = rightRowCount * chipH + Math.max(0, rightRowCount - 1) * chipGapY;
+  const rightRowHeights: number[] = Array.from({ length: rightRowCount }, (_, row) => {
+    const rowChips = positionedChips.filter((c) => c.row === row);
+    const maxChipH = rowChips.reduce((m, c) => Math.max(m, c.h), chipH);
+    return row === 0 ? Math.max(badgeH, maxChipH) : maxChipH;
+  });
+  const rightTotalH =
+    rightRowHeights.reduce((sum, h) => sum + h, 0) + Math.max(0, rightRowCount - 1) * chipGapY;
 
   // Layout Left (Flight: larger Name on top, Date aligned right below) inside leftMaxW
   const leftTextStartX = margin + boxPadX;
@@ -414,45 +438,49 @@ function drawFlightAndZonesSubtitle(
   // ---- DRAW RIGHT: ZONA / ZONAS (Right-aligned, smaller compact chips) ----
   const rightEdgeX = margin + contentWidth - boxPadX;
   const zoneBadgeText = effectiveZones.length === 1 ? 'ZONA' : 'ZONAS';
-  const rightOriginY = contentStartY + Math.max(0, (blockBodyH - rightTotalH) / 2);
+  let rowDrawY = contentStartY + Math.max(0, (blockBodyH - rightTotalH) / 2);
 
   for (let row = 0; row < rightRowCount; row++) {
     const rowChips = positionedChips.filter((c) => c.row === row);
+    const rowH = rightRowHeights[row] || chipH;
     const chipsW =
       rowChips.reduce((sum, c) => sum + c.w, 0) + Math.max(0, rowChips.length - 1) * chipGapX;
     const totalRowW = (row === 0 ? zoneBadgeW + badgeGap : 0) + chipsW;
     let drawX = rightEdgeX - totalRowW;
-    const drawY = rightOriginY + row * (chipH + chipGapY);
 
     if (row === 0) {
+      const badgeDrawY = rowDrawY + (rowH - badgeH) / 2;
       doc.setFillColor(224, 242, 254); // Sky-100
       doc.setDrawColor(125, 211, 252); // Sky-300
       doc.setLineWidth(0.22);
-      doc.roundedRect(drawX, drawY, zoneBadgeW, badgeH, 0.9, 0.9, 'FD');
+      doc.roundedRect(drawX, badgeDrawY, zoneBadgeW, badgeH, 0.9, 0.9, 'FD');
 
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(5.9);
       doc.setTextColor(3, 105, 161); // Sky-700
-      doc.text(zoneBadgeText, drawX + zoneBadgeW / 2, drawY + 2.75, { align: 'center' });
+      doc.text(zoneBadgeText, drawX + zoneBadgeW / 2, badgeDrawY + 2.75, { align: 'center' });
       drawX += zoneBadgeW + badgeGap;
     }
 
     rowChips.forEach((chip) => {
+      const chipDrawY = rowDrawY + (rowH - chip.h) / 2;
       doc.setFillColor(chip.accent.tint[0], chip.accent.tint[1], chip.accent.tint[2]);
       doc.setDrawColor(chip.accent.border[0], chip.accent.border[1], chip.accent.border[2]);
       doc.setLineWidth(0.2);
-      doc.roundedRect(drawX, drawY, chip.w, chipH, 0.9, 0.9, 'FD');
+      doc.roundedRect(drawX, chipDrawY, chip.w, chip.h, 0.9, 0.9, 'FD');
 
       doc.setFillColor(chip.accent.primary[0], chip.accent.primary[1], chip.accent.primary[2]);
-      doc.circle(drawX + 2.0, drawY + chipH / 2, 0.68, 'F');
+      doc.circle(drawX + 2.0, chipDrawY + chipH / 2, 0.68, 'F');
 
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(chipFontSize);
       doc.setTextColor(15, 23, 42); // Slate-900
-      doc.text(chip.label, drawX + 3.5, drawY + 2.75);
+      doc.text(chip.lines, drawX + 3.5, chipDrawY + 2.75);
 
       drawX += chip.w + chipGapX;
     });
+
+    rowDrawY += rowH + chipGapY;
   }
 
   return curY + boxH + 4.5;
