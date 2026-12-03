@@ -5,6 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import multer from 'multer';
+import { ZipArchive } from 'archiver';
 import type { Request, Response, NextFunction } from 'express';
 import {
   autoMatchDxfPolygonsToStockpiles,
@@ -5358,6 +5359,561 @@ async function startServer(): Promise<void> {
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Error limpiando archivos y directorios.';
       res.status(500).json({ error: msg });
+    }
+  });
+
+  // Full client backup download (Admin only: exports all client JSON records + physical files as a ZIP archive)
+  app.get('/api/clients/:id/backup', requireAuth, requireAdmin, async (req: Request, res: Response) => {
+    try {
+      const clientId = Number(req.params.id);
+      if (!Number.isInteger(clientId) || clientId <= 0) {
+        res.status(400).json({ error: 'ID de cliente inválido.' });
+        return;
+      }
+
+      const rawClient = readClients().find((c) => c.id === clientId);
+      if (!rawClient) {
+        res.status(404).json({ error: 'Cliente no encontrado.' });
+        return;
+      }
+
+      const client = resolveClientsWithDiskLogos([rawClient])[0] || rawClient;
+
+      // 1. Collect all structured records scoped exclusively to this client (strip credentials)
+      const clientUsers = readUsers()
+        .filter((u) => u.clientId === clientId)
+        .map((u) => {
+          const { password: _p, passwordHash: _h, ...safeUser } = u;
+          return safeUser;
+        });
+
+      const portalData = readPortalData();
+      const clientQuarries = portalData.quarries.filter((q) => q.clientId === clientId);
+      const quarryIdSet = new Set(clientQuarries.map((q) => Number(q.id)).filter(Number.isFinite));
+
+      const clientZones = portalData.zones.filter((z) => quarryIdSet.has(Number(z.quarryId)));
+      const zoneIdSet = new Set(clientZones.map((z) => Number(z.id)).filter(Number.isFinite));
+
+      const clientSurveys = portalData.surveys.filter((s) => surveyIntersectsZones(s, zoneIdSet));
+      const surveyIdSet = new Set(clientSurveys.map((s) => Number(s.id)).filter(Number.isFinite));
+
+      const clientStockpiles = portalData.stockpiles.filter((st) =>
+        surveyIdSet.has(Number(st.surveyId))
+      );
+      const stockpileIdSet = new Set(
+        clientStockpiles.map((st) => Number(st.id)).filter(Number.isFinite)
+      );
+
+      const materialsStore = readMaterialsStore();
+      const clientCustomMaterials = materialsStore.byClient[String(clientId)] ?? null;
+      const clientMaterialsPayload = {
+        clientId,
+        usesCustomCatalog: clientCustomMaterials !== null,
+        customMaterials: clientCustomMaterials,
+        defaultMaterialsFallback:
+          clientCustomMaterials === null ? materialsStore.defaultList : null,
+      };
+
+      // 2. Collect storage folder candidates & index records belonging to this client
+      const clientFolderSet = new Set<string>();
+      clientFolderSet.add(buildClientFolderName(client.code, client.name));
+      const hasExplicitCode = Boolean(client.code && client.code.trim());
+      const normalizedClientCode = hasExplicitCode ? sanitizeClientCode(client.code) : '';
+      const normalizedClientName = (client.name || '').trim().toLowerCase();
+
+      const clientDeliverables = readRawDeliverablesIndex().filter((d) => {
+        const matched =
+          (d.quarryId !== undefined && quarryIdSet.has(Number(d.quarryId))) ||
+          (d.surveyId !== undefined && surveyIdSet.has(Number(d.surveyId))) ||
+          Boolean(d.clientFolder && clientFolderSet.has(sanitizeFolderSegment(d.clientFolder))) ||
+          Boolean(
+            normalizedClientCode &&
+              d.clientCode?.toLowerCase() === normalizedClientCode &&
+              (!normalizedClientName ||
+                (d.clientName || '').trim().toLowerCase() === normalizedClientName)
+          );
+        if (matched && d.clientFolder) {
+          clientFolderSet.add(sanitizeFolderSegment(d.clientFolder));
+        }
+        return matched;
+      });
+
+      const clientStockpilePhotos = readRawStockpilePhotosIndex().filter((p) => {
+        const matched =
+          p.clientId === clientId ||
+          (p.surveyId !== undefined && surveyIdSet.has(Number(p.surveyId))) ||
+          stockpileIdSet.has(Number(p.stockpileId)) ||
+          Boolean(p.clientFolder && clientFolderSet.has(sanitizeFolderSegment(p.clientFolder))) ||
+          Boolean(
+            normalizedClientCode &&
+              p.clientCode?.toLowerCase() === normalizedClientCode &&
+              (!normalizedClientName ||
+                !p.clientName ||
+                p.clientName.trim().toLowerCase() === normalizedClientName)
+          );
+        if (matched && p.clientFolder) {
+          clientFolderSet.add(sanitizeFolderSegment(p.clientFolder));
+        }
+        return matched;
+      });
+
+      const clientFlightPhotos = readRawFlightPhotosIndex().filter((fp) => {
+        const matched =
+          fp.clientId === clientId ||
+          surveyIdSet.has(Number(fp.surveyId)) ||
+          Boolean(fp.clientFolder && clientFolderSet.has(sanitizeFolderSegment(fp.clientFolder))) ||
+          Boolean(
+            normalizedClientCode &&
+              fp.clientCode?.toLowerCase() === normalizedClientCode &&
+              (!normalizedClientName ||
+                !fp.clientName ||
+                fp.clientName.trim().toLowerCase() === normalizedClientName)
+          );
+        if (matched && fp.clientFolder) {
+          clientFolderSet.add(sanitizeFolderSegment(fp.clientFolder));
+        }
+        return matched;
+      });
+
+      const clientZonePhotos = readRawZonePhotosIndex().filter((zp) => {
+        const matched =
+          zp.clientId === clientId ||
+          (zp.quarryId !== undefined && quarryIdSet.has(Number(zp.quarryId))) ||
+          zoneIdSet.has(Number(zp.zoneId)) ||
+          Boolean(zp.clientFolder && clientFolderSet.has(sanitizeFolderSegment(zp.clientFolder))) ||
+          Boolean(
+            normalizedClientCode &&
+              zp.clientCode?.toLowerCase() === normalizedClientCode &&
+              (!normalizedClientName ||
+                !zp.clientName ||
+                zp.clientName.trim().toLowerCase() === normalizedClientName)
+          );
+        if (matched && zp.clientFolder) {
+          clientFolderSet.add(sanitizeFolderSegment(zp.clientFolder));
+        }
+        return matched;
+      });
+
+      const clientFlightDxfs = readRawFlightDxfIndex().filter((o) => {
+        const matched =
+          o.clientId === clientId ||
+          (o.quarryId !== undefined && quarryIdSet.has(Number(o.quarryId))) ||
+          surveyIdSet.has(Number(o.surveyId)) ||
+          Boolean(o.clientFolder && clientFolderSet.has(sanitizeFolderSegment(o.clientFolder))) ||
+          Boolean(
+            normalizedClientCode &&
+              o.clientCode?.toLowerCase() === normalizedClientCode &&
+              (!normalizedClientName ||
+                !o.clientName ||
+                o.clientName.trim().toLowerCase() === normalizedClientName)
+          );
+        if (matched && o.clientFolder) {
+          clientFolderSet.add(sanitizeFolderSegment(o.clientFolder));
+        }
+        return matched;
+      });
+
+      // 3. Resolve physical files strictly inside STORAGE_DIR (excluding symlinks, deduplicated)
+      interface BackupDiskFile {
+        resolvedPath: string;
+        zipPath: string;
+        category: string;
+        sizeBytes: number;
+        originalName?: string;
+      }
+
+      const addedDiskPaths = new Set<string>();
+      const addedZipEntries = new Set<string>();
+      const filesToInclude: BackupDiskFile[] = [];
+      const missingFiles: Array<{ category: string; reference: string; expectedPaths: string[] }> = [];
+
+      const reserveUniqueZipPath = (rawZipPath: string): string => {
+        const normalized = rawZipPath.replace(/^\/+/, '').replace(/\\/g, '/');
+        if (!addedZipEntries.has(normalized)) {
+          addedZipEntries.add(normalized);
+          return normalized;
+        }
+        const parsed = path.posix.parse(normalized);
+        let suffix = 2;
+        while (true) {
+          const candidate = path.posix.join(
+            parsed.dir,
+            `${parsed.name}_dup${suffix}${parsed.ext}`
+          );
+          if (!addedZipEntries.has(candidate)) {
+            addedZipEntries.add(candidate);
+            return candidate;
+          }
+          suffix++;
+        }
+      };
+
+      const tryRegisterFile = (
+        candidatePath: string,
+        zipEntryPath: string,
+        category: string,
+        originalName?: string
+      ): 'added' | 'already_added' | 'missing' => {
+        if (!candidatePath) return 'missing';
+        const resolved = path.resolve(candidatePath);
+        if (!isPathInsideDir(resolved, STORAGE_DIR)) return 'missing';
+        try {
+          if (!fs.existsSync(resolved)) return 'missing';
+          const lstat = fs.lstatSync(resolved);
+          if (lstat.isSymbolicLink() || !lstat.isFile()) return 'missing';
+          if (addedDiskPaths.has(resolved)) return 'already_added';
+
+          addedDiskPaths.add(resolved);
+          filesToInclude.push({
+            resolvedPath: resolved,
+            zipPath: reserveUniqueZipPath(zipEntryPath),
+            category,
+            sizeBytes: lstat.size,
+            originalName,
+          });
+          return 'added';
+        } catch {
+          return 'missing';
+        }
+      };
+
+      // 3a. Client logo
+      const logoOnDisk = findClientLogoFileOnDisk(client);
+      if (logoOnDisk) {
+        tryRegisterFile(
+          logoOnDisk.filePath,
+          `archivos/logo/${logoOnDisk.fileName}`,
+          'logo',
+          logoOnDisk.fileName
+        );
+      }
+
+      // 3b. Deliverables
+      for (const d of clientDeliverables) {
+        const candidates = getAllDeliverableCandidatePaths(d);
+        let found = false;
+        for (const p of candidates) {
+          const sub = d.flightSubFolder ? `${sanitizeFlightSubFolderSegment(d.flightSubFolder)}/` : '';
+          const status = tryRegisterFile(
+            p,
+            `archivos/entregables/${sub}${path.basename(p)}`,
+            'deliverable',
+            d.fileName || d.storedFileName
+          );
+          if (status === 'added' || status === 'already_added') {
+            found = true;
+            break;
+          }
+        }
+        if (!found && candidates.length > 0) {
+          missingFiles.push({
+            category: 'deliverable',
+            reference: String(d.fileName || d.id),
+            expectedPaths: candidates.map((c) => path.relative(STORAGE_DIR, c)),
+          });
+        }
+      }
+
+      // 3c. Stockpile photos
+      for (const p of clientStockpilePhotos) {
+        const candidates = getAllStockpilePhotoCandidatePaths(p);
+        let found = false;
+        for (const cp of candidates) {
+          const sub = p.flightSubFolder ? `${sanitizeFlightSubFolderSegment(p.flightSubFolder)}/` : '';
+          const status = tryRegisterFile(
+            cp,
+            `archivos/imagenes_acopios/${sub}${path.basename(cp)}`,
+            'stockpile_photo',
+            p.fileName || p.storedFileName
+          );
+          if (status === 'added' || status === 'already_added') {
+            found = true;
+            break;
+          }
+        }
+        if (!found && candidates.length > 0) {
+          missingFiles.push({
+            category: 'stockpile_photo',
+            reference: p.fileName || String(p.stockpileId),
+            expectedPaths: candidates.map((c) => path.relative(STORAGE_DIR, c)),
+          });
+        }
+      }
+
+      // 3d. Flight photos
+      for (const fp of clientFlightPhotos) {
+        const candidates = getAllFlightPhotoCandidatePaths(fp);
+        let found = false;
+        for (const cp of candidates) {
+          const sub = fp.flightSubFolder ? `${sanitizeFlightSubFolderSegment(fp.flightSubFolder)}/` : '';
+          const status = tryRegisterFile(
+            cp,
+            `archivos/imagenes_vuelo/${sub}${path.basename(cp)}`,
+            'flight_photo',
+            fp.fileName || fp.storedFileName
+          );
+          if (status === 'added' || status === 'already_added') {
+            found = true;
+            break;
+          }
+        }
+        if (!found && candidates.length > 0) {
+          missingFiles.push({
+            category: 'flight_photo',
+            reference: fp.fileName || String(fp.surveyId),
+            expectedPaths: candidates.map((c) => path.relative(STORAGE_DIR, c)),
+          });
+        }
+      }
+
+      // 3e. Zone photos
+      for (const zp of clientZonePhotos) {
+        const candidates = getAllZonePhotoCandidatePaths(zp);
+        let found = false;
+        for (const cp of candidates) {
+          const status = tryRegisterFile(
+            cp,
+            `archivos/imagenes_zonas/${path.basename(cp)}`,
+            'zone_photo',
+            zp.fileName || zp.storedFileName
+          );
+          if (status === 'added' || status === 'already_added') {
+            found = true;
+            break;
+          }
+        }
+        if (!found && candidates.length > 0) {
+          missingFiles.push({
+            category: 'zone_photo',
+            reference: zp.fileName || String(zp.zoneId),
+            expectedPaths: candidates.map((c) => path.relative(STORAGE_DIR, c)),
+          });
+        }
+      }
+
+      // 3f. 3D DXF overlays
+      for (const o of clientFlightDxfs) {
+        const candidates = getAllFlightDxfCandidatePaths(o);
+        let found = false;
+        for (const cp of candidates) {
+          const sub = o.flightSubFolder ? `${sanitizeFlightSubFolderSegment(o.flightSubFolder)}/` : '';
+          const status = tryRegisterFile(
+            cp,
+            `archivos/dxf_3d/${sub}${path.basename(cp)}`,
+            'dxf_3d',
+            o.fileName || o.storedFileName
+          );
+          if (status === 'added' || status === 'already_added') {
+            found = true;
+            break;
+          }
+        }
+        if (!found && candidates.length > 0) {
+          missingFiles.push({
+            category: 'dxf_3d',
+            reference: o.fileName || String(o.surveyId),
+            expectedPaths: candidates.map((c) => path.relative(STORAGE_DIR, c)),
+          });
+        }
+      }
+
+      // 3g. Any remaining non-indexed physical files inside client's storage folders
+      const collectRemainingFilesFromDir = (dirPath: string) => {
+        const resolvedDir = path.resolve(dirPath);
+        if (!isPathInsideDir(resolvedDir, STORAGE_DIR) || !fs.existsSync(resolvedDir)) return;
+        let stat: fs.Stats;
+        try {
+          stat = fs.lstatSync(resolvedDir);
+        } catch {
+          return;
+        }
+        if (stat.isSymbolicLink() || !stat.isDirectory()) return;
+
+        let entries: fs.Dirent[];
+        try {
+          entries = fs.readdirSync(resolvedDir, { withFileTypes: true });
+        } catch {
+          return;
+        }
+
+        for (const entry of entries) {
+          if (entry.name === '.tmp' || entry.name.startsWith('.')) continue;
+          const fullChild = path.join(resolvedDir, entry.name);
+          if (!isPathInsideDir(fullChild, STORAGE_DIR)) continue;
+          try {
+            const childLstat = fs.lstatSync(fullChild);
+            if (childLstat.isSymbolicLink()) continue;
+            if (childLstat.isDirectory()) {
+              collectRemainingFilesFromDir(fullChild);
+            } else if (childLstat.isFile()) {
+              const relFromStorage = path.relative(STORAGE_DIR, fullChild).replace(/\\/g, '/');
+              tryRegisterFile(
+                fullChild,
+                `archivos/storage/${relFromStorage}`,
+                'storage_extra',
+                entry.name
+              );
+            }
+          } catch {
+            // Skip unreadable entry
+          }
+        }
+      };
+
+      for (const cf of clientFolderSet) {
+        collectRemainingFilesFromDir(path.join(STORAGE_DIR, cf));
+        collectRemainingFilesFromDir(path.join(STORAGE_DIR, 'vuelos', cf));
+      }
+
+      // 4. Build manifest + readme + stream ZIP archive
+      const generatedAt = new Date().toISOString();
+      const dateSlug = generatedAt.slice(0, 10);
+      const clientSlug = buildClientFolderName(client.code, client.name);
+      const zipFileName = `Backup_Cliente_${clientSlug}_${dateSlug}.zip`;
+      const totalFilesBytes = filesToInclude.reduce((acc, f) => acc + f.sizeBytes, 0);
+
+      const manifest = {
+        format: 'ingeodron-client-backup',
+        version: '1.0',
+        generatedAt,
+        client: {
+          id: client.id,
+          code: client.code,
+          name: client.name,
+          cif: client.cif,
+          folderNames: Array.from(clientFolderSet),
+        },
+        counts: {
+          users: clientUsers.length,
+          quarries: clientQuarries.length,
+          zones: clientZones.length,
+          surveys: clientSurveys.length,
+          stockpiles: clientStockpiles.length,
+          deliverables: clientDeliverables.length,
+          stockpilePhotos: clientStockpilePhotos.length,
+          flightPhotos: clientFlightPhotos.length,
+          zonePhotos: clientZonePhotos.length,
+          flightDxfOverlays: clientFlightDxfs.length,
+          physicalFilesIncluded: filesToInclude.length,
+          missingFilesCount: missingFiles.length,
+          totalPhysicalFilesBytes: totalFilesBytes,
+        },
+        includedFiles: filesToInclude.map((f) => ({
+          zipPath: f.zipPath,
+          category: f.category,
+          sizeBytes: f.sizeBytes,
+          originalName: f.originalName,
+        })),
+        missingFiles,
+      };
+
+      const readmeText = [
+        'COPIA DE SEGURIDAD COMPLETA DE CLIENTE — PORTAL INGEODRON',
+        '==========================================================',
+        `Fecha de generación: ${generatedAt}`,
+        `Cliente: ${client.code || `C${100 + client.id}`} - ${client.name}`,
+        `NIF/CIF: ${client.cif || '-'}`,
+        '',
+        'CONTENIDO DE LA COPIA (datos/):',
+        '- datos/cliente.json: ficha completa del cliente y configuración de visores.',
+        `- datos/usuarios.json: ${clientUsers.length} cuenta(s) de acceso vinculadas (sin hashes ni contraseñas por seguridad).`,
+        `- datos/explotaciones-zonas-vuelos-acopios.json: ${clientQuarries.length} explotación(es), ${clientZones.length} zona(s), ${clientSurveys.length} vuelo(s) y ${clientStockpiles.length} acopio(s).`,
+        '- datos/materiales.json: catálogo de materiales, densidades y costes del cliente.',
+        `- datos/indices-archivos.json: metadatos de ${clientDeliverables.length} entregable(s), ${clientStockpilePhotos.length} foto(s) de acopio, ${clientFlightPhotos.length} foto(s) de vuelo, ${clientZonePhotos.length} foto(s) de zona y ${clientFlightDxfs.length} capa(s) DXF 3D.`,
+        '',
+        'ARCHIVOS FÍSICOS INCLUIDOS (archivos/):',
+        `- Total archivos empaquetados: ${filesToInclude.length} (${formatFileSize(totalFilesBytes)})`,
+        `- Archivos referenciados no encontrados en disco: ${missingFiles.length}`,
+        '- Ver backup-manifest.json para el inventario exacto archivo por archivo.',
+        '',
+      ].join('\n');
+
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${zipFileName}"; filename*=UTF-8''${encodeURIComponent(zipFileName)}`
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      const archive = new ZipArchive({ zlib: { level: 6 } });
+      let clientAborted = false;
+
+      req.on('close', () => {
+        if (!res.writableEnded) {
+          clientAborted = true;
+          archive.abort();
+        }
+      });
+
+      archive.on('warning', (warn) => {
+        if (warn.code !== 'ENOENT') {
+          console.warn('[Backup Warning]', warn);
+        }
+      });
+
+      archive.on('error', (err) => {
+        console.error('[Backup Archive Error]', err);
+        if (!res.headersSent) {
+          res.status(500).json({ error: 'Error generando el archivo ZIP de copia de seguridad.' });
+        } else {
+          res.destroy(err);
+        }
+      });
+
+      archive.pipe(res);
+
+      archive.append(JSON.stringify(manifest, null, 2), { name: 'backup-manifest.json' });
+      archive.append(readmeText, { name: 'LEEME.txt' });
+      archive.append(JSON.stringify(client, null, 2), { name: 'datos/cliente.json' });
+      archive.append(JSON.stringify(clientUsers, null, 2), { name: 'datos/usuarios.json' });
+      archive.append(
+        JSON.stringify(
+          {
+            quarries: clientQuarries,
+            zones: clientZones,
+            surveys: clientSurveys,
+            stockpiles: clientStockpiles,
+          },
+          null,
+          2
+        ),
+        { name: 'datos/explotaciones-zonas-vuelos-acopios.json' }
+      );
+      archive.append(JSON.stringify(clientMaterialsPayload, null, 2), {
+        name: 'datos/materiales.json',
+      });
+      archive.append(
+        JSON.stringify(
+          {
+            deliverables: clientDeliverables,
+            stockpilePhotos: clientStockpilePhotos,
+            flightPhotos: clientFlightPhotos,
+            zonePhotos: clientZonePhotos,
+            flightDxfOverlays: clientFlightDxfs,
+          },
+          null,
+          2
+        ),
+        { name: 'datos/indices-archivos.json' }
+      );
+
+      for (const fileEntry of filesToInclude) {
+        if (clientAborted) break;
+        archive.file(fileEntry.resolvedPath, { name: fileEntry.zipPath });
+      }
+
+      if (!clientAborted) {
+        await archive.finalize();
+      }
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Error generando la copia de seguridad del cliente.';
+      if (!res.headersSent) {
+        res.status(500).json({ error: msg });
+      } else {
+        res.end();
+      }
     }
   });
 

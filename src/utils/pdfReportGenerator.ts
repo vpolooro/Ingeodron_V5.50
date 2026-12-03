@@ -1316,13 +1316,6 @@ export async function generateZonePdfReport({
   const uniqueFlightCodes = Array.from(uniqueFlightByCode.keys());
   const uniqueFlightEntries = Array.from(uniqueFlightByCode.values());
 
-  const formatFlightCodeAndTitle = (s: Survey): string => {
-    const code = s.flightCode?.trim() || '';
-    const title = s.notes?.trim() || '';
-    if (code && title) return `${code} - ${title}`;
-    return code || title || 'Sin vuelo';
-  };
-
   const getFlightDisplayName = (s?: Survey | null): string => {
     const title = s?.notes?.trim();
     if (title) return title;
@@ -1333,10 +1326,10 @@ export async function generateZonePdfReport({
     uniqueFlightEntries.length === 0
       ? 'Sin vuelo seleccionado'
       : uniqueFlightEntries.length === 1
-      ? formatFlightCodeAndTitle(uniqueFlightEntries[0])
+      ? getFlightDisplayName(uniqueFlightEntries[0])
       : `${uniqueFlightEntries.length} vuelos (${uniqueFlightEntries
           .slice(0, 3)
-          .map(formatFlightCodeAndTitle)
+          .map((entry) => getFlightDisplayName(entry))
           .join('; ')}${uniqueFlightEntries.length > 3 ? '…' : ''})`;
 
   const uniqueDroneModels = Array.from(
@@ -1679,9 +1672,9 @@ export async function generateZonePdfReport({
         label: isMultiZone ? 'Zonas de Vuelo' : 'Zona de Vuelo',
         value: isMultiZone
           ? `${targetZones.length} zonas (${targetZones
-              .map((z, idx) => `Z${idx + 1}: ${z.code ? `[${z.code}] ` : ''}${z.name}`)
+              .map((z) => z.name)
               .join(' · ')}) — ${filteredStockpiles.length} acopios`
-          : `Z1: ${primaryZone.code ? `[${primaryZone.code}] ` : ''}${primaryZone.name} (${filteredStockpiles.length} ${
+          : `${primaryZone.name} (${filteredStockpiles.length} ${
               filteredStockpiles.length === 1 ? 'acopio' : 'acopios'
             })`,
         valueColor: [3, 105, 161], // Sky-700 to distinguish Zones from Flight

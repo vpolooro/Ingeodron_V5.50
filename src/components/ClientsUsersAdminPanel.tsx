@@ -35,6 +35,7 @@ import {
   Check,
   Ban,
   RefreshCw,
+  HardDriveDownload,
 } from 'lucide-react';
 import { AppUser, Client, Quarry, Zone, Survey, Stockpile, FlightZonePhoto } from '../types.ts';
 import { localDataStore } from '../utils/localDataStore.ts';
@@ -206,6 +207,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
   const [pendingClientLogoFile, setPendingClientLogoFile] = useState<File | null>(null);
   const [clientLogoPreviewUrl, setClientLogoPreviewUrl] = useState<string>('');
   const [removeClientLogo, setRemoveClientLogo] = useState<boolean>(false);
+  const [backingUpClientId, setBackingUpClientId] = useState<number | null>(null);
 
   // User Modal state (Create or Edit)
   const [showUserModal, setShowUserModal] = useState<boolean>(false);
@@ -793,6 +795,110 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       });
     } catch {
       // Non-blocking when offline
+    }
+  };
+
+  const handleDownloadClientBackup = async (client: Client) => {
+    if (backingUpClientId !== null) return;
+    setBackingUpClientId(client.id);
+    try {
+      await localDataStore.flushPendingSync().catch(() => {});
+
+      const resp = await fetch(`/api/clients/${client.id}/backup`, {
+        method: 'GET',
+        headers: getAdminAuthHeaders(),
+      });
+
+      if (!resp.ok) {
+        const errPayload = await resp.json().catch(() => null);
+        onNotify(
+          'Error en Copia de Seguridad',
+          errPayload?.error || 'No se pudo generar la copia de seguridad del cliente.'
+        );
+        return;
+      }
+
+      const disposition = resp.headers.get('content-disposition') || '';
+      const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+      const asciiMatch = disposition.match(/filename="?([^";]+)"?/i);
+      const fallbackName = `Backup_Cliente_${buildClientFolderName(client.code, client.name)}_${new Date()
+        .toISOString()
+        .slice(0, 10)}.zip`;
+      let fileName = fallbackName;
+      if (utf8Match?.[1]) {
+        try {
+          fileName = decodeURIComponent(utf8Match[1]);
+        } catch {
+          fileName = fallbackName;
+        }
+      } else if (asciiMatch?.[1]) {
+        fileName = asciiMatch[1];
+      }
+
+      const blob = await resp.blob();
+
+      type SaveFilePickerFn = (options?: {
+        suggestedName?: string;
+        types?: Array<{ description?: string; accept: Record<string, string[]> }>;
+      }) => Promise<{
+        createWritable: () => Promise<{
+          write: (data: Blob) => Promise<void>;
+          close: () => Promise<void>;
+        }>;
+      }>;
+
+      const winWithPicker = window as unknown as { showSaveFilePicker?: SaveFilePickerFn };
+      let savedViaPicker = false;
+      if (
+        typeof window !== 'undefined' &&
+        window.self === window.top &&
+        typeof winWithPicker.showSaveFilePicker === 'function'
+      ) {
+        try {
+          const handle = await winWithPicker.showSaveFilePicker({
+            suggestedName: fileName,
+            types: [
+              {
+                description: 'Archivo ZIP de copia de seguridad',
+                accept: { 'application/zip': ['.zip'] },
+              },
+            ],
+          });
+          const writable = await handle.createWritable();
+          await writable.write(blob);
+          await writable.close();
+          savedViaPicker = true;
+        } catch (pickerErr: unknown) {
+          if (pickerErr instanceof DOMException && pickerErr.name === 'AbortError') {
+            return;
+          }
+          // Fall back to standard browser download if picker is blocked/unavailable
+        }
+      }
+
+      if (!savedViaPicker) {
+        const blobUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = blobUrl;
+        link.download = fileName;
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+      }
+
+      onNotify(
+        'Copia de Seguridad Descargada',
+        `El backup completo de "${client.name}" (${fileName}) se ha descargado correctamente.`
+      );
+    } catch {
+      onNotify(
+        'Error de Conexión',
+        'No se pudo descargar la copia de seguridad desde el servidor.'
+      );
+    } finally {
+      setBackingUpClientId(null);
     }
   };
 
@@ -2519,6 +2625,22 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                           <div className="inline-flex items-center gap-1 md:gap-1.5">
                             <button
                               type="button"
+                              onClick={() => handleDownloadClientBackup(c)}
+                              disabled={backingUpClientId !== null}
+                              title={`Descargar copia de seguridad completa de ${c.name} (.zip)`}
+                              className="p-1.5 sm:px-2.5 sm:py-1 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-50 disabled:cursor-wait"
+                            >
+                              {backingUpClientId === c.id ? (
+                                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <HardDriveDownload className="w-3.5 h-3.5" />
+                              )}
+                              <span className="hidden sm:inline">
+                                {backingUpClientId === c.id ? 'Generando...' : 'Backup'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => openEditClient(c)}
                               className="p-1.5 sm:px-2.5 sm:py-1 bg-gray-800 hover:bg-gray-700 text-blue-400 border border-gray-700 rounded text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
                             >
@@ -4118,20 +4240,45 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                 </div>
               )}
 
-              <div className="pt-3 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={closeClientModal}
-                  className="px-4 py-2 bg-gray-800 text-gray-300 rounded-lg cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-lg shadow cursor-pointer"
-                >
-                  {clientForm.id === 'new' ? 'Crear Cliente' : 'Guardar Cambios'}
-                </button>
+              <div className="pt-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  {clientForm.id !== 'new' && (() => {
+                    const editingClient = clients.find((item) => String(item.id) === clientForm.id);
+                    if (!editingClient) return null;
+                    const isBackingUp = backingUpClientId === editingClient.id;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadClientBackup(editingClient)}
+                        disabled={backingUpClientId !== null}
+                        className="px-3 py-2 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 rounded-lg font-semibold inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 disabled:cursor-wait"
+                        title="Descargar archivo ZIP con todos los datos y archivos del cliente"
+                      >
+                        {isBackingUp ? (
+                          <RefreshCw className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <HardDriveDownload className="w-4 h-4" />
+                        )}
+                        <span>{isBackingUp ? 'Generando Backup...' : 'Descargar Backup (.zip)'}</span>
+                      </button>
+                    );
+                  })()}
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={closeClientModal}
+                    className="px-4 py-2 bg-gray-800 text-gray-300 rounded-lg cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-lg shadow cursor-pointer"
+                  >
+                    {clientForm.id === 'new' ? 'Crear Cliente' : 'Guardar Cambios'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
