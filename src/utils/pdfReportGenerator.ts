@@ -1773,17 +1773,6 @@ export async function generateZonePdfReport({
         : zoneUniqueFlights.length === 1
         ? zoneUniqueFlights[0]
         : `${zoneUniqueFlights.length} vuelos (${zoneFlightNames.slice(0, 3).join(', ')}${zoneFlightNames.length > 3 ? '…' : ''})`;
-    const zoneUniqueFlightDates = Array.from(
-      new Set(zSurveys.map((s) => formatDateEu(s.surveyDate)).filter(Boolean))
-    );
-    const zoneOnlyDateFootText =
-      zoneUniqueFlightDates.length === 0
-        ? currentSurvey?.surveyDate
-          ? formatDateEu(currentSurvey.surveyDate)
-          : '—'
-        : zoneUniqueFlightDates.length === 1
-        ? zoneUniqueFlightDates[0]
-        : `${zoneUniqueFlightDates.length} fechas`;
 
     const zoneBannerH = zoneHeaderThumb ? 23.5 : 15.0;
 
@@ -1797,24 +1786,31 @@ export async function generateZonePdfReport({
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.2);
     const zBadgeW = Math.max(10, doc.getTextWidth(zoneCodeBadge) + 4.4);
-    doc.roundedRect(margin + 4.5, curY + 2.5, zBadgeW, 4.8, 0.9, 0.9, 'F');
-    doc.setTextColor(255, 255, 255);
-    doc.text(zoneCodeBadge, margin + 4.5 + zBadgeW / 2, curY + 5.85, { align: 'center' });
-
-    const titleStartX = margin + 4.5 + zBadgeW + 2.4;
+    const titleStartX = margin + 4.5;
+    const badgeGap = 2.4;
 
     if (zoneHeaderThumb) {
       const thumbW = 30;
       const thumbH = 18;
       const thumbX = margin + contentWidth - thumbW - 2.5;
       const thumbY = curY + (zoneBannerH - thumbH) / 2;
-      const textMaxW = contentWidth - (titleStartX - margin) - thumbW - 6;
+      const textMaxW = Math.max(35, contentWidth - 4.5 - thumbW - 6 - zBadgeW - badgeGap);
 
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10);
       doc.setTextColor(15, 23, 42);
       const titleLine = doc.splitTextToSize(zoneHeadingTitle, textMaxW) as string[];
-      doc.text(titleLine[0] || zoneHeadingTitle, titleStartX, curY + 6.1);
+      const drawnTitle = titleLine[0] || zoneHeadingTitle;
+      doc.text(drawnTitle, titleStartX, curY + 6.1);
+
+      const drawnTitleW = doc.getTextWidth(drawnTitle);
+      const zBadgeX = titleStartX + drawnTitleW + badgeGap;
+      doc.setFillColor(zoneAccent.primary[0], zoneAccent.primary[1], zoneAccent.primary[2]);
+      doc.roundedRect(zBadgeX, curY + 2.5, zBadgeW, 4.8, 0.9, 0.9, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.2);
+      doc.setTextColor(255, 255, 255);
+      doc.text(zoneCodeBadge, zBadgeX + zBadgeW / 2, curY + 5.85, { align: 'center' });
 
       const metaAvailW = contentWidth - 4.5 - thumbW - 6;
       doc.setFont('helvetica', 'bold');
@@ -1827,25 +1823,35 @@ export async function generateZonePdfReport({
       doc.setFontSize(8.0);
       doc.setTextColor(71, 85, 105);
       doc.text(
-        `Densidad media: ${formatEsNumber(dens, 2)} t/m³  ·  Acopios: ${zStockpiles.length}`,
+        `Acopios: ${zStockpiles.length}`,
         margin + 4.5,
         curY + 17.5
       );
 
       drawPdfThumbInBox(doc, zoneHeaderThumb, thumbX, thumbY, thumbW, thumbH, [148, 163, 184]);
     } else {
+      const titleMaxW = Math.max(40, contentWidth - 4.5 - 4 - zBadgeW - badgeGap);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10);
       doc.setTextColor(15, 23, 42);
-      const titleMaxW = contentWidth - (titleStartX - margin) - 4;
       const titleLine = doc.splitTextToSize(zoneHeadingTitle, titleMaxW) as string[];
-      doc.text(titleLine[0] || zoneHeadingTitle, titleStartX, curY + 6.1);
+      const drawnTitle = titleLine[0] || zoneHeadingTitle;
+      doc.text(drawnTitle, titleStartX, curY + 6.1);
+
+      const drawnTitleW = doc.getTextWidth(drawnTitle);
+      const zBadgeX = titleStartX + drawnTitleW + badgeGap;
+      doc.setFillColor(zoneAccent.primary[0], zoneAccent.primary[1], zoneAccent.primary[2]);
+      doc.roundedRect(zBadgeX, curY + 2.5, zBadgeW, 4.8, 0.9, 0.9, 'F');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.2);
+      doc.setTextColor(255, 255, 255);
+      doc.text(zoneCodeBadge, zBadgeX + zBadgeW / 2, curY + 5.85, { align: 'center' });
 
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.9);
       doc.setTextColor(180, 83, 9); // Amber-700
       const flightMeta = `VUELO: ${zoneFlightText}`;
-      const zoneStatsMeta = `Densidad media: ${formatEsNumber(dens, 2)} t/m³  ·  Acopios: ${zStockpiles.length}`;
+      const zoneStatsMeta = `Acopios: ${zStockpiles.length}`;
       const statsW = doc.getTextWidth(zoneStatsMeta);
       const maxFlightMetaW = Math.max(40, contentWidth - 10 - statsW);
       const flightMetaLines = doc.splitTextToSize(flightMeta, maxFlightMetaW) as string[];
@@ -1923,10 +1929,10 @@ export async function generateZonePdfReport({
       }
 
       const zoneFootRow = [
-        z.code,
-        `TOTAL ZONA (${zStockpiles.length} acopio${zStockpiles.length === 1 ? '' : 's'})`,
-        '-',
-        `${formatEsNumber(dens, 2)} t/m³`,
+        '',
+        '',
+        '',
+        '',
         `+${formatEsNumber(fill)} m³`,
         `-${formatEsNumber(cut)} m³`,
         `${formatEsNumber(net)} m³`,
@@ -1934,7 +1940,7 @@ export async function generateZonePdfReport({
         `${formatEsNumber(zAreaTotal)} m²`,
       ];
       if (zHasMaterialCost) {
-        zoneFootRow.push('-', `${formatEsNumber(zTotalCostEur ?? 0, 2)} €`);
+        zoneFootRow.push('', `${formatEsNumber(zTotalCostEur ?? 0, 2)} €`);
       }
       if (isPhotographic) {
         zoneFootRow.push(`${zonePhotosCount}/${zStockpiles.length} fotos`);
@@ -2113,12 +2119,12 @@ export async function generateZonePdfReport({
         body: zoneSurveyRows,
         foot: [
           [
-            z.code,
-            `TOTAL ZONA`,
-            zoneOnlyDateFootText,
-            'Áridos',
-            `${formatEsNumber(dens, 2)} t/m³`,
-            '-',
+            '',
+            '',
+            '',
+            '',
+            '',
+            '',
             `+${formatEsNumber(fill)} m³`,
             `-${formatEsNumber(cut)} m³`,
             `${formatEsNumber(net)} m³`,
@@ -2560,12 +2566,12 @@ export async function generateZonePdfReport({
     }
 
     const summaryFoot = [
-      '-',
-      `TOTAL (${targetZones.length} Zonas)`,
-      'Consolidado',
-      '-',
-      `${filteredStockpiles.length} acopios`,
-      summaryDateFoot,
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
       `+${formatEsNumber(consolidatedFill)} m³`,
       `-${formatEsNumber(consolidatedCut)} m³`,
       `${formatEsNumber(consolidatedNet)} m³`,
@@ -3143,11 +3149,8 @@ export async function generateZonePdfReport({
         doc.setFontSize(7.0);
         const zPillW = Math.max(9, doc.getTextWidth(zoneBadgeText) + 3.8);
         const zPillY = hasPhoto ? yPos + 2.8 : yPos + 1.9;
-        doc.roundedRect(margin + 3.6, zPillY, zPillW, 4.6, 0.8, 0.8, 'F');
-        doc.setTextColor(255, 255, 255);
-        doc.text(zoneBadgeText, margin + 3.6 + zPillW / 2, zPillY + 3.3, { align: 'center' });
-
-        const zTitleX = margin + 3.6 + zPillW + 2.2;
+        const zTitleX = margin + 3.6;
+        const zPillGap = 2.2;
 
         if (hasPhoto && zoneThumb) {
           const thumbW = 25;
@@ -3158,11 +3161,18 @@ export async function generateZonePdfReport({
           doc.setFont('helvetica', 'bold');
           doc.setFontSize(9.0);
           doc.setTextColor(zoneAccent.primary[0], zoneAccent.primary[1], zoneAccent.primary[2]);
-          doc.text(
-            truncateChartText(`ZONA ${z.name}`, 48),
-            zTitleX,
-            yPos + 6.4
-          );
+          const maxZoneW = Math.max(35, contentWidth - 3.6 - thumbW - 6 - zPillW - zPillGap);
+          const zoneLines = doc.splitTextToSize(`ZONA ${z.name}`, maxZoneW) as string[];
+          const drawnZoneText = zoneLines[0] || `ZONA ${z.name}`;
+          doc.text(drawnZoneText, zTitleX, yPos + 6.4);
+
+          const zPillX = zTitleX + doc.getTextWidth(drawnZoneText) + zPillGap;
+          doc.setFillColor(zoneAccent.primary[0], zoneAccent.primary[1], zoneAccent.primary[2]);
+          doc.roundedRect(zPillX, zPillY, zPillW, 4.6, 0.8, 0.8, 'F');
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(7.0);
+          doc.setTextColor(255, 255, 255);
+          doc.text(zoneBadgeText, zPillX + zPillW / 2, zPillY + 3.3, { align: 'center' });
 
           doc.setFont('helvetica', 'normal');
           doc.setFontSize(8.0);
@@ -3180,9 +3190,18 @@ export async function generateZonePdfReport({
           doc.setFont('helvetica', 'bold');
           doc.setFontSize(8.8);
           doc.setTextColor(zoneAccent.primary[0], zoneAccent.primary[1], zoneAccent.primary[2]);
-          const maxZoneW = Math.max(35, contentWidth - (zTitleX - margin) - 3.5 - subW - 4);
+          const maxZoneW = Math.max(30, contentWidth - 3.6 - 3.5 - subW - 4 - zPillW - zPillGap);
           const zoneLines = doc.splitTextToSize(`ZONA ${z.name}`, maxZoneW) as string[];
-          doc.text(zoneLines[0] || `ZONA ${z.name}`, zTitleX, yPos + 5.6);
+          const drawnZoneText = zoneLines[0] || `ZONA ${z.name}`;
+          doc.text(drawnZoneText, zTitleX, yPos + 5.6);
+
+          const zPillX = zTitleX + doc.getTextWidth(drawnZoneText) + zPillGap;
+          doc.setFillColor(zoneAccent.primary[0], zoneAccent.primary[1], zoneAccent.primary[2]);
+          doc.roundedRect(zPillX, zPillY, zPillW, 4.6, 0.8, 0.8, 'F');
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(7.0);
+          doc.setTextColor(255, 255, 255);
+          doc.text(zoneBadgeText, zPillX + zPillW / 2, zPillY + 3.3, { align: 'center' });
         }
         return yPos + bannerH + 1.8;
       };
