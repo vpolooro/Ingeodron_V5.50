@@ -2304,6 +2304,156 @@ async function startServer(): Promise<void> {
     }
   });
 
+  // Persist material, density, and cost per ton updates on an existing stockpile (admin or owning client)
+  app.patch('/api/stockpiles/:id/material', requireAuth, (req: Request, res: Response) => {
+    try {
+      const stockpileId = Number(req.params.id);
+      if (!Number.isInteger(stockpileId) || stockpileId <= 0) {
+        res.status(400).json({ error: 'ID de acopio inválido.' });
+        return;
+      }
+
+      const authUser = (req as unknown as { authUser: AuthTokenPayload }).authUser;
+      const portalData = readPortalData();
+      const idx = portalData.stockpiles.findIndex((st) => st.id === stockpileId);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Acopio no encontrado.' });
+        return;
+      }
+
+      const current = portalData.stockpiles[idx];
+
+      if (authUser.role !== 'admin') {
+        const scopedClientId = authUser.clientId;
+        if (!scopedClientId || !Number.isInteger(scopedClientId) || scopedClientId <= 0) {
+          res.status(403).json({ error: 'No tienes permiso para modificar este acopio.' });
+          return;
+        }
+        const scopedQuarryIds = new Set(
+          portalData.quarries.filter((q) => q.clientId === scopedClientId).map((q) => q.id)
+        );
+        const scopedZoneIds = new Set(
+          portalData.zones.filter((z) => scopedQuarryIds.has(z.quarryId)).map((z) => z.id)
+        );
+        const ownerSurvey = portalData.surveys.find((s) => s.id === current.surveyId);
+        const hasSurveyAccess = Boolean(ownerSurvey && surveyIntersectsZones(ownerSurvey, scopedZoneIds));
+        const hasZoneAccess =
+          current.zoneId === undefined || current.zoneId === null || scopedZoneIds.has(current.zoneId);
+
+        if (!hasSurveyAccess || !hasZoneAccess) {
+          res.status(403).json({ error: 'No tienes permiso para modificar este acopio.' });
+          return;
+        }
+      }
+
+      const body = (req.body || {}) as {
+        material?: unknown;
+        densityTonM3?: unknown;
+        costPerTonEur?: unknown;
+      };
+
+      const hasMaterial = body.material !== undefined;
+      const hasDensity = body.densityTonM3 !== undefined;
+      const hasCost = Object.prototype.hasOwnProperty.call(body, 'costPerTonEur');
+
+      if (!hasMaterial && !hasDensity && !hasCost) {
+        res.status(400).json({ error: 'Debes indicar al menos un campo válido para actualizar.' });
+        return;
+      }
+
+      let nextMaterial = current.material;
+      if (hasMaterial) {
+        if (typeof body.material !== 'string') {
+          res.status(400).json({ error: 'El nombre del material debe ser texto.' });
+          return;
+        }
+        const cleaned = body.material.trim().slice(0, 160);
+        if (!cleaned) {
+          res.status(400).json({ error: 'El nombre del material no puede estar vacío.' });
+          return;
+        }
+        nextMaterial = cleaned;
+      }
+
+      let nextDensity = Math.max(0.1, Number(current.densityTonM3 ?? 1.68));
+      if (hasDensity) {
+        const parsedDensity = Number(body.densityTonM3);
+        if (!Number.isFinite(parsedDensity) || parsedDensity < 0.1 || parsedDensity > 10) {
+          res.status(400).json({ error: 'La densidad debe estar entre 0,10 y 10,00 t/m³.' });
+          return;
+        }
+        nextDensity = Math.round(parsedDensity * 100) / 100;
+      }
+
+      let nextCostPerTonEur = current.costPerTonEur;
+      if (hasCost) {
+        if (body.costPerTonEur === null || body.costPerTonEur === '') {
+          nextCostPerTonEur = undefined;
+        } else {
+          const parsedCost = Number(body.costPerTonEur);
+          if (!Number.isFinite(parsedCost) || parsedCost < 0 || parsedCost > 1_000_000) {
+            res.status(400).json({ error: 'El coste por tonelada debe ser un número válido >= 0.' });
+            return;
+          }
+          nextCostPerTonEur = Math.round(parsedCost * 100) / 100;
+        }
+      }
+
+      const nextNet = (Number(current.fillVolumeM3) || 0) - (Number(current.cutVolumeM3) || 0);
+      const nextTonnage = Math.round(Math.abs(nextNet) * nextDensity * 10) / 10;
+
+      const updatedStockpile: Stockpile = {
+        ...current,
+        material: nextMaterial,
+        densityTonM3: nextDensity,
+        netVolumeM3: nextNet,
+        tonnageEst: nextTonnage,
+      };
+      if (nextCostPerTonEur !== undefined) {
+        updatedStockpile.costPerTonEur = nextCostPerTonEur;
+      } else {
+        delete updatedStockpile.costPerTonEur;
+      }
+
+      const nextStockpiles = [...portalData.stockpiles];
+      nextStockpiles[idx] = updatedStockpile;
+
+      const childStockpiles = nextStockpiles.filter((st) => st.surveyId === current.surveyId);
+      const totalFill = Math.round(childStockpiles.reduce((acc, st) => acc + st.fillVolumeM3, 0) * 10) / 10;
+      const totalCut = Math.round(childStockpiles.reduce((acc, st) => acc + st.cutVolumeM3, 0) * 10) / 10;
+      const totalNet = Math.round((totalFill - totalCut) * 10) / 10;
+      const totalTons = Math.round(childStockpiles.reduce((acc, st) => acc + st.tonnageEst, 0) * 10) / 10;
+
+      const nextSurveys = portalData.surveys.map((s) =>
+        s.id === current.surveyId
+          ? {
+              ...s,
+              fillVolumeM3: totalFill,
+              cutVolumeM3: totalCut,
+              netVolumeM3: totalNet,
+              tonnageEst: totalTons,
+            }
+          : s
+      );
+
+      const saved = writePortalData({
+        quarries: portalData.quarries,
+        zones: portalData.zones,
+        surveys: nextSurveys,
+        stockpiles: nextStockpiles,
+      });
+
+      res.json({
+        ok: true,
+        stockpile: updatedStockpile,
+        updatedAt: saved.updatedAt,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'No se pudo actualizar el material del acopio.';
+      res.status(500).json({ error: msg });
+    }
+  });
+
   // Materials & Densities catalog (unique per client)
   const readMaterialsStore = (): {
     byClient: Record<string, unknown[]>;

@@ -2621,6 +2621,17 @@ export default function App() {
     nextCostPerTonEur: number | undefined
   ) => {
     try {
+      if (currentUserRole !== 'admin') {
+        const resp = await fetch(`/api/stockpiles/${stockpile.id}/material`, {
+          method: 'PATCH',
+          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ costPerTonEur: nextCostPerTonEur ?? null }),
+        });
+        const payload = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          throw new Error(payload?.error || 'No se pudo guardar el coste por tonelada en el servidor.');
+        }
+      }
       const updated = localDataStore.updateStockpile(stockpile.id, {
         costPerTonEur: nextCostPerTonEur,
       });
@@ -2668,22 +2679,40 @@ export default function App() {
         }
         const stId = parseInt(modalStockpileData.id, 10);
         const nextMaterial = modalStockpileData.material.trim() || 'Material personalizado';
-        const updated = localDataStore.updateStockpile(stId, {
-          material: nextMaterial,
-          densityTonM3: density,
-          costPerTonEur: nextCostPerTonEur,
+        const resp = await fetch(`/api/stockpiles/${stId}/material`, {
+          method: 'PATCH',
+          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            material: nextMaterial,
+            densityTonM3: density,
+            costPerTonEur: nextCostPerTonEur ?? null,
+          }),
         });
-        const finalTons = updated?.tonnageEst ?? calculatedTonnage;
+        const payload = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          throw new Error(payload?.error || 'No se pudo guardar el material en el servidor.');
+        }
+        const savedStockpile: Stockpile | undefined = payload?.stockpile;
+        const resolvedMaterial = savedStockpile?.material || nextMaterial;
+        const resolvedDensity = savedStockpile?.densityTonM3 ?? density;
+        const resolvedCost = savedStockpile?.costPerTonEur;
+
+        const updated = localDataStore.updateStockpile(stId, {
+          material: resolvedMaterial,
+          densityTonM3: resolvedDensity,
+          costPerTonEur: resolvedCost,
+        });
+        const finalTons = savedStockpile?.tonnageEst ?? updated?.tonnageEst ?? calculatedTonnage;
         const costInfo =
-          nextCostPerTonEur !== undefined
-            ? ` · Coste: ${formatEsNumber(nextCostPerTonEur, 2)} €/t (Total ${formatEsNumber(
-                Math.round(Math.abs(finalTons) * nextCostPerTonEur * 100) / 100,
+          resolvedCost !== undefined
+            ? ` · Coste: ${formatEsNumber(resolvedCost, 2)} €/t (Total ${formatEsNumber(
+                Math.round(Math.abs(finalTons) * resolvedCost * 100) / 100,
                 2
               )} €)`
             : '';
         showToast(
           'Material y Densidad Actualizados',
-          `${modalStockpileData.zoneName}: ${nextMaterial} (${formatEsNumber(density, 2)} t/m³) → ${formatEsNumber(finalTons, 1)} t${costInfo}.`
+          `${modalStockpileData.zoneName}: ${resolvedMaterial} (${formatEsNumber(resolvedDensity, 2)} t/m³) → ${formatEsNumber(finalTons, 1)} t${costInfo}.`
         );
       } else if (modalStockpileData.id === 'new') {
         const targetSurveyId = Number(modalStockpileData.surveyId);

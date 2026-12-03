@@ -75,7 +75,7 @@ export const MaterialDensitySelector: React.FC<MaterialDensitySelectorProps> = (
     } else if (materialName && materialName.trim()) {
       setSelectedId(CUSTOM_MATERIAL_VALUE);
     } else {
-      setSelectedId('');
+      setSelectedId((prev) => (prev === CUSTOM_MATERIAL_VALUE ? CUSTOM_MATERIAL_VALUE : ''));
     }
   }, [catalog, materialName]);
 
@@ -186,7 +186,8 @@ export const MaterialDensitySelector: React.FC<MaterialDensitySelectorProps> = (
               onClick={() =>
                 onSelectDensity(
                   selectedEntry.defaultDensity,
-                  canUpdateMaterial ? formatMaterialDisplayName(selectedEntry) : undefined
+                  canUpdateMaterial ? formatMaterialDisplayName(selectedEntry) : undefined,
+                  selectedEntry.costPerTonEur
                 )
               }
               className={`px-2.5 py-1 rounded border text-[11px] font-mono font-semibold transition cursor-pointer ${
