@@ -1,7 +1,7 @@
 {
   "name": "igeodron-portal",
   "private": true,
-  "version": "6.30.0",
+  "version": "6.50.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
@@ -13,6 +13,8 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
+    "@types/yauzl": "^3.4.0",
+    "archiver": "^8.0.0",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "jspdf": "^4.2.1",
@@ -24,7 +26,8 @@
     "react-dom": "^19.0.1",
     "three": "^0.187.0",
     "tsx": "^4.21.0",
-    "xlsx-js-style": "^1.2.0"
+    "xlsx-js-style": "^1.2.0",
+    "yauzl": "^3.4.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",

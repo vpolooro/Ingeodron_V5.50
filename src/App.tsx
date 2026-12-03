@@ -365,7 +365,7 @@ export default function App() {
   const [stockpiles, setStockpiles] = useState<Stockpile[]>([]);
   const [deliverables, setDeliverables] = useState<Deliverable[]>([]);
   const [flightDxfOverlays, setFlightDxfOverlays] = useState<FlightDxfOverlay[]>([]);
-  const [adminSettingsSection, setAdminSettingsSection] = useState<'materials' | 'dxf'>('materials');
+  const [adminSettingsSection, setAdminSettingsSection] = useState<'materials' | 'dxf' | 'backup'>('materials');
 
   // Active flight selection & Filters
   const [activeFlightId, setActiveFlightId] = useState<number | 'all' | 'multi'>(0);
@@ -4354,7 +4354,7 @@ export default function App() {
                 >
                   {(loggedUserName || 'ID').slice(0, 2)}
                 </div>
-                <span className="text-[10px] font-mono text-cyan-400 font-semibold">v6.30</span>
+                <span className="text-[10px] font-mono text-cyan-400 font-semibold">v6.50</span>
               </div>
             ) : (
               <>
@@ -4379,7 +4379,7 @@ export default function App() {
                     <span className="text-blue-500">INGEO</span>
                     <span className="text-amber-500">DRON</span>
                   </span>
-                  <span className="text-cyan-400 font-semibold">v6.30</span>
+                  <span className="text-cyan-400 font-semibold">v6.50</span>
                 </div>
               </>
             )}
@@ -7348,6 +7348,7 @@ export default function App() {
                 <AdminParametersPanel
                   onNotify={showToast}
                   clients={clients}
+                  users={users}
                   quarries={quarries}
                   zones={zones}
                   surveys={surveys}
@@ -7357,6 +7358,7 @@ export default function App() {
                   activeQuarry={activeQuarry}
                   activeFlight={activeFlight}
                   initialSection={adminSettingsSection}
+                  onRefreshData={fetchData}
                   onDxfOverlaySaved={(ov) =>
                     setFlightDxfOverlays((prev) => [ov, ...prev.filter((x) => x.surveyId !== ov.surveyId)])
                   }
@@ -9042,7 +9044,7 @@ export default function App() {
               <div className="min-w-0">
                 <p className="text-sm font-bold text-white truncate">{loggedUserName}</p>
                 <p className="text-[11px] font-mono text-blue-400 truncate">
-                  {userEmail || (loggedUsername ? `@${loggedUsername}` : '@admin')} · INGEODRON v6.30
+                  {userEmail || (loggedUsername ? `@${loggedUsername}` : '@admin')} · INGEODRON v6.50
                 </p>
               </div>
               <button

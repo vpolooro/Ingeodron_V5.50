@@ -1911,18 +1911,18 @@ export async function generateZonePdfReport({
           st.code,
           st.name,
           st.material || 'Áridos',
-          `${formatEsNumber(st.densityTonM3 || dens, 2)} t/m³`,
-          `+${formatEsNumber(st.fillVolumeM3)} m³`,
-          `-${formatEsNumber(st.cutVolumeM3)} m³`,
-          `${formatEsNumber(st.netVolumeM3)} m³`,
-          `${formatEsNumber(st.tonnageEst, 1)} t`,
-          `${formatEsNumber(areaVal)} m²`,
+          `${formatEsNumber(st.densityTonM3 || dens, 2)}`,
+          `+${formatEsNumber(st.fillVolumeM3)}`,
+          `-${formatEsNumber(st.cutVolumeM3)}`,
+          `${formatEsNumber(st.netVolumeM3)}`,
+          `${formatEsNumber(st.tonnageEst, 1)}`,
+          `${formatEsNumber(areaVal)}`,
         ];
         if (zHasMaterialCost) {
           const stTotalCost = getStockpileTotalCostEur(st);
           baseRow.push(
-            hasStockpileMaterialCost(st) ? `${formatEsNumber(st.costPerTonEur!, 2)} €` : '—',
-            stTotalCost !== null ? `${formatEsNumber(stTotalCost, 2)} €` : '—'
+            hasStockpileMaterialCost(st) ? `${formatEsNumber(st.costPerTonEur!, 2)}` : '—',
+            stTotalCost !== null ? `${formatEsNumber(stTotalCost, 2)}` : '—'
           );
         }
         if (isPhotographic) {
@@ -1935,15 +1935,15 @@ export async function generateZonePdfReport({
         'Código',
         'Acopio',
         'Material',
-        'Densidad',
-        'Relleno (+)',
-        'Desmonte (-)',
-        'Vol. Neto',
-        'Tonelaje',
-        'Superficie',
+        'Densidad\n(t/m³)',
+        'Relleno\n(+ m³)',
+        'Desmonte\n(- m³)',
+        'Vol. Neto\n(m³)',
+        'Tonelaje\n(t)',
+        'Superficie\n(m²)',
       ];
       if (zHasMaterialCost) {
-        zoneHeadCols.push('Coste (€/t)', 'Coste Total');
+        zoneHeadCols.push('Coste\n(€/t)', 'Coste\nTotal (€)');
       }
       if (isPhotographic) {
         zoneHeadCols.push('Fotografía');
@@ -1954,14 +1954,14 @@ export async function generateZonePdfReport({
         '',
         '',
         '',
-        `+${formatEsNumber(fill)} m³`,
-        `-${formatEsNumber(cut)} m³`,
-        `${formatEsNumber(net)} m³`,
-        `${formatEsNumber(tons, 1)} t`,
-        `${formatEsNumber(zAreaTotal)} m²`,
+        `+${formatEsNumber(fill)}`,
+        `-${formatEsNumber(cut)}`,
+        `${formatEsNumber(net)}`,
+        `${formatEsNumber(tons, 1)}`,
+        `${formatEsNumber(zAreaTotal)}`,
       ];
       if (zHasMaterialCost) {
-        zoneFootRow.push('', `${formatEsNumber(zTotalCostEur ?? 0, 2)} €`);
+        zoneFootRow.push('', `${formatEsNumber(zTotalCostEur ?? 0, 2)}`);
       }
       if (isPhotographic) {
         zoneFootRow.push(`${zonePhotosCount}/${zStockpiles.length} fotos`);
@@ -1972,55 +1972,55 @@ export async function generateZonePdfReport({
       const zoneColumnStyles: Record<number, Record<string, unknown>> = isPhotographic
         ? zHasMaterialCost
           ? {
-              0: { cellWidth: 12, halign: 'center', fontStyle: 'bold' },
-              1: { cellWidth: 20, fontStyle: 'bold' },
-              2: { cellWidth: 16 },
-              3: { cellWidth: 11.5, halign: 'right' },
+              0: { cellWidth: 11, halign: 'center', fontStyle: 'bold' },
+              1: { cellWidth: 21.5, fontStyle: 'bold' },
+              2: { cellWidth: 17 },
+              3: { cellWidth: 13.5, halign: 'right' },
               4: { cellWidth: 14.5, halign: 'right', textColor: [16, 149, 93] },
-              5: { cellWidth: 14.5, halign: 'right', textColor: [220, 38, 38] },
+              5: { cellWidth: 15, halign: 'right', textColor: [220, 38, 38] },
               6: { cellWidth: 14.5, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
-              7: { cellWidth: 15, halign: 'right', fontStyle: 'bold' },
-              8: { cellWidth: 14, halign: 'right', textColor: [109, 40, 217] },
-              9: { cellWidth: 14, halign: 'right', textColor: [180, 83, 9] },
-              10: { cellWidth: 16, halign: 'right', fontStyle: 'bold', textColor: [5, 150, 105] },
-              11: { cellWidth: 20, halign: 'center', valign: 'middle', textColor: [148, 163, 184] },
+              7: { cellWidth: 14.5, halign: 'right', fontStyle: 'bold' },
+              8: { cellWidth: 15, halign: 'right', textColor: [109, 40, 217] },
+              9: { cellWidth: 12.5, halign: 'right', textColor: [180, 83, 9] },
+              10: { cellWidth: 15.5, halign: 'right', fontStyle: 'bold', textColor: [5, 150, 105] },
+              11: { cellWidth: 17.5, halign: 'center', valign: 'middle', textColor: [148, 163, 184] },
             }
           : {
-              0: { cellWidth: 14, halign: 'center', fontStyle: 'bold' },
-              1: { cellWidth: 25, fontStyle: 'bold' },
-              2: { cellWidth: 20 },
-              3: { cellWidth: 13, halign: 'right' },
+              0: { cellWidth: 13, halign: 'center', fontStyle: 'bold' },
+              1: { cellWidth: 26, fontStyle: 'bold' },
+              2: { cellWidth: 21 },
+              3: { cellWidth: 15, halign: 'right' },
               4: { cellWidth: 17, halign: 'right', textColor: [16, 149, 93] },
-              5: { cellWidth: 17, halign: 'right', textColor: [220, 38, 38] },
+              5: { cellWidth: 17.5, halign: 'right', textColor: [220, 38, 38] },
               6: { cellWidth: 17, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
-              7: { cellWidth: 18, halign: 'right', fontStyle: 'bold' },
-              8: { cellWidth: 17, halign: 'right', textColor: [109, 40, 217] },
-              9: { cellWidth: 24, halign: 'center', valign: 'middle', textColor: [148, 163, 184] },
+              7: { cellWidth: 17, halign: 'right', fontStyle: 'bold' },
+              8: { cellWidth: 16, halign: 'right', textColor: [109, 40, 217] },
+              9: { cellWidth: 22.5, halign: 'center', valign: 'middle', textColor: [148, 163, 184] },
             }
         : zHasMaterialCost
           ? {
-              0: { cellWidth: 13, halign: 'center', fontStyle: 'bold' },
-              1: { cellWidth: 24, fontStyle: 'bold' },
-              2: { cellWidth: 18 },
-              3: { cellWidth: 13, halign: 'right' },
+              0: { cellWidth: 12, halign: 'center', fontStyle: 'bold' },
+              1: { cellWidth: 25, fontStyle: 'bold' },
+              2: { cellWidth: 19.5 },
+              3: { cellWidth: 14.5, halign: 'right' },
               4: { cellWidth: 16, halign: 'right', textColor: [16, 149, 93] },
-              5: { cellWidth: 16, halign: 'right', textColor: [220, 38, 38] },
+              5: { cellWidth: 16.5, halign: 'right', textColor: [220, 38, 38] },
               6: { cellWidth: 16, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
-              7: { cellWidth: 17, halign: 'right', fontStyle: 'bold' },
-              8: { cellWidth: 15, halign: 'right', textColor: [109, 40, 217] },
-              9: { cellWidth: 16, halign: 'right', textColor: [180, 83, 9] },
-              10: { cellWidth: 18, halign: 'right', fontStyle: 'bold', textColor: [5, 150, 105] },
+              7: { cellWidth: 16, halign: 'right', fontStyle: 'bold' },
+              8: { cellWidth: 15.5, halign: 'right', textColor: [109, 40, 217] },
+              9: { cellWidth: 14, halign: 'right', textColor: [180, 83, 9] },
+              10: { cellWidth: 17, halign: 'right', fontStyle: 'bold', textColor: [5, 150, 105] },
             }
           : {
-              0: { cellWidth: 16, halign: 'center', fontStyle: 'bold' },
-              1: { cellWidth: 31, fontStyle: 'bold' },
-              2: { cellWidth: 24 },
-              3: { cellWidth: 15, halign: 'right' },
+              0: { cellWidth: 14, halign: 'center', fontStyle: 'bold' },
+              1: { cellWidth: 32, fontStyle: 'bold' },
+              2: { cellWidth: 25.5 },
+              3: { cellWidth: 16, halign: 'right' },
               4: { cellWidth: 19, halign: 'right', textColor: [16, 149, 93] },
               5: { cellWidth: 19, halign: 'right', textColor: [220, 38, 38] },
               6: { cellWidth: 19, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
-              7: { cellWidth: 20, halign: 'right', fontStyle: 'bold' },
-              8: { cellWidth: 19, halign: 'right', textColor: [109, 40, 217] },
+              7: { cellWidth: 19, halign: 'right', fontStyle: 'bold' },
+              8: { cellWidth: 18.5, halign: 'right', textColor: [109, 40, 217] },
             };
 
       autoTable(doc, {
@@ -2033,37 +2033,38 @@ export async function generateZonePdfReport({
           fillColor: [14, 116, 144],
           textColor: [255, 255, 255],
           fontStyle: 'bold',
-          fontSize: isPhotographic ? (zHasMaterialCost ? 6.6 : 7.2) : zHasMaterialCost ? 7.0 : 7.6,
+          fontSize: isPhotographic ? (zHasMaterialCost ? 7.4 : 8.1) : zHasMaterialCost ? 7.8 : 8.6,
           halign: 'center',
+          valign: 'middle',
           cellPadding: zHasMaterialCost
-            ? { top: 1.7, bottom: 1.7, left: 0.8, right: 0.8 }
-            : { top: 1.9, bottom: 1.9, left: 1.1, right: 1.1 },
+            ? { top: 1.8, bottom: 1.8, left: 0.7, right: 0.7 }
+            : { top: 2.0, bottom: 2.0, left: 1.0, right: 1.0 },
         },
         footStyles: {
           fillColor: [224, 242, 254],
           textColor: [15, 23, 42],
           fontStyle: 'bold',
-          fontSize: isPhotographic ? (zHasMaterialCost ? 6.6 : 7.2) : zHasMaterialCost ? 7.0 : 7.6,
+          fontSize: isPhotographic ? (zHasMaterialCost ? 7.4 : 8.1) : zHasMaterialCost ? 7.8 : 8.6,
           halign: 'center',
           cellPadding: zHasMaterialCost
-            ? { top: 1.7, bottom: 1.7, left: 0.8, right: 0.8 }
-            : { top: 1.9, bottom: 1.9, left: 1.1, right: 1.1 },
+            ? { top: 1.8, bottom: 1.8, left: 0.7, right: 0.7 }
+            : { top: 2.0, bottom: 2.0, left: 1.0, right: 1.0 },
         },
         bodyStyles: isPhotographic
           ? {
-              fontSize: zHasMaterialCost ? 6.5 : 7.0,
+              fontSize: zHasMaterialCost ? 7.5 : 8.1,
               textColor: [51, 65, 85],
               valign: 'middle',
               cellPadding: zHasMaterialCost
-                ? { top: 1.6, bottom: 1.6, left: 0.8, right: 0.8 }
-                : { top: 1.7, bottom: 1.7, left: 1.0, right: 1.0 },
+                ? { top: 1.7, bottom: 1.7, left: 0.7, right: 0.7 }
+                : { top: 1.9, bottom: 1.9, left: 1.0, right: 1.0 },
             }
           : {
-              fontSize: zHasMaterialCost ? 6.9 : 7.5,
+              fontSize: zHasMaterialCost ? 7.9 : 8.5,
               textColor: [51, 65, 85],
               cellPadding: zHasMaterialCost
-                ? { top: 1.6, bottom: 1.6, left: 0.8, right: 0.8 }
-                : { top: 1.8, bottom: 1.8, left: 1.1, right: 1.1 },
+                ? { top: 1.8, bottom: 1.8, left: 0.7, right: 0.7 }
+                : { top: 2.0, bottom: 2.0, left: 1.0, right: 1.0 },
             },
         columnStyles: zoneColumnStyles,
         didParseCell: isPhotographic
@@ -2110,12 +2111,12 @@ export async function generateZonePdfReport({
               getFlightDisplayName(s),
               formatDateEu(s.surveyDate),
               'Áridos',
-              `${formatEsNumber(dens, 2)} t/m³`,
+              `${formatEsNumber(dens, 2)}`,
               '-',
-              `+${formatEsNumber(s.fillVolumeM3)} m³`,
-              `-${formatEsNumber(s.cutVolumeM3)} m³`,
-              `${formatEsNumber(s.netVolumeM3)} m³`,
-              `${formatEsNumber(s.tonnageEst, 1)} t`,
+              `+${formatEsNumber(s.fillVolumeM3)}`,
+              `-${formatEsNumber(s.cutVolumeM3)}`,
+              `${formatEsNumber(s.netVolumeM3)}`,
+              `${formatEsNumber(s.tonnageEst, 1)}`,
             ])
           : [
               [
@@ -2123,19 +2124,19 @@ export async function generateZonePdfReport({
                 'Sin vuelo activo',
                 '—',
                 'Áridos',
-                `${formatEsNumber(dens, 2)} t/m³`,
+                `${formatEsNumber(dens, 2)}`,
                 '-',
-                '0 m³',
-                '0 m³',
-                '0 m³',
-                '0,0 t',
+                '0',
+                '0',
+                '0',
+                '0,0',
               ],
             ];
 
       autoTable(doc, {
         startY: curY,
         head: [
-          ['Código', 'Vuelo', 'Fecha', 'Material', 'Densidad', 'Cota Ref.', 'Relleno (+)', 'Desmonte (-)', 'Vol. Neto', 'Tonelaje'],
+          ['Código', 'Vuelo', 'Fecha', 'Material', 'Densidad\n(t/m³)', 'Cota Ref.', 'Relleno\n(+ m³)', 'Desmonte\n(- m³)', 'Vol. Neto\n(m³)', 'Tonelaje\n(t)'],
         ],
         body: zoneSurveyRows,
         foot: [
@@ -2146,10 +2147,10 @@ export async function generateZonePdfReport({
             '',
             '',
             '',
-            `+${formatEsNumber(fill)} m³`,
-            `-${formatEsNumber(cut)} m³`,
-            `${formatEsNumber(net)} m³`,
-            `${formatEsNumber(tons, 1)} t`,
+            `+${formatEsNumber(fill)}`,
+            `-${formatEsNumber(cut)}`,
+            `${formatEsNumber(net)}`,
+            `${formatEsNumber(tons, 1)}`,
           ],
         ],
         theme: 'grid',
@@ -2157,34 +2158,35 @@ export async function generateZonePdfReport({
           fillColor: [14, 116, 144],
           textColor: [255, 255, 255],
           fontStyle: 'bold',
-          fontSize: 7.5,
+          fontSize: 8.2,
           halign: 'center',
-          cellPadding: { top: 1.8, bottom: 1.8, left: 1.1, right: 1.1 },
+          valign: 'middle',
+          cellPadding: { top: 2.0, bottom: 2.0, left: 1.0, right: 1.0 },
         },
         footStyles: {
           fillColor: [224, 242, 254],
           textColor: [15, 23, 42],
           fontStyle: 'bold',
-          fontSize: 7.5,
+          fontSize: 8.2,
           halign: 'center',
-          cellPadding: { top: 1.8, bottom: 1.8, left: 1.1, right: 1.1 },
+          cellPadding: { top: 2.0, bottom: 2.0, left: 1.0, right: 1.0 },
         },
         bodyStyles: {
-          fontSize: 7.4,
+          fontSize: 8.1,
           textColor: [51, 65, 85],
-          cellPadding: { top: 1.7, bottom: 1.7, left: 1.1, right: 1.1 },
+          cellPadding: { top: 1.9, bottom: 1.9, left: 1.0, right: 1.0 },
         },
         columnStyles: {
-          0: { cellWidth: 16, halign: 'center', fontStyle: 'bold' },
-          1: { cellWidth: 18, halign: 'center', fontStyle: 'bold' },
-          2: { cellWidth: 16, halign: 'center' },
+          0: { cellWidth: 15, halign: 'center', fontStyle: 'bold' },
+          1: { cellWidth: 20, halign: 'center', fontStyle: 'bold' },
+          2: { cellWidth: 17, halign: 'center' },
           3: { cellWidth: 20 },
-          4: { cellWidth: 13, halign: 'right' },
-          5: { cellWidth: 15, halign: 'center' },
-          6: { cellWidth: 21, halign: 'right', textColor: [16, 149, 93] },
-          7: { cellWidth: 21, halign: 'right', textColor: [220, 38, 38] },
-          8: { cellWidth: 21, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
-          9: { cellWidth: 21, halign: 'right', fontStyle: 'bold' },
+          4: { cellWidth: 15.5, halign: 'right' },
+          5: { cellWidth: 14.5, halign: 'center' },
+          6: { cellWidth: 20, halign: 'right', textColor: [16, 149, 93] },
+          7: { cellWidth: 20, halign: 'right', textColor: [220, 38, 38] },
+          8: { cellWidth: 20, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
+          9: { cellWidth: 20, halign: 'right', fontStyle: 'bold' },
         },
         margin: { left: margin, right: margin },
       });
@@ -2248,26 +2250,30 @@ export async function generateZonePdfReport({
         );
         curY += 3.5;
 
-        const maxFlightsPerTable = 5;
+        const maxFlightsPerTable = 4;
         const flightSlices: Survey[][] = [];
         for (let i = 0; i < zSurveys.length; i += maxFlightsPerTable) {
           flightSlices.push(zSurveys.slice(i, i + maxFlightsPerTable));
         }
 
+        const unitHeaderTag = zHasMaterialCost ? '(m³ / t / €)' : '(m³ / t)';
+
         flightSlices.forEach((sliceFlights, sliceIdx) => {
           const isLastSlice = sliceIdx === flightSlices.length - 1;
           const showDeltaCol = isLastSlice;
           const nameColW = showDeltaCol ? 38 : 42;
-          const deltaColW = showDeltaCol ? 28 : 0;
+          const deltaColW = showDeltaCol ? 30 : 0;
           const flightColW = (contentWidth - nameColW - deltaColW) / sliceFlights.length;
 
           const headRow = [
             'Acopio / Material',
-            ...sliceFlights.map((s) => `${getFlightDisplayName(s)}\n(${formatDateEu(s.surveyDate)})`),
+            ...sliceFlights.map(
+              (s) => `${getFlightDisplayName(s)}\n(${formatDateEu(s.surveyDate)})\n${unitHeaderTag}`
+            ),
           ];
           if (showDeltaCol) {
             headRow.push(
-              `Variación\n(${getFlightDisplayName(zSurveys[0])} -> ${getFlightDisplayName(zSurveys[zSurveys.length - 1])})`
+              `Variación ${unitHeaderTag}\n(${getFlightDisplayName(zSurveys[0])} -> ${getFlightDisplayName(zSurveys[zSurveys.length - 1])})`
             );
           }
 
@@ -2279,9 +2285,9 @@ export async function generateZonePdfReport({
                 if (!cell || !cell.hasData) return '—';
                 const costLine =
                   zHasMaterialCost && cell.totalCostEur !== null
-                    ? `\n${formatEsNumber(cell.totalCostEur, 2)} €`
+                    ? `\n${formatEsNumber(cell.totalCostEur, 2)}`
                     : '';
-                return `${formatEsNumber(cell.netM3)} m³\n${formatEsNumber(cell.tons, 1)} t${costLine}`;
+                return `${formatEsNumber(cell.netM3)}\n${formatEsNumber(cell.tons, 1)}${costLine}`;
               }),
             ];
             if (showDeltaCol) {
@@ -2292,13 +2298,13 @@ export async function generateZonePdfReport({
                   row.pctChange !== null ? ` (${formatSignedNumber(row.pctChange, 1)}%)` : '';
                 const costDeltaLine =
                   zHasMaterialCost && row.diffCostEur !== null
-                    ? `\n${formatSignedNumber(row.diffCostEur, 2)} €`
+                    ? `\n${formatSignedNumber(row.diffCostEur, 2)}`
                     : '';
                 cells.push(
-                  `${formatSignedNumber(row.diffNetM3)} m³${pctStr}\n${formatSignedNumber(
+                  `${formatSignedNumber(row.diffNetM3)}${pctStr}\n${formatSignedNumber(
                     row.diffTons,
                     1
-                  )} t${costDeltaLine}`
+                  )}${costDeltaLine}`
                 );
               }
             }
@@ -2336,8 +2342,8 @@ export async function generateZonePdfReport({
             `TOTAL ${z.name}`,
             ...sliceTotals.map((t) =>
               t.hasAny
-                ? `${formatEsNumber(t.sumNet)} m³\n${formatEsNumber(t.sumTons, 1)} t${
-                    zHasMaterialCost && t.hasCost ? `\n${formatEsNumber(t.sumCost, 2)} €` : ''
+                ? `${formatEsNumber(t.sumNet)}\n${formatEsNumber(t.sumTons, 1)}${
+                    zHasMaterialCost && t.hasCost ? `\n${formatEsNumber(t.sumCost, 2)}` : ''
                   }`
                 : '—'
             ),
@@ -2387,12 +2393,12 @@ export async function generateZonePdfReport({
           if (showDeltaCol) {
             const pctStr = totalPct !== null ? ` (${formatSignedNumber(totalPct, 1)}%)` : '';
             const totalCostLine =
-              totalDiffCost !== null ? `\n${formatSignedNumber(totalDiffCost, 2)} €` : '';
+              totalDiffCost !== null ? `\n${formatSignedNumber(totalDiffCost, 2)}` : '';
             footRow.push(
-              `${formatSignedNumber(totalDiffNet)} m³${pctStr}\n${formatSignedNumber(
+              `${formatSignedNumber(totalDiffNet)}${pctStr}\n${formatSignedNumber(
                 totalDiffTons,
                 1
-              )} t${totalCostLine}`
+              )}${totalCostLine}`
             );
           }
 
@@ -2421,24 +2427,24 @@ export async function generateZonePdfReport({
               fillColor: [15, 23, 42],
               textColor: [255, 255, 255],
               fontStyle: 'bold',
-              fontSize: sliceFlights.length >= 4 ? 6.8 : 7.4,
+              fontSize: sliceFlights.length >= 4 ? 7.8 : 8.4,
               halign: 'center',
               valign: 'middle',
-              cellPadding: { top: 1.7, bottom: 1.7, left: 1.0, right: 1.0 },
+              cellPadding: { top: 1.9, bottom: 1.9, left: 1.0, right: 1.0 },
             },
             footStyles: {
               fillColor: [224, 242, 254],
               textColor: [15, 23, 42],
               fontStyle: 'bold',
-              fontSize: sliceFlights.length >= 4 ? 6.8 : 7.4,
+              fontSize: sliceFlights.length >= 4 ? 7.9 : 8.4,
               halign: 'right',
-              cellPadding: { top: 1.7, bottom: 1.7, left: 1.0, right: 1.0 },
+              cellPadding: { top: 1.9, bottom: 1.9, left: 1.0, right: 1.0 },
             },
             bodyStyles: {
-              fontSize: sliceFlights.length >= 4 ? 6.7 : 7.3,
+              fontSize: sliceFlights.length >= 4 ? 7.9 : 8.4,
               textColor: [51, 65, 85],
               valign: 'middle',
-              cellPadding: { top: 1.6, bottom: 1.6, left: 1.0, right: 1.0 },
+              cellPadding: { top: 1.8, bottom: 1.8, left: 1.0, right: 1.0 },
             },
             columnStyles,
             didParseCell: (data) => {
@@ -2556,16 +2562,16 @@ export async function generateZonePdfReport({
         row.zone.code,
         row.zone.name,
         zoneMaterialSummary,
-        `${formatEsNumber(row.dens, 2)} t/m³`,
+        `${formatEsNumber(row.dens, 2)}`,
         rowFlightCell,
         rowDateCell,
-        `+${formatEsNumber(row.fill)} m³`,
-        `-${formatEsNumber(row.cut)} m³`,
-        `${formatEsNumber(row.net)} m³`,
-        `${formatEsNumber(row.tons, 1)} t`,
+        `+${formatEsNumber(row.fill)}`,
+        `-${formatEsNumber(row.cut)}`,
+        `${formatEsNumber(row.net)}`,
+        `${formatEsNumber(row.tons, 1)}`,
       ];
       if (hasAnyMaterialCost) {
-        cells.push(row.totalCostEur !== null ? `${formatEsNumber(row.totalCostEur, 2)} €` : '—');
+        cells.push(row.totalCostEur !== null ? `${formatEsNumber(row.totalCostEur, 2)}` : '—');
       }
       return cells;
     });
@@ -2574,16 +2580,16 @@ export async function generateZonePdfReport({
       'Código',
       'Zona / Acopio',
       'Material',
-      'Densidad',
+      'Densidad\n(t/m³)',
       'Vuelo(s)',
       'Fecha(s)',
-      'Relleno (+)',
-      'Desmonte (-)',
-      'Vol. Neto',
-      'Tonelaje',
+      'Relleno\n(+ m³)',
+      'Desmonte\n(- m³)',
+      'Vol. Neto\n(m³)',
+      'Tonelaje\n(t)',
     ];
     if (hasAnyMaterialCost) {
-      summaryHead.push('Coste Total');
+      summaryHead.push('Coste\nTotal (€)');
     }
 
     const summaryFoot = [
@@ -2593,40 +2599,40 @@ export async function generateZonePdfReport({
       '',
       '',
       '',
-      `+${formatEsNumber(consolidatedFill)} m³`,
-      `-${formatEsNumber(consolidatedCut)} m³`,
-      `${formatEsNumber(consolidatedNet)} m³`,
-      `${formatEsNumber(consolidatedTons, 1)} t`,
+      `+${formatEsNumber(consolidatedFill)}`,
+      `-${formatEsNumber(consolidatedCut)}`,
+      `${formatEsNumber(consolidatedNet)}`,
+      `${formatEsNumber(consolidatedTons, 1)}`,
     ];
     if (hasAnyMaterialCost) {
-      summaryFoot.push(`${formatEsNumber(consolidatedTotalCostEur ?? 0, 2)} €`);
+      summaryFoot.push(`${formatEsNumber(consolidatedTotalCostEur ?? 0, 2)}`);
     }
 
     const summaryColumnStyles: Record<number, Record<string, unknown>> = hasAnyMaterialCost
       ? {
           0: { cellWidth: 12, halign: 'center', fontStyle: 'bold' },
-          1: { cellWidth: 22, fontStyle: 'bold' },
+          1: { cellWidth: 23, fontStyle: 'bold' },
           2: { cellWidth: 17 },
-          3: { cellWidth: 12, halign: 'right' },
+          3: { cellWidth: 14.5, halign: 'right' },
           4: { cellWidth: 19, halign: 'center' },
-          5: { cellWidth: 16, halign: 'center' },
-          6: { cellWidth: 16.5, halign: 'right', textColor: [16, 149, 93] },
-          7: { cellWidth: 16.5, halign: 'right', textColor: [220, 38, 38] },
-          8: { cellWidth: 16.5, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
-          9: { cellWidth: 16.5, halign: 'right', fontStyle: 'bold' },
-          10: { cellWidth: 18, halign: 'right', fontStyle: 'bold', textColor: [5, 150, 105] },
+          5: { cellWidth: 17, halign: 'center' },
+          6: { cellWidth: 15.5, halign: 'right', textColor: [16, 149, 93] },
+          7: { cellWidth: 16, halign: 'right', textColor: [220, 38, 38] },
+          8: { cellWidth: 15.5, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
+          9: { cellWidth: 15.5, halign: 'right', fontStyle: 'bold' },
+          10: { cellWidth: 17, halign: 'right', fontStyle: 'bold', textColor: [5, 150, 105] },
         }
       : {
-          0: { cellWidth: 14, halign: 'center', fontStyle: 'bold' },
+          0: { cellWidth: 13, halign: 'center', fontStyle: 'bold' },
           1: { cellWidth: 25, fontStyle: 'bold' },
           2: { cellWidth: 19 },
-          3: { cellWidth: 13, halign: 'right' },
-          4: { cellWidth: 21, halign: 'center' },
+          3: { cellWidth: 15, halign: 'right' },
+          4: { cellWidth: 22, halign: 'center' },
           5: { cellWidth: 18, halign: 'center' },
-          6: { cellWidth: 18, halign: 'right', textColor: [16, 149, 93] },
-          7: { cellWidth: 18, halign: 'right', textColor: [220, 38, 38] },
-          8: { cellWidth: 18, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
-          9: { cellWidth: 18, halign: 'right', fontStyle: 'bold' },
+          6: { cellWidth: 17.5, halign: 'right', textColor: [16, 149, 93] },
+          7: { cellWidth: 17.5, halign: 'right', textColor: [220, 38, 38] },
+          8: { cellWidth: 17.5, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
+          9: { cellWidth: 17.5, halign: 'right', fontStyle: 'bold' },
         };
 
     autoTable(doc, {
@@ -2639,28 +2645,29 @@ export async function generateZonePdfReport({
         fillColor: [11, 15, 23],
         textColor: [255, 255, 255],
         fontStyle: 'bold',
-        fontSize: hasAnyMaterialCost ? 7.0 : 7.5,
+        fontSize: hasAnyMaterialCost ? 7.8 : 8.3,
         halign: 'center',
+        valign: 'middle',
         cellPadding: hasAnyMaterialCost
-          ? { top: 1.7, bottom: 1.7, left: 0.8, right: 0.8 }
-          : { top: 1.8, bottom: 1.8, left: 1.0, right: 1.0 },
+          ? { top: 1.9, bottom: 1.9, left: 0.7, right: 0.7 }
+          : { top: 2.0, bottom: 2.0, left: 0.9, right: 0.9 },
       },
       footStyles: {
         fillColor: [224, 242, 254],
         textColor: [15, 23, 42],
         fontStyle: 'bold',
-        fontSize: hasAnyMaterialCost ? 7.0 : 7.5,
+        fontSize: hasAnyMaterialCost ? 7.8 : 8.3,
         halign: 'center',
         cellPadding: hasAnyMaterialCost
-          ? { top: 1.7, bottom: 1.7, left: 0.8, right: 0.8 }
-          : { top: 1.8, bottom: 1.8, left: 1.0, right: 1.0 },
+          ? { top: 1.9, bottom: 1.9, left: 0.7, right: 0.7 }
+          : { top: 2.0, bottom: 2.0, left: 0.9, right: 0.9 },
       },
       bodyStyles: {
-        fontSize: hasAnyMaterialCost ? 6.9 : 7.4,
+        fontSize: hasAnyMaterialCost ? 7.8 : 8.3,
         textColor: [51, 65, 85],
         cellPadding: hasAnyMaterialCost
-          ? { top: 1.6, bottom: 1.6, left: 0.8, right: 0.8 }
-          : { top: 1.7, bottom: 1.7, left: 1.0, right: 1.0 },
+          ? { top: 1.8, bottom: 1.8, left: 0.7, right: 0.7 }
+          : { top: 1.9, bottom: 1.9, left: 0.9, right: 0.9 },
       },
       columnStyles: summaryColumnStyles,
       margin: { left: margin, right: margin },
@@ -2772,7 +2779,7 @@ export async function generateZonePdfReport({
           };
         });
 
-        const maxCols = 5;
+        const maxCols = 4;
         const flightChunks: ConsolidatedFlightGroup[][] = [];
         for (let i = 0; i < consolidatedFlights.length; i += maxCols) {
           flightChunks.push(consolidatedFlights.slice(i, i + maxCols));
@@ -2781,16 +2788,16 @@ export async function generateZonePdfReport({
         flightChunks.forEach((slice, sIdx) => {
           const isLast = sIdx === flightChunks.length - 1;
           const zoneColW = isLast ? 38 : 42;
-          const varColW = isLast ? 28 : 0;
+          const varColW = isLast ? 30 : 0;
           const fColW = (contentWidth - zoneColW - varColW) / slice.length;
 
           const head = [
             'Zona',
-            ...slice.map((fg) => `${fg.flightName}\n(${formatDateEu(fg.surveyDate)})`),
+            ...slice.map((fg) => `${fg.flightName}\n(${formatDateEu(fg.surveyDate)})\n(m³ / t)`),
           ];
           if (isLast) {
             head.push(
-              `Variación\n(${consolidatedFlights[0].flightName} -> ${
+              `Variación (m³ / t)\n(${consolidatedFlights[0].flightName} -> ${
                 consolidatedFlights[consolidatedFlights.length - 1].flightName
               })`
             );
@@ -2802,7 +2809,7 @@ export async function generateZonePdfReport({
               ...slice.map((fg) => {
                 const v = row.perFlight.get(fg.key);
                 if (!v || !v.hasData) return '—';
-                return `${formatEsNumber(v.netM3)} m³\n${formatEsNumber(v.tons, 1)} t`;
+                return `${formatEsNumber(v.netM3)}\n${formatEsNumber(v.tons, 1)}`;
               }),
             ];
             if (isLast) {
@@ -2812,10 +2819,10 @@ export async function generateZonePdfReport({
                 const pctStr =
                   row.pctChange !== null ? ` (${formatSignedNumber(row.pctChange, 1)}%)` : '';
                 cells.push(
-                  `${formatSignedNumber(row.diffNetM3)} m³${pctStr}\n${formatSignedNumber(
+                  `${formatSignedNumber(row.diffNetM3)}${pctStr}\n${formatSignedNumber(
                     row.diffTons,
                     1
-                  )} t`
+                  )}`
                 );
               }
             }
@@ -2842,16 +2849,16 @@ export async function generateZonePdfReport({
               fillColor: [11, 15, 23],
               textColor: [255, 255, 255],
               fontStyle: 'bold',
-              fontSize: slice.length >= 4 ? 6.9 : 7.5,
+              fontSize: slice.length >= 4 ? 7.9 : 8.4,
               halign: 'center',
               valign: 'middle',
-              cellPadding: { top: 1.7, bottom: 1.7, left: 1.0, right: 1.0 },
+              cellPadding: { top: 1.9, bottom: 1.9, left: 1.0, right: 1.0 },
             },
             bodyStyles: {
-              fontSize: slice.length >= 4 ? 6.8 : 7.4,
+              fontSize: slice.length >= 4 ? 7.9 : 8.4,
               textColor: [51, 65, 85],
               valign: 'middle',
-              cellPadding: { top: 1.6, bottom: 1.6, left: 1.0, right: 1.0 },
+              cellPadding: { top: 1.8, bottom: 1.8, left: 1.0, right: 1.0 },
             },
             columnStyles: colStyles,
             didParseCell: (data) => {
@@ -4009,8 +4016,8 @@ export async function generateFlightsListPdfReport(
       flightName,
       formatZonesCell(flight),
       `${flightStockpiles.length}`,
-      `+${formatEsNumber(flightFill)} m³\n-${formatEsNumber(flightCut)} m³`,
-      `${formatEsNumber(flightTons, 1)} t`,
+      `+${formatEsNumber(flightFill)}\n-${formatEsNumber(flightCut)}`,
+      `${formatEsNumber(flightTons, 1)}`,
     ];
   });
 
@@ -4019,8 +4026,8 @@ export async function generateFlightsListPdfReport(
     'Nombre del Vuelo',
     'Zonas de Vuelo',
     'Nº Acopios',
-    'Relleno (+) /\nDesmonte (-)',
-    'Toneladas Totales',
+    'Relleno (+) /\nDesmonte (-) (m³)',
+    'Toneladas\nTotales (t)',
   ];
 
   const footRow = [
@@ -4028,17 +4035,17 @@ export async function generateFlightsListPdfReport(
     `${sortedSurveys.length} ${sortedSurveys.length === 1 ? 'vuelo' : 'vuelos'}`,
     `${distinctZoneIds.size} ${distinctZoneIds.size === 1 ? 'zona' : 'zonas'}`,
     `${totalStockpilesCount}`,
-    `+${formatEsNumber(totalFill)} m³\n-${formatEsNumber(totalCut)} m³`,
-    `${formatEsNumber(totalTonnage, 1)} t`,
+    `+${formatEsNumber(totalFill)}\n-${formatEsNumber(totalCut)}`,
+    `${formatEsNumber(totalTonnage, 1)}`,
   ];
 
   const columnStyles: Record<number, Record<string, unknown>> = {
     0: { cellWidth: 24, halign: 'center', fontStyle: 'bold' },
-    1: { cellWidth: 50, halign: 'left', fontStyle: 'bold' },
+    1: { cellWidth: 48, halign: 'left', fontStyle: 'bold' },
     2: { cellWidth: 40, halign: 'left', fontStyle: 'bold' },
     3: { cellWidth: 18, halign: 'center', fontStyle: 'bold' },
-    4: { cellWidth: 28, halign: 'right', fontStyle: 'bold' },
-    5: { cellWidth: 22, halign: 'right', fontStyle: 'bold' },
+    4: { cellWidth: 29, halign: 'right', fontStyle: 'bold' },
+    5: { cellWidth: 23, halign: 'right', fontStyle: 'bold' },
   };
 
   const fillCutCellLines = new WeakMap<object, string[]>();
@@ -4054,16 +4061,16 @@ export async function generateFlightsListPdfReport(
       fillColor: [37, 54, 87], // #253657
       textColor: [255, 255, 255],
       fontStyle: 'bold',
-      fontSize: 8.6,
+      fontSize: 9.2,
       halign: 'center',
       valign: 'middle',
       cellPadding: { top: 2.4, bottom: 2.4, left: 1.6, right: 1.6 },
     },
     bodyStyles: {
-      fontSize: 8.6,
+      fontSize: 9.2,
       textColor: [30, 41, 59],
       valign: 'middle',
-      cellPadding: { top: 2.2, bottom: 2.2, left: 1.6, right: 1.6 },
+      cellPadding: { top: 2.3, bottom: 2.3, left: 1.6, right: 1.6 },
     },
     alternateRowStyles: {
       fillColor: [248, 250, 252],
@@ -4072,7 +4079,7 @@ export async function generateFlightsListPdfReport(
       fillColor: [224, 242, 254],
       textColor: [15, 23, 42],
       fontStyle: 'bold',
-      fontSize: 8.6,
+      fontSize: 9.2,
       valign: 'middle',
       cellPadding: { top: 2.4, bottom: 2.4, left: 1.6, right: 1.6 },
     },
@@ -4110,7 +4117,7 @@ export async function generateFlightsListPdfReport(
         if (!lines || lines.length === 0) return;
 
         hookData.doc.setFont('helvetica', 'bold');
-        hookData.doc.setFontSize(8.6);
+        hookData.doc.setFontSize(9.2);
 
         const k = hookData.doc.internal.scaleFactor;
         const fontSizeMm = hookData.doc.getFontSize() / k;

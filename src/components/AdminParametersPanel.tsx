@@ -12,6 +12,7 @@ import {
   FileCode2,
   Building2,
   Copy,
+  HardDriveDownload,
 } from 'lucide-react';
 import {
   MATERIALS_UPDATED_EVENT,
@@ -29,11 +30,13 @@ import {
 import { formatEsNumber } from '../utils/numberFormat.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { FlightDxfManager } from './FlightDxfManager.tsx';
-import type { Client, FlightDxfOverlay, Quarry, Stockpile, Survey, Zone } from '../types.ts';
+import { ClientBackupRestorePanel } from './ClientBackupRestorePanel.tsx';
+import type { AppUser, Client, FlightDxfOverlay, Quarry, Stockpile, Survey, Zone } from '../types.ts';
 
 interface AdminParametersPanelProps {
   onNotify: (title: string, msg: string, variant?: 'info' | 'success' | 'error') => void;
   clients?: Client[];
+  users?: AppUser[];
   quarries?: Quarry[];
   zones?: Zone[];
   surveys?: Survey[];
@@ -44,7 +47,8 @@ interface AdminParametersPanelProps {
   activeFlight?: Survey;
   onDxfOverlaySaved?: (overlay: FlightDxfOverlay) => void;
   onDxfOverlayDeleted?: (surveyId: number) => void;
-  initialSection?: 'materials' | 'dxf';
+  onRefreshData?: () => Promise<void> | void;
+  initialSection?: 'materials' | 'dxf' | 'backup';
 }
 
 const MATERIAL_COLOR_SWATCHES = [
@@ -82,6 +86,7 @@ const EMPTY_FORM: MaterialFormState = {
 export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
   onNotify,
   clients = [],
+  users = [],
   quarries = [],
   zones = [],
   surveys = [],
@@ -92,9 +97,10 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
   activeFlight,
   onDxfOverlaySaved,
   onDxfOverlayDeleted,
+  onRefreshData,
   initialSection = 'materials',
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<'materials' | 'dxf'>(initialSection);
+  const [activeSubTab, setActiveSubTab] = useState<'materials' | 'dxf' | 'backup'>(initialSection);
   useEffect(() => {
     setActiveSubTab(initialSection);
   }, [initialSection]);
@@ -384,7 +390,7 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
   return (
     <section className="space-y-5">
       {/* Selector de subsección en Configuración */}
-      <div className="glass-panel p-1.5 sm:p-2 rounded-2xl border border-gray-800 grid grid-cols-2 sm:inline-flex gap-1.5 w-full sm:w-auto">
+      <div className="glass-panel p-1.5 sm:p-2 rounded-2xl border border-gray-800 grid grid-cols-1 sm:inline-flex flex-wrap gap-1.5 w-full sm:w-auto">
         <button
           type="button"
           onClick={() => setActiveSubTab('materials')}
@@ -415,9 +421,36 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
             <span className="hidden sm:inline">Perímetros DXF 3D por Vuelo ({dxfOverlays.length})</span>
           </span>
         </button>
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('backup')}
+          className={`min-h-[42px] sm:min-h-0 px-2.5 sm:px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 sm:gap-2 transition cursor-pointer ${
+            activeSubTab === 'backup'
+              ? 'bg-amber-600 text-white shadow'
+              : 'text-gray-400 hover:text-white hover:bg-gray-800/70'
+          }`}
+        >
+          <HardDriveDownload className="w-4 h-4 shrink-0" />
+          <span className="truncate">
+            <span className="sm:hidden">Backup / Restaurar</span>
+            <span className="hidden sm:inline">Copias de Seguridad y Restauración</span>
+          </span>
+        </button>
       </div>
 
-      {activeSubTab === 'dxf' ? (
+      {activeSubTab === 'backup' ? (
+        <ClientBackupRestorePanel
+          clients={clients}
+          users={users}
+          quarries={quarries}
+          zones={zones}
+          surveys={surveys}
+          stockpiles={stockpiles}
+          activeClient={activeClient}
+          onNotify={onNotify}
+          onRefreshData={onRefreshData || (() => {})}
+        />
+      ) : activeSubTab === 'dxf' ? (
         <FlightDxfManager
           clients={clients}
           quarries={quarries}
