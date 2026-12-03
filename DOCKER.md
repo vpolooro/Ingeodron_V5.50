@@ -1,36 +1,73 @@
-# Manual de Instalación y Despliegue en Docker — Portal INGEODRON (v6.20)
+# Manual de Instalación y Actualización en Docker (Linux) — Portal INGEODRON (v6.30)
 
-Guía para instalar y ejecutar la aplicación en **Docker** directamente desde GitHub (`https://github.com/vpolooro/Ingeodron_V5.50.git`) mediante **Docker** y **Docker Compose**.
-
----
-
-## 1. Archivos Docker Incluidos
-
-- **`Dockerfile`** (Multi-stage):
-  1. **Etapa 1 (`builder`)**: Instala dependencias y compila el frontend React con Vite (`dist/`) y el servidor Express en JavaScript puro (`dist-server/server.mjs`).
-  2. **Etapa 2 (`runner`)**: Imagen limpia con Node 22 e instalación exclusiva de dependencias de producción, ejecutando `node dist-server/server.mjs` sin requerir `tsx` ni herramientas de compilación en ejecución.
-- **`.dockerignore`**: Excluye `node_modules`, `dist`, `dist-server`, `.git`, `.env`, `.aistudio` y `storage`.
-- **`docker-compose.yml`**: Construye y levanta el contenedor usando el `Dockerfile` del repositorio (`build: ${GIT_BUILD_CONTEXT:-.}`), expone el puerto `3000`, monta el volumen persistente `./storage:/app/storage` y configura `healthcheck`. Compatible con `git clone`, **Portainer**, **Dockge**, **Synology Container Manager**, Docker Compose v1 y v2.
-- **`.env.example`**: Plantilla opcional de variables de entorno (`APP_PORT`, `APP_URL`, `SESSION_SECRET`, etc.). Si `SESSION_SECRET` se deja vacío, el servidor genera y persiste automáticamente una clave aleatoria segura en `./storage/.session-secret`.
-
-> **Persistencia de datos:** Todos los entregables, logos de clientes, clientes y usuarios se guardan en el host en `./storage/`.
+Guía completa para instalar, ejecutar y **actualizar desde GitHub** el **Portal INGEODRON v6.30** en un **servidor local Linux** mediante **Docker Compose** usando el repositorio oficial:
+`https://github.com/vpolooro/Ingeodron_V5.50.git`
 
 ---
 
-## 2. Requisitos Previos
+## 1. Cómo funciona la descarga directa desde GitHub
 
-- **Docker Desktop** (Windows / macOS) o **Docker Engine + Docker Compose** (Linux / NAS).
+El archivo **`docker-compose.yml`** ya incluye integrado el enlace de descarga y compilación directa desde GitHub:
+
+```yaml
+build:
+  context: ${GIT_BUILD_CONTEXT:-https://github.com/vpolooro/Ingeodron_V5.50.git#main}
+  dockerfile: Dockerfile
+```
+
+Esto permite que Docker Compose descargue el código fuente directamente desde GitHub al compilar la imagen, tanto si usas únicamente el archivo `docker-compose.yml` como si utilizas el instalador automático `install-docker.sh`.
+
+> **Persistencia garantizada:** Todos los clientes, usuarios, **enlaces directos con token (y su clave de firma `.session-secret`)**, vuelos, fotografías, logos y entregables se guardan fuera del contenedor en **`./storage/`**. Al actualizar la aplicación nunca se pierden los datos ni caducan los enlaces activos de los clientes.
+
+---
+
+## 2. Requisitos Previos en el Servidor Linux
+
+- Servidor **Linux** (Ubuntu, Debian, Rocky/Alma, Raspberry Pi OS o NAS con Docker).
+- **Docker Engine**, **Docker Compose** (`docker compose`) y **Git** (necesario para descargar el contexto desde GitHub).
 
 ```bash
 docker --version
 docker compose version
+git --version
 ```
 
 ---
 
-## 3. Instalación en Docker desde GitHub
+## 3. Instalación Inicial en Servidor Linux
 
-### Opción A: Clonar el repositorio y arrancar con Docker Compose (Recomendado)
+### Opción A: Instalador automático Linux desde GitHub (Recomendado)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/vpolooro/Ingeodron_V5.50/main/install-docker.sh | bash
+```
+
+O descargando primero `install-docker.sh` para indicar puerto personalizado, proxy Nginx o compilación local:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/vpolooro/Ingeodron_V5.50/main/install-docker.sh
+chmod +x install-docker.sh
+./install-docker.sh               # Puerto 3000 por defecto
+./install-docker.sh 8080          # Puerto personalizado (ej. 8080)
+./install-docker.sh 3000 --proxy  # Activa también proxy Nginx en el puerto 80
+./install-docker.sh --local       # Compila código local sin hacer git pull
+```
+
+### Opción B: Solo con `docker-compose.yml` (descarga directa desde GitHub sin clonar)
+
+Crea una carpeta en tu servidor Linux, descarga únicamente `docker-compose.yml` y levanta el servicio:
+
+```bash
+mkdir -p ingeodron && cd ingeodron
+curl -fsSLO https://raw.githubusercontent.com/vpolooro/Ingeodron_V5.50/main/docker-compose.yml
+docker compose build --pull --no-cache
+docker compose up -d
+```
+
+*(Si quieres activar el proxy inverso Nginx en el puerto 80 sin clonar el repositorio, descarga también `nginx.conf`:
+`curl -fsSLO https://raw.githubusercontent.com/vpolooro/Ingeodron_V5.50/main/nginx.conf` y arranca con `docker compose --profile proxy up -d --build`.)*
+
+### Opción C: Clonando el repositorio completo
 
 ```bash
 git clone https://github.com/vpolooro/Ingeodron_V5.50.git
@@ -39,47 +76,76 @@ docker compose build --pull --no-cache
 docker compose up -d
 ```
 
-La aplicación quedará disponible en **`http://localhost:3000`** (o `http://<IP_DEL_SERVIDOR>:3000`).
-
-Para actualizar posteriormente a una nueva versión subida a GitHub:
-
-```bash
-git pull
-docker compose build --pull --no-cache
-docker compose up -d --force-recreate
-```
-
-### Opción B: Desde Portainer / Dockge / Coolify (Git Repository Stack)
+### Opción D: Portainer / Dockge (Git Stack)
 
 - **Repository URL:** `https://github.com/vpolooro/Ingeodron_V5.50.git`
-- **Repository reference / branch:** `refs/heads/main` (o `main`)
+- **Branch:** `main`
 - **Compose path:** `docker-compose.yml`
 
-### Opción C: Sin clonar el repositorio (compilación directa desde GitHub)
-
-Con `docker compose`:
-
-```bash
-GIT_BUILD_CONTEXT=https://github.com/vpolooro/Ingeodron_V5.50.git#main docker compose build --pull --no-cache
-GIT_BUILD_CONTEXT=https://github.com/vpolooro/Ingeodron_V5.50.git#main docker compose up -d
-```
-
-O con `docker build` directamente:
-
-```bash
-docker build --pull --no-cache -t ingeodron-portal:6.20 https://github.com/vpolooro/Ingeodron_V5.50.git#main
-docker run -d --name ingeodron-portal -p 3000:3000 -v $(pwd)/storage:/app/storage --restart unless-stopped ingeodron-portal:6.20
-```
+La aplicación quedará accesible en **`http://localhost:3000`** (o `http://<IP_DEL_SERVIDOR>:3000`).
 
 ---
 
-## 4. Comandos Útiles y Diagnóstico
+## 4. Cómo Actualizar la Aplicación desde GitHub
+
+Cada vez que haya cambios nuevos en `https://github.com/vpolooro/Ingeodron_V5.50.git`, actualiza el contenedor siguiendo el método que corresponda a cómo lo instalaste. **Tu carpeta `./storage/` y tu archivo `.env` se mantienen intactos.**
+
+### Método 1: Si instalaste con `install-docker.sh`
+
+Dentro de la carpeta `Ingeodron_V5.50` ejecuta de nuevo el instalador (hará `git pull`, recompilará desde cero sin caché y reiniciará el contenedor):
+
+```bash
+cd Ingeodron_V5.50
+./install-docker.sh
+```
+
+*(O vuelve a lanzar directamente: `curl -fsSL https://raw.githubusercontent.com/vpolooro/Ingeodron_V5.50/main/install-docker.sh | bash` desde la carpeta padre donde está `Ingeodron_V5.50`.)*
+
+### Método 2: Si usas solo `docker-compose.yml` (descarga directa desde GitHub)
+
+Como `docker-compose.yml` apunta directamente a `https://github.com/vpolooro/Ingeodron_V5.50.git#main`, basta con actualizar el propio `docker-compose.yml` (por si cambió configuración) y recompilar sin caché:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/vpolooro/Ingeodron_V5.50/main/docker-compose.yml
+docker compose build --pull --no-cache
+docker compose up -d --force-recreate --remove-orphans
+docker image prune -f
+```
+
+> **Importante:** Usa siempre `--no-cache` al actualizar para obligar a Docker a descargar los últimos commits de GitHub en lugar de reutilizar capas cacheadas.
+
+### Método 3: Si clonaste el repositorio con `git clone`
+
+```bash
+cd Ingeodron_V5.50
+git pull origin main
+docker compose build --pull --no-cache
+docker compose up -d --force-recreate --remove-orphans
+docker image prune -f
+```
+
+### Método 4: Si usas Portainer o Dockge
+
+- **Portainer (Stacks):** Entra en el Stack -> pulsa **Pull and redeploy** (o **Update the stack** activando **Re-pull image and redeploy**).
+- **Dockge:** Pulsa **Update** / **Rebuild** sobre el stack para descargar el último código desde GitHub y recrear el contenedor.
+
+### Comprobar que la actualización se aplicó correctamente
+
+```bash
+curl -s http://localhost:3000/api/health
+```
+
+Debe devolver `"ok":true` con la nueva versión (por ejemplo `"version":"6.30"`).
+
+---
+
+## 5. Comandos Útiles de Administración
 
 | Acción | Comando |
 | :--- | :--- |
-| Compilar y arrancar | `docker compose up -d --build` |
 | Ver estado y healthcheck | `docker compose ps` |
 | Ver logs en tiempo real | `docker compose logs -f ingeodron-portal` |
+| Comprobar salud y versión de la API | `curl http://localhost:3000/api/health` |
 | Reiniciar contenedor | `docker compose restart` |
-| Detener y limpiar contenedores previos | `docker compose down --remove-orphans` |
-| Recompilar actualizando imagen base Node 22 | `docker compose build --pull --no-cache && docker compose up -d --force-recreate` |
+| Detener servicios | `docker compose down --remove-orphans` |
+| Limpiar imágenes antiguas sin uso | `docker image prune -f` |

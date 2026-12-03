@@ -33,8 +33,3 @@ export function normalizeFlightWebUrl(raw?: string | null): string | undefined {
     return undefined;
   }
 }
-
-export function isValidFlightWebUrlInput(raw?: string | null): boolean {
-  if (!raw || !raw.trim()) return true;
-  return Boolean(normalizeFlightWebUrl(raw));
-}

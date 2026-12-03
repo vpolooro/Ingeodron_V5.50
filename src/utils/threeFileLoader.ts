@@ -2091,11 +2091,3 @@ export async function loadOrthophotoDataFromUrl(
     img.src = url;
   });
 }
-
-export async function loadOrthophotoCanvasFromUrl(
-  url: string,
-  fileName: string
-): Promise<HTMLCanvasElement> {
-  const result = await loadOrthophotoDataFromUrl(url, fileName);
-  return result.canvas;
-}

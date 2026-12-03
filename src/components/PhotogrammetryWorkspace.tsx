@@ -752,44 +752,46 @@ export const PhotogrammetryWorkspace: React.FC<PhotogrammetryWorkspaceProps> = (
             </div>
           </div>
 
-          <div className="inline-flex bg-[#0b0f17] border border-gray-800 rounded-xl p-1 self-start sm:self-auto">
+          <div className="grid grid-cols-2 sm:inline-flex bg-[#0b0f17] border border-gray-800 rounded-xl p-1 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => setViewerMode('3d')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${viewerMode === '3d'
+              className={`min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${viewerMode === '3d'
                 ? 'bg-blue-600 text-white shadow'
                 : 'text-gray-400 hover:text-white'
                 }`}
             >
-              <Box className="w-3.5 h-3.5" />
-              <span>Visor Fotogramétrico 3D</span>
+              <Box className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">Visor 3D</span>
+              <span className="hidden sm:inline">Visor Fotogramétrico 3D</span>
             </button>
             <button
               type="button"
               onClick={() => setViewerMode('2d')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer ${viewerMode === '2d'
+              className={`min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${viewerMode === '2d'
                 ? 'bg-cyan-600 text-white shadow'
                 : 'text-gray-400 hover:text-white'
                 }`}
             >
-              <MapIcon className="w-3.5 h-3.5" />
-              <span>Planos 2D &amp; Ortofoto</span>
+              <MapIcon className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">Planos 2D</span>
+              <span className="hidden sm:inline">Planos 2D &amp; Ortofoto</span>
             </button>
           </div>
         </div>
 
         {/* Source Selector & Upload Bar (Admin only) */}
         {isAdmin && (
-          <div className="pt-3 border-t border-gray-800 flex flex-wrap items-center justify-between gap-2.5 text-xs">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <label className="inline-flex items-center gap-1.5 text-gray-300">
+          <div className="pt-3 border-t border-gray-800 flex flex-col lg:flex-row lg:flex-wrap lg:items-center justify-between gap-2.5 text-xs">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 w-full lg:w-auto">
+              <label className="flex sm:inline-flex items-center gap-1.5 text-gray-300 w-full sm:w-auto">
                 <Box className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                <span className="font-semibold">Modelo 3D:</span>
+                <span className="font-semibold shrink-0">Modelo 3D:</span>
                 <select
                   value={selected3DKey}
                   onChange={(e) => setSelected3DKey(e.target.value)}
                   disabled={compatible3DDeliverables.length === 0 && !local3DPreview}
-                  className="bg-[#0b0f17] border border-gray-700 rounded-lg px-2.5 py-1 text-xs text-white cursor-pointer max-w-[260px] disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="flex-1 sm:flex-none bg-[#0b0f17] border border-gray-700 rounded-lg px-2.5 py-1.5 sm:py-1 text-xs text-white cursor-pointer w-full sm:w-auto sm:max-w-[260px] disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   {compatible3DDeliverables.length === 0 && !local3DPreview ? (
                     <option value="">Sin modelo 3D subido</option>
@@ -808,14 +810,14 @@ export const PhotogrammetryWorkspace: React.FC<PhotogrammetryWorkspaceProps> = (
                 </select>
               </label>
 
-              <label className="inline-flex items-center gap-1.5 text-gray-300">
+              <label className="flex sm:inline-flex items-center gap-1.5 text-gray-300 w-full sm:w-auto">
                 <ImageIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span className="font-semibold">Ortofoto:</span>
+                <span className="font-semibold shrink-0">Ortofoto:</span>
                 <select
                   value={selectedOrthoKey}
                   onChange={(e) => setSelectedOrthoKey(e.target.value)}
                   disabled={compatibleOrthoDeliverables.length === 0 && !localOrthoFile}
-                  className="bg-[#0b0f17] border border-gray-700 rounded-lg px-2.5 py-1 text-xs text-white cursor-pointer max-w-[240px] disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="flex-1 sm:flex-none bg-[#0b0f17] border border-gray-700 rounded-lg px-2.5 py-1.5 sm:py-1 text-xs text-white cursor-pointer w-full sm:w-auto sm:max-w-[240px] disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   {compatibleOrthoDeliverables.length === 0 && !localOrthoFile ? (
                     <option value="">Sin ortofoto subida</option>
@@ -834,14 +836,14 @@ export const PhotogrammetryWorkspace: React.FC<PhotogrammetryWorkspaceProps> = (
                 </select>
               </label>
 
-              <label className="inline-flex items-center gap-1.5 text-gray-300">
+              <label className="flex sm:inline-flex items-center gap-1.5 text-gray-300 w-full sm:w-auto">
                 <Waves className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                <span className="font-semibold">Curvado DXF:</span>
+                <span className="font-semibold shrink-0">Curvado DXF:</span>
                 <select
                   value={selectedContourDxfKey}
                   onChange={(e) => setSelectedContourDxfKey(e.target.value)}
                   disabled={compatibleContourDxfDeliverables.length === 0 && !localContourDxfFile}
-                  className="bg-[#0b0f17] border border-gray-700 rounded-lg px-2.5 py-1 text-xs text-white cursor-pointer max-w-[220px] disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="flex-1 sm:flex-none bg-[#0b0f17] border border-gray-700 rounded-lg px-2.5 py-1.5 sm:py-1 text-xs text-white cursor-pointer w-full sm:w-auto sm:max-w-[220px] disabled:opacity-60 disabled:cursor-not-allowed"
                   title="Un único DXF de curvado se proyecta automáticamente en el visor 3D y 2D"
                 >
                   {compatibleContourDxfDeliverables.length === 0 && !localContourDxfFile ? (
@@ -863,7 +865,7 @@ export const PhotogrammetryWorkspace: React.FC<PhotogrammetryWorkspaceProps> = (
                   <button
                     type="button"
                     onClick={() => setShowDxfContours((v) => !v)}
-                    className={`px-2 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 border transition cursor-pointer ${
+                    className={`px-2 py-1.5 sm:py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 border transition cursor-pointer shrink-0 ${
                       showDxfContours
                         ? 'bg-amber-500/20 text-amber-200 border-amber-500/45'
                         : 'bg-[#0b0f17] text-gray-400 border-gray-700 hover:text-white'
@@ -973,7 +975,7 @@ export const PhotogrammetryWorkspace: React.FC<PhotogrammetryWorkspaceProps> = (
           <AppErrorBoundary compact title="Error en el Visor 3D">
             <Suspense
               fallback={
-                <div className="glass-panel border border-gray-800 rounded-2xl flex-1 min-h-[480px] flex items-center justify-center p-6 bg-[#090d16]">
+                <div className="glass-panel border border-gray-800 rounded-2xl flex-1 min-h-[360px] sm:min-h-[480px] flex items-center justify-center p-6 bg-[#090d16]">
                   <div className="text-center space-y-2.5">
                     <Loader2 className="w-8 h-8 text-cyan-400 animate-spin mx-auto" />
                     <p className="text-xs font-semibold text-gray-300">Cargando motor 3D WebGL...</p>
@@ -1020,7 +1022,7 @@ export const PhotogrammetryWorkspace: React.FC<PhotogrammetryWorkspaceProps> = (
             </Suspense>
           </AppErrorBoundary>
         ) : (
-          <div className="glass-panel border border-gray-800 rounded-2xl flex-1 min-h-[540px] flex items-center justify-center p-6 bg-[#090d16]">
+          <div className="glass-panel border border-gray-800 rounded-2xl flex-1 min-h-[380px] sm:min-h-[540px] flex items-center justify-center p-4 sm:p-6 bg-[#090d16]">
             <div className="max-w-md w-full text-center space-y-4 bg-[#0f1623] border border-gray-800 rounded-2xl p-6 sm:p-8 shadow-xl">
               <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-300 flex items-center justify-center">
                 <Box className="w-7 h-7" />
@@ -1051,7 +1053,7 @@ export const PhotogrammetryWorkspace: React.FC<PhotogrammetryWorkspaceProps> = (
           </div>
         )
       ) : !hasAnyOrthoSource ? (
-        <div className="glass-panel border border-gray-800 rounded-2xl flex-1 min-h-[540px] flex items-center justify-center p-6 bg-[#090d16]">
+        <div className="glass-panel border border-gray-800 rounded-2xl flex-1 min-h-[380px] sm:min-h-[540px] flex items-center justify-center p-4 sm:p-6 bg-[#090d16]">
           <div className="max-w-md w-full text-center space-y-4 bg-[#0f1623] border border-gray-800 rounded-2xl p-6 sm:p-8 shadow-xl">
             <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-300 flex items-center justify-center">
               <ImageIcon className="w-7 h-7" />
@@ -1091,7 +1093,7 @@ export const PhotogrammetryWorkspace: React.FC<PhotogrammetryWorkspaceProps> = (
           </div>
         </div>
       ) : activeOrthoTarget && orthoLoading ? (
-        <div className="glass-panel border border-gray-800 rounded-2xl flex-1 min-h-[540px] flex items-center justify-center p-6 bg-[#090d16]">
+        <div className="glass-panel border border-gray-800 rounded-2xl flex-1 min-h-[380px] sm:min-h-[540px] flex items-center justify-center p-4 sm:p-6 bg-[#090d16]">
           <div className="text-center space-y-3 p-6 rounded-2xl border border-cyan-500/35 bg-[#0f1623] max-w-sm shadow-xl">
             <Loader2 className="w-8 h-8 text-cyan-400 animate-spin mx-auto" />
             <p className="text-sm font-bold text-cyan-300">Cargando ortofoto del cliente...</p>
@@ -1099,7 +1101,7 @@ export const PhotogrammetryWorkspace: React.FC<PhotogrammetryWorkspaceProps> = (
           </div>
         </div>
       ) : activeOrthoTarget && (orthoError || !loadedOrthophoto) ? (
-        <div className="glass-panel border border-gray-800 rounded-2xl flex-1 min-h-[540px] flex items-center justify-center p-6 bg-[#090d16]">
+        <div className="glass-panel border border-gray-800 rounded-2xl flex-1 min-h-[380px] sm:min-h-[540px] flex items-center justify-center p-4 sm:p-6 bg-[#090d16]">
           <div className="max-w-md w-full text-center space-y-4 bg-[#0f1623] border border-red-500/40 rounded-2xl p-6 shadow-xl">
             <div className="w-12 h-12 mx-auto rounded-xl bg-red-500/15 border border-red-500/30 text-red-300 flex items-center justify-center">
               <AlertCircle className="w-6 h-6" />
@@ -1121,7 +1123,7 @@ export const PhotogrammetryWorkspace: React.FC<PhotogrammetryWorkspaceProps> = (
           </div>
         </div>
       ) : !activeOrthoTarget && contourDxfLoading ? (
-        <div className="glass-panel border border-gray-800 rounded-2xl flex-1 min-h-[540px] flex items-center justify-center p-6 bg-[#090d16]">
+        <div className="glass-panel border border-gray-800 rounded-2xl flex-1 min-h-[380px] sm:min-h-[540px] flex items-center justify-center p-4 sm:p-6 bg-[#090d16]">
           <div className="text-center space-y-3 p-6 rounded-2xl border border-amber-500/35 bg-[#0f1623] max-w-sm shadow-xl">
             <Loader2 className="w-8 h-8 text-amber-400 animate-spin mx-auto" />
             <p className="text-sm font-bold text-amber-300">Cargando curvado DXF del cliente...</p>
@@ -1132,7 +1134,7 @@ export const PhotogrammetryWorkspace: React.FC<PhotogrammetryWorkspaceProps> = (
         <AppErrorBoundary compact title="Error en el Visor 2D">
           <Suspense
             fallback={
-              <div className="glass-panel border border-gray-800 rounded-2xl flex-1 min-h-[480px] flex items-center justify-center p-6 bg-[#090d16]">
+              <div className="glass-panel border border-gray-800 rounded-2xl flex-1 min-h-[360px] sm:min-h-[480px] flex items-center justify-center p-6 bg-[#090d16]">
                 <div className="text-center space-y-2.5">
                   <Loader2 className="w-8 h-8 text-cyan-400 animate-spin mx-auto" />
                   <p className="text-xs font-semibold text-gray-300">Cargando visor plano 2D...</p>

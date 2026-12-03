@@ -127,7 +127,7 @@ export const MultiZoneSelect: React.FC<MultiZoneSelectProps> = ({
 
       {open && (
         <div
-          className={`absolute top-full mt-2 z-50 w-80 max-w-[90vw] bg-[#0f1623] border border-gray-700 rounded-xl shadow-2xl p-2 text-[11px] space-y-2 ${
+          className={`absolute top-full mt-2 z-50 w-full sm:w-80 min-w-[260px] max-w-[calc(100vw-24px)] bg-[#0f1623] border border-gray-700 rounded-xl shadow-2xl p-2 text-[11px] space-y-2 ${
             align === 'right' ? 'left-0 sm:left-auto sm:right-0' : 'left-0'
           }`}
         >
@@ -137,7 +137,7 @@ export const MultiZoneSelect: React.FC<MultiZoneSelectProps> = ({
               onSelectAll();
               setOpen(false);
             }}
-            className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between transition cursor-pointer ${
+            className={`w-full text-left px-2.5 py-2.5 sm:py-1.5 rounded-lg flex items-center justify-between transition cursor-pointer ${
               isAllSelected
                 ? 'bg-blue-600/20 text-blue-300 font-semibold border border-blue-500/40'
                 : 'text-gray-300 hover:bg-gray-800/80 hover:text-white'
@@ -193,7 +193,7 @@ export const MultiZoneSelect: React.FC<MultiZoneSelectProps> = ({
                       <button
                         type="button"
                         onClick={() => onToggleZone(zone.id)}
-                        className="flex-1 min-w-0 text-left px-2 py-1.5 flex items-center gap-2 cursor-pointer"
+                        className="flex-1 min-w-0 text-left px-2 py-2.5 sm:py-1.5 flex items-center gap-2 cursor-pointer"
                       >
                         <span
                           className={`w-3.5 h-3.5 rounded flex items-center justify-center border shrink-0 ${
@@ -223,7 +223,7 @@ export const MultiZoneSelect: React.FC<MultiZoneSelectProps> = ({
                             onSelectSingle(zone.id);
                             setOpen(false);
                           }}
-                          className="mr-1.5 px-1.5 py-0.5 rounded text-[9px] font-semibold bg-gray-800 hover:bg-blue-600 text-gray-300 hover:text-white border border-gray-700 hover:border-blue-500 opacity-0 group-hover:opacity-100 focus:opacity-100 transition cursor-pointer shrink-0"
+                          className="mr-1.5 px-2 py-1 sm:px-1.5 sm:py-0.5 rounded text-[10px] sm:text-[9px] font-semibold bg-gray-800 hover:bg-blue-600 text-gray-300 hover:text-white border border-gray-700 hover:border-blue-500 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition cursor-pointer shrink-0"
                           title={`Seleccionar únicamente la zona ${zone.name}`}
                         >
                           Solo
@@ -245,7 +245,7 @@ export const MultiZoneSelect: React.FC<MultiZoneSelectProps> = ({
                 setQuery('');
                 setOpen(false);
               }}
-              className="px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed text-gray-200 text-[10px] font-semibold inline-flex items-center gap-1 transition cursor-pointer"
+              className="px-3 py-1.5 sm:px-2 sm:py-1 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed text-gray-200 text-[11px] sm:text-[10px] font-semibold inline-flex items-center gap-1 transition cursor-pointer"
             >
               <RotateCcw className="w-3 h-3" />
               Todas
@@ -253,7 +253,7 @@ export const MultiZoneSelect: React.FC<MultiZoneSelectProps> = ({
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white text-[10px] font-semibold transition cursor-pointer"
+              className="px-3.5 py-1.5 sm:px-2.5 sm:py-1 rounded bg-blue-600 hover:bg-blue-500 text-white text-[11px] sm:text-[10px] font-semibold transition cursor-pointer"
             >
               Aplicar
             </button>

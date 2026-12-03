@@ -5,7 +5,6 @@ import { estimateStockpileAreaM2 } from '../utils/localDataStore.ts';
 import { formatDateEu } from '../utils/dateUtils.ts';
 import { formatEsInt, formatEsNumber } from '../utils/numberFormat.ts';
 import {
-  formatSurveyZoneCodesLabel,
   formatSurveyZonesLabel,
   getSurveyZones,
 } from '../utils/surveyZones.ts';
@@ -87,12 +86,6 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
   const hasFlightSelection = surveys.length > 0 || Boolean(activeFlight) || Boolean(isAllFlights);
-
-  const zoneById = useMemo(() => {
-    const map = new Map<number, Zone>();
-    zones.forEach((z) => map.set(z.id, z));
-    return map;
-  }, [zones]);
 
   const surveyById = useMemo(() => {
     const map = new Map<number, Survey>();
@@ -233,8 +226,8 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
           <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-gray-400">
             {representedSurveys.length > 1 ? (
               <>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono font-semibold">
-                  <Plane className="w-3 h-3" /> {flightCountBadge} vuelos ({representedSurveys.map((s) => s.flightCode).slice(0, 3).join(', ')}{representedSurveys.length > 3 ? '…' : ''})
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">
+                  <Plane className="w-3 h-3 shrink-0" /> {flightCountBadge} vuelos ({representedSurveys.map((s) => s.notes?.trim() || s.flightCode).slice(0, 3).join(', ')}{representedSurveys.length > 3 ? '…' : ''})
                 </span>
                 {representedZones.length === 1 && activeZone ? (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#0b0f17] border border-gray-800 text-cyan-300">
@@ -249,14 +242,14 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
                     <Layers className="w-3 h-3" /> {quarryLabel}
                   </span>
                 ) : null}
-                <span>
+                <span className="hidden md:inline">
                   • {chartItems.length} acopio{chartItems.length === 1 ? '' : 's'} • {metricTitle}
                 </span>
               </>
             ) : singleFlight ? (
               <>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono font-semibold">
-                  <Plane className="w-3 h-3" /> {singleFlight.flightCode} ({formatDateEu(singleFlight.surveyDate)})
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">
+                  <Plane className="w-3 h-3 shrink-0" /> {singleFlight.notes?.trim() || singleFlight.flightCode} ({formatDateEu(singleFlight.surveyDate)})
                 </span>
                 {(representedZones.length > 0 || activeZone) && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#0b0f17] border border-gray-800 text-cyan-300">
@@ -266,7 +259,7 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
                       : activeZone?.name || representedZones[0]?.name}
                   </span>
                 )}
-                <span>
+                <span className="hidden md:inline">
                   • {chartItems.length} acopio{chartItems.length === 1 ? '' : 's'} • {metricTitle}
                 </span>
               </>
@@ -277,11 +270,11 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
         </div>
 
         {/* Metric Switcher */}
-        <div className="grid grid-cols-3 sm:inline-flex items-center bg-[#0b0f17] p-1 rounded-lg border border-gray-800 text-[11px] sm:text-xs w-full sm:w-auto">
+        <div className="grid grid-cols-2 md:inline-flex items-center bg-[#0b0f17] p-0.5 rounded-lg border border-gray-800 text-[11px] w-full md:w-auto">
           <button
             type="button"
             onClick={() => setMetric('volume')}
-            className={`px-2 sm:px-2.5 py-1.5 sm:py-1 rounded-md font-semibold transition cursor-pointer text-center ${
+            className={`px-2 sm:px-2.5 py-1 rounded-md font-semibold leading-tight transition cursor-pointer text-center ${
               metric === 'volume'
                 ? 'bg-blue-600 text-white shadow-sm'
                 : 'text-gray-400 hover:text-white'
@@ -293,7 +286,7 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
           <button
             type="button"
             onClick={() => setMetric('tonnage')}
-            className={`px-2 sm:px-2.5 py-1.5 sm:py-1 rounded-md font-semibold transition cursor-pointer text-center ${
+            className={`px-2 sm:px-2.5 py-1 rounded-md font-semibold leading-tight transition cursor-pointer text-center ${
               metric === 'tonnage'
                 ? 'bg-cyan-600 text-white shadow-sm'
                 : 'text-gray-400 hover:text-white'
@@ -305,7 +298,7 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
           <button
             type="button"
             onClick={() => setMetric('area')}
-            className={`px-2 sm:px-2.5 py-1.5 sm:py-1 rounded-md font-semibold transition cursor-pointer text-center ${
+            className={`hidden md:inline-block px-2 sm:px-2.5 py-1 rounded-md font-semibold leading-tight transition cursor-pointer text-center ${
               metric === 'area'
                 ? 'bg-purple-600 text-white shadow-sm'
                 : 'text-gray-400 hover:text-white'
@@ -401,7 +394,7 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
                     </>
                   ) : (
                     <span className="text-gray-500">
-                      Pasa el cursor sobre cualquier barra para ver el detalle completo del acopio.
+                      Toca o pasa el cursor sobre cualquier barra para ver el detalle completo del acopio.
                     </span>
                   )}
                 </div>
@@ -424,7 +417,14 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
               </span>
             </div>
 
-            <div className="overflow-x-auto -mx-1 px-1">
+            {chartItems.length > 3 && (
+              <div className="md:hidden text-[10px] text-gray-400 mb-1.5 flex items-center justify-between px-1">
+                <span>Desliza horizontalmente para ver todas las barras →</span>
+                <span className="font-mono text-gray-500">{chartItems.length} acopios</span>
+              </div>
+            )}
+
+            <div className="overflow-x-auto touch-scroll-x -mx-1 px-1">
               <svg
                 viewBox={`0 0 ${svgW} ${svgH}`}
                 className={`w-full h-auto max-h-[330px] select-none ${
@@ -669,6 +669,7 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
                           fontSize="9.5"
                           fontWeight="600"
                           fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                          className="hidden md:block"
                         >
                           {truncateLabel(itemSurvey.flightCode, chartItems.length > 5 ? 12 : 18)}
                         </text>
@@ -771,6 +772,7 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
                         fontSize="9.5"
                         fontWeight="600"
                         fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                        className="hidden md:block"
                       >
                         {truncateLabel(itemSurvey.flightCode, chartItems.length > 5 ? 12 : 18)}
                       </text>
@@ -785,16 +787,13 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
           {/* Per-Stockpile Color Legend */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
             {chartItems.map((item, idx) => {
-              const sharePct = totalValue > 0 ? Math.round((item.value / totalValue) * 1000) / 10 : 0;
               const isHovered = hoveredIdx === idx;
-              const itemSurvey = surveyById.get(item.st.surveyId);
-              const itemZoneCodes = itemSurvey ? formatSurveyZoneCodesLabel(itemSurvey, zones) : '';
               return (
                 <div
                   key={`legend-${item.st.id}`}
                   onMouseEnter={() => setHoveredIdx(idx)}
                   onMouseLeave={() => setHoveredIdx(null)}
-                  className={`flex items-center justify-between gap-2.5 p-2.5 rounded-lg border transition cursor-default ${
+                  className={`flex items-center gap-2.5 p-2.5 rounded-lg border transition cursor-default ${
                     isHovered
                       ? 'bg-gray-800/80 border-gray-600'
                       : 'bg-[#0b0f17]/70 border-gray-800/90 hover:border-gray-700'
@@ -817,35 +816,7 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
                       <div className="text-xs font-semibold text-white truncate" title={item.st.name}>
                         {item.st.name}
                       </div>
-                      <div className="text-[10px] font-mono text-gray-400 truncate">
-                        {item.st.code}
-                        {itemSurvey ? ` • ${itemSurvey.flightCode}` : ''}
-                        {itemZoneCodes ? ` • ${itemZoneCodes}` : ''}
-                        {' • '}
-                        {item.st.material}
-                      </div>
                     </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    {metric === 'volume' ? (
-                      <>
-                        <div className="text-[11px] font-mono font-bold text-emerald-300">
-                          Rell: {formatEsNumber(item.fillM3)} m³
-                        </div>
-                        <div className="text-[10px] font-mono font-semibold text-rose-300">
-                          Desm: {formatEsNumber(item.cutM3)} m³
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="text-xs font-mono font-bold text-white">
-                          {formatMetricVal(item.value)}
-                        </div>
-                        <div className="text-[10px] font-mono text-gray-400">
-                          {formatEsNumber(sharePct, 1)}%
-                        </div>
-                      </>
-                    )}
                   </div>
                 </div>
               );

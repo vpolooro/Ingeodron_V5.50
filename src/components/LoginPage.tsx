@@ -20,16 +20,26 @@ import { localDataStore } from '../utils/localDataStore.ts';
 
 interface LoginPageProps {
   onLoginSuccess: (user: AppUser) => void;
+  initialErrorMessage?: string;
 }
 
-export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
+export const LoginPage: React.FC<LoginPageProps> = ({
+  onLoginSuccess,
+  initialErrorMessage = '',
+}) => {
   const [username, setUsername] = useState<string>('');
   const [password, setPassword] = useState<string>('');
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [rememberSession, setRememberSession] = useState<boolean>(true);
   const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [errorMessage, setErrorMessage] = useState<string>('');
+  const [errorMessage, setErrorMessage] = useState<string>(initialErrorMessage);
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (initialErrorMessage) {
+      setErrorMessage(initialErrorMessage);
+    }
+  }, [initialErrorMessage]);
 
   interface ServerDirectoryAccount {
     id: string;
@@ -272,7 +282,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
                 <ShieldCheck className="w-4 h-4 text-blue-400 shrink-0" />
                 Acceso privado segmentado por explotación y cliente
               </span>
-              <span className="code-font text-[11px] text-gray-400">Ver: 6.20</span>
+              <span className="code-font text-[11px] text-gray-400">Ver: 6.30</span>
             </div>
           </div>
 
@@ -460,7 +470,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
                 <ShieldCheck className="w-3.5 h-3.5 text-blue-400 shrink-0" />
                 Acceso privado segmentado por explotación y cliente
               </span>
-              <span className="code-font text-[11px] text-gray-400">Ver: 6.20</span>
+              <span className="code-font text-[11px] text-gray-400">Ver: 6.30</span>
             </div>
           </div>
         </div>

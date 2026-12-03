@@ -5,7 +5,6 @@ import { formatEsNumber } from './numberFormat.ts';
 import {
   formatSurveyZonesLabel,
   getStockpileZones,
-  getSurveyZones,
   surveyHasZone,
 } from './surveyZones.ts';
 

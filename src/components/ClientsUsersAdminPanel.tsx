@@ -31,6 +31,10 @@ import {
   Copy,
   Globe,
   AlertCircle,
+  Link2,
+  Check,
+  Ban,
+  RefreshCw,
 } from 'lucide-react';
 import { AppUser, Client, Quarry, Zone, Survey, Stockpile, FlightZonePhoto } from '../types.ts';
 import { localDataStore } from '../utils/localDataStore.ts';
@@ -217,6 +221,17 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
     clientId: clients[0]?.id || 1,
     active: true,
   });
+
+  // Direct Access Link Modal state (Client users only)
+  const [directLinkUserId, setDirectLinkUserId] = useState<number | null>(null);
+  const [directLinkValidityPreset, setDirectLinkValidityPreset] = useState<
+    '1' | '7' | '30' | '90' | '365' | 'unlimited' | 'custom'
+  >('30');
+  const [directLinkCustomDays, setDirectLinkCustomDays] = useState<string>('15');
+  const [directLinkGeneratedUrl, setDirectLinkGeneratedUrl] = useState<string>('');
+  const [directLinkCopied, setDirectLinkCopied] = useState<boolean>(false);
+  const [isDirectLinkBusy, setIsDirectLinkBusy] = useState<boolean>(false);
+  const [directLinkError, setDirectLinkError] = useState<string>('');
 
   // Quarry Modal state (Create or Edit)
   const [showQuarryModal, setShowQuarryModal] = useState<boolean>(false);
@@ -499,6 +514,12 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
           : (u.clientId ? clients.find((c) => c.id === u.clientId)?.name : '') || 'Sin asignar';
       case 'active':
         return u.active !== false ? 1 : 0;
+      case 'directLink': {
+        if (u.role !== 'client') return -1;
+        if (!u.directLinkTokenId) return 0;
+        if (!u.directLinkExpiresAt) return 3;
+        return Date.parse(u.directLinkExpiresAt) > Date.now() ? 2 : 1;
+      }
       default:
         return '';
     }
@@ -1097,6 +1118,146 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
         await onRefreshData();
       },
     });
+  };
+
+  // --- DIRECT ACCESS LINK HELPERS & HANDLERS ---
+  const getDirectLinkStatus = (u: AppUser) => {
+    if (u.role !== 'client') {
+      return { state: 'admin' as const, shortLabel: 'Solo contraseña', detailLabel: 'Las cuentas Admin siempre requieren contraseña.' };
+    }
+    if (!u.directLinkTokenId) {
+      return { state: 'none' as const, shortLabel: 'Sin enlace', detailLabel: 'No hay ningún enlace directo activo para este usuario.' };
+    }
+    if (u.directLinkExpiresAt === null || u.directLinkExpiresAt === undefined) {
+      return { state: 'unlimited' as const, shortLabel: 'Sin caducidad', detailLabel: 'Enlace activo sin fecha de caducidad.' };
+    }
+    const expDate = new Date(u.directLinkExpiresAt);
+    const expMs = expDate.getTime();
+    const formattedDate = Number.isFinite(expMs)
+      ? expDate.toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric' })
+      : u.directLinkExpiresAt;
+    const formattedDateTime = Number.isFinite(expMs)
+      ? expDate.toLocaleString('es-ES', {
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : u.directLinkExpiresAt;
+
+    if (!Number.isFinite(expMs) || expMs <= Date.now()) {
+      return {
+        state: 'expired' as const,
+        shortLabel: 'Caducado',
+        detailLabel: `Enlace caducado el ${formattedDateTime}.`,
+      };
+    }
+    return {
+      state: 'active' as const,
+      shortLabel: `Hasta ${formattedDate}`,
+      detailLabel: `Enlace activo válido hasta el ${formattedDateTime}.`,
+    };
+  };
+
+  const openDirectLinkModal = (u: AppUser) => {
+    setDirectLinkUserId(u.id);
+    setDirectLinkValidityPreset('30');
+    setDirectLinkCustomDays('15');
+    setDirectLinkGeneratedUrl('');
+    setDirectLinkCopied(false);
+    setDirectLinkError('');
+  };
+
+  const copyDirectLinkUrl = async (url: string): Promise<boolean> => {
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+        setDirectLinkCopied(true);
+        window.setTimeout(() => setDirectLinkCopied(false), 2500);
+        return true;
+      }
+    } catch {
+      // Clipboard blocked in non-HTTPS or iframe context; fallback shown in input box
+    }
+    return false;
+  };
+
+  const handleGenerateDirectLink = async (targetUser: AppUser) => {
+    setDirectLinkError('');
+    let validityDays: number | null = 30;
+    if (directLinkValidityPreset === 'unlimited') {
+      validityDays = null;
+    } else if (directLinkValidityPreset === 'custom') {
+      const parsed = parseInt(directLinkCustomDays, 10);
+      if (!Number.isFinite(parsed) || parsed < 1 || parsed > 3650) {
+        setDirectLinkError('Introduce un número válido entre 1 y 3650 días.');
+        return;
+      }
+      validityDays = parsed;
+    } else {
+      validityDays = parseInt(directLinkValidityPreset, 10);
+    }
+
+    setIsDirectLinkBusy(true);
+    try {
+      const resp = await fetch(`/api/auth/users/${targetUser.id}/direct-link`, {
+        method: 'POST',
+        headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ validityDays }),
+      });
+      const payload = await resp.json().catch(() => null);
+      if (!resp.ok || !payload?.ok || !payload?.token) {
+        setDirectLinkError(payload?.error || 'No se pudo generar el enlace directo en el servidor.');
+        return;
+      }
+
+      const fullUrl = `${window.location.origin}/?acceso=${payload.token}`;
+      setDirectLinkGeneratedUrl(fullUrl);
+      const copied = await copyDirectLinkUrl(fullUrl);
+      await onRefreshData();
+
+      const validityText =
+        payload.expiresAt === null
+          ? 'sin caducidad'
+          : `válido hasta ${new Date(payload.expiresAt).toLocaleDateString('es-ES')}`;
+      onNotify(
+        copied ? 'Enlace Copiado al Portapapeles' : 'Enlace Directo Generado',
+        `Acceso directo para ${targetUser.displayName || targetUser.username} (${validityText}).`
+      );
+    } catch {
+      setDirectLinkError('Error de conexión con el servidor al generar el enlace.');
+    } finally {
+      setIsDirectLinkBusy(false);
+    }
+  };
+
+  const handleRevokeDirectLink = async (targetUser: AppUser) => {
+    setDirectLinkError('');
+    setIsDirectLinkBusy(true);
+    try {
+      const resp = await fetch(`/api/auth/users/${targetUser.id}/direct-link`, {
+        method: 'DELETE',
+        headers: getAdminAuthHeaders(),
+      });
+      const payload = await resp.json().catch(() => null);
+      if (!resp.ok || !payload?.ok) {
+        setDirectLinkError(payload?.error || 'No se pudo revocar el enlace.');
+        return;
+      }
+
+      setDirectLinkGeneratedUrl('');
+      setDirectLinkCopied(false);
+      await onRefreshData();
+      onNotify(
+        'Enlace Revocado',
+        `El enlace de acceso directo de ${targetUser.displayName || targetUser.username} ha quedado anulado.`
+      );
+    } catch {
+      setDirectLinkError('Error de conexión con el servidor al revocar el enlace.');
+    } finally {
+      setIsDirectLinkBusy(false);
+    }
   };
 
   // --- QUARRY HANDLERS ---
@@ -2394,13 +2555,14 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                   <SortableTh label="Rol" sortKey="role" sortState={tableSorts.users} onSort={(k) => handleTableSort('users', k)} className="px-2 py-2.5 md:p-2.5 lg:p-3" />
                   <SortableTh label="Empresa Asignada" sortKey="company" sortState={tableSorts.users} onSort={(k) => handleTableSort('users', k)} className="hidden md:table-cell p-2.5 lg:p-3" />
                   <SortableTh label="Estado" sortKey="active" sortState={tableSorts.users} onSort={(k) => handleTableSort('users', k)} align="center" className="hidden sm:table-cell px-2 py-2.5 md:p-2.5 lg:p-3" />
+                  <SortableTh label="Enlace Directo" sortKey="directLink" sortState={tableSorts.users} onSort={(k) => handleTableSort('users', k)} align="center" className="hidden lg:table-cell px-2 py-2.5 md:p-2.5 lg:p-3" />
                   <th className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">Acciones</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-800/60">
                 {sortedUsers.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="p-8 text-center text-gray-400">
+                    <td colSpan={8} className="p-8 text-center text-gray-400">
                       No hay usuarios que coincidan con la búsqueda.
                     </td>
                   </tr>
@@ -2408,6 +2570,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                   sortedUsers.map((u) => {
                     const linkedClient = u.clientId ? clients.find((c) => c.id === u.clientId) : null;
                     const isActive = u.active !== false;
+                    const linkStatus = getDirectLinkStatus(u);
                     return (
                       <tr key={u.id} className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition">
                         <td className="px-2 py-2.5 md:p-2.5 lg:p-3 max-w-[175px] sm:max-w-none">
@@ -2417,6 +2580,20 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                           </div>
                           {u.email && (
                             <div className="md:hidden text-[10px] font-mono text-cyan-300 truncate mt-0.5">{u.email}</div>
+                          )}
+                          {u.role === 'client' && linkStatus.state !== 'none' && (
+                            <div className="lg:hidden mt-1">
+                              <span
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                                  linkStatus.state === 'expired'
+                                    ? 'bg-red-500/15 text-red-300 border-red-500/30'
+                                    : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+                                }`}
+                              >
+                                <Link2 className="w-2.5 h-2.5" />
+                                {linkStatus.shortLabel}
+                              </span>
+                            </div>
                           )}
                         </td>
                         <td className="hidden md:table-cell p-2.5 lg:p-3 font-mono text-cyan-300">
@@ -2464,8 +2641,41 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                             {isActive ? 'Activo' : 'Suspendido'}
                           </span>
                         </td>
+                        <td className="hidden lg:table-cell px-2 py-2.5 md:p-2.5 lg:p-3 text-center">
+                          {linkStatus.state === 'admin' ? (
+                            <span className="text-xs text-gray-500">—</span>
+                          ) : linkStatus.state === 'none' ? (
+                            <span className="px-2 py-0.5 rounded text-xs font-medium bg-gray-800/80 text-gray-400 border border-gray-700/70">
+                              Sin enlace
+                            </span>
+                          ) : linkStatus.state === 'expired' ? (
+                            <span
+                              title={linkStatus.detailLabel}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold bg-red-500/15 text-red-300 border border-red-500/30"
+                            >
+                              <Clock className="w-3 h-3" /> {linkStatus.shortLabel}
+                            </span>
+                          ) : (
+                            <span
+                              title={linkStatus.detailLabel}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30"
+                            >
+                              <Link2 className="w-3 h-3" /> {linkStatus.shortLabel}
+                            </span>
+                          )}
+                        </td>
                         <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">
                           <div className="inline-flex items-center gap-1 md:gap-1.5">
+                            {u.role === 'client' && (
+                              <button
+                                type="button"
+                                onClick={() => openDirectLinkModal(u)}
+                                className="p-1.5 sm:px-2.5 sm:py-1 bg-cyan-600/15 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/35 rounded text-[13px] font-medium inline-flex items-center gap-1 transition cursor-pointer"
+                                title="Generar o gestionar enlace de acceso directo sin contraseña"
+                              >
+                                <Link2 className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Enlace</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => openEditUser(u)}
@@ -4065,6 +4275,25 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                 Cuenta habilitada para iniciar sesión
               </label>
 
+              {userForm.id !== 'new' && userForm.role === 'client' && (
+                <div className="pt-2 border-t border-gray-800/80 flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-gray-400">
+                    ¿Acceso directo por URL sin contraseña?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const edited = users.find((item) => item.id.toString() === userForm.id);
+                      setShowUserModal(false);
+                      if (edited) openDirectLinkModal(edited);
+                    }}
+                    className="px-2.5 py-1.5 bg-cyan-600/15 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/35 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    <Link2 className="w-3.5 h-3.5" /> Gestionar Enlace
+                  </button>
+                </div>
+              )}
+
               <div className="pt-3 flex justify-end gap-2">
                 <button
                   type="button"
@@ -4084,6 +4313,198 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
           </div>
         </div>
       )}
+
+      {/* MODAL DIRECT ACCESS LINK (CLIENT USERS ONLY) */}
+      {(() => {
+        const directLinkUser =
+          directLinkUserId !== null
+            ? users.find((u) => u.id === directLinkUserId) || null
+            : null;
+        if (!directLinkUser) return null;
+
+        const linkStatus = getDirectLinkStatus(directLinkUser);
+        const linkedClient = directLinkUser.clientId
+          ? clients.find((c) => c.id === directLinkUser.clientId)
+          : null;
+
+        return (
+          <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+            <div className="glass-panel w-full max-w-lg p-4 sm:p-6 rounded-2xl border border-gray-700 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-gray-800 pb-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-cyan-500/15 border border-cyan-500/35 flex items-center justify-center shrink-0">
+                    <Link2 className="w-4 h-4 text-cyan-400" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-bold text-white text-base truncate">
+                      Enlace de Acceso Directo
+                    </h3>
+                    <p className="text-[11px] text-gray-400 truncate">
+                      {directLinkUser.displayName || `@${directLinkUser.username}`}
+                      {linkedClient ? ` · ${linkedClient.name}` : ''}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDirectLinkUserId(null)}
+                  className="text-gray-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div
+                className={`p-3 rounded-xl border text-xs flex items-start gap-2.5 ${
+                  linkStatus.state === 'expired'
+                    ? 'bg-red-950/40 border-red-800/60 text-red-200'
+                    : linkStatus.state === 'active' || linkStatus.state === 'unlimited'
+                      ? 'bg-cyan-950/35 border-cyan-700/50 text-cyan-100'
+                      : 'bg-[#0b0f17] border-gray-800 text-gray-300'
+                }`}
+              >
+                <Clock className="w-4 h-4 shrink-0 mt-0.5 text-cyan-400" />
+                <div className="space-y-0.5">
+                  <div className="font-semibold">
+                    Estado actual: {linkStatus.shortLabel}
+                  </div>
+                  <div className="text-[11px] opacity-85">{linkStatus.detailLabel}</div>
+                </div>
+              </div>
+
+              {directLinkError && (
+                <div
+                  role="alert"
+                  className="p-2.5 bg-red-950/70 border border-red-800 text-red-200 rounded-lg text-xs flex items-center gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+                  <span>{directLinkError}</span>
+                </div>
+              )}
+
+              <div className="space-y-2.5 text-xs">
+                <label className="block text-gray-300 font-semibold">
+                  Periodo de validez del nuevo enlace:
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {[
+                    { value: '1' as const, label: '24 horas (1 día)' },
+                    { value: '7' as const, label: '7 días' },
+                    { value: '30' as const, label: '30 días' },
+                    { value: '90' as const, label: '90 días (3 meses)' },
+                    { value: '365' as const, label: '1 año (365 días)' },
+                    { value: 'unlimited' as const, label: 'Sin caducidad' },
+                    { value: 'custom' as const, label: 'Personalizado…' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setDirectLinkValidityPreset(opt.value)}
+                      className={`px-2.5 py-2 rounded-lg border text-left font-medium transition cursor-pointer ${
+                        directLinkValidityPreset === opt.value
+                          ? 'bg-cyan-600/25 border-cyan-400 text-cyan-200'
+                          : 'bg-[#0b0f17] border-gray-700/80 text-gray-300 hover:border-gray-500'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {directLinkValidityPreset === 'custom' && (
+                  <div className="flex items-center gap-2 pt-1">
+                    <label className="text-gray-300 shrink-0">Días de validez:</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={3650}
+                      value={directLinkCustomDays}
+                      onChange={(e) => setDirectLinkCustomDays(e.target.value)}
+                      className="w-28 bg-[#0b0f17] border border-gray-700 rounded-lg px-2.5 py-1.5 text-white font-mono"
+                    />
+                    <span className="text-[11px] text-gray-400">(máx. 3650 días)</span>
+                  </div>
+                )}
+
+                <p className="text-[11px] text-gray-400 leading-relaxed">
+                  Al generar un enlace nuevo se invalidará automáticamente cualquier enlace anterior emitido para este usuario. El cliente accederá directamente a sus explotaciones sin escribir usuario ni contraseña.
+                </p>
+              </div>
+
+              {directLinkGeneratedUrl && (
+                <div className="p-3 rounded-xl bg-emerald-950/30 border border-emerald-600/45 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-emerald-300">
+                      Enlace listo para compartir con el cliente:
+                    </span>
+                    {directLinkCopied && (
+                      <span className="text-emerald-300 font-semibold inline-flex items-center gap-1">
+                        <Check className="w-3.5 h-3.5" /> Copiado
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      readOnly
+                      value={directLinkGeneratedUrl}
+                      onFocus={(e) => e.currentTarget.select()}
+                      className="flex-1 bg-[#070a10] border border-gray-700 rounded-lg px-2.5 py-2 text-[11px] font-mono text-cyan-200 select-all"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => copyDirectLinkUrl(directLinkGeneratedUrl)}
+                      className="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                    >
+                      {directLinkCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      Copiar
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="pt-2 border-t border-gray-800 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  {Boolean(directLinkUser.directLinkTokenId) && (
+                    <button
+                      type="button"
+                      disabled={isDirectLinkBusy}
+                      onClick={() => handleRevokeDirectLink(directLinkUser)}
+                      className="px-3 py-2 bg-red-500/15 hover:bg-red-500/25 disabled:opacity-50 text-red-300 border border-red-500/35 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Ban className="w-3.5 h-3.5" /> Revocar Enlace
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 ml-auto">
+                  <button
+                    type="button"
+                    onClick={() => setDirectLinkUserId(null)}
+                    className="px-4 py-2 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg text-xs cursor-pointer"
+                  >
+                    Cerrar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isDirectLinkBusy}
+                    onClick={() => handleGenerateDirectLink(directLinkUser)}
+                    className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white font-bold rounded-lg shadow text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {directLinkUser.directLinkTokenId ? (
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    ) : (
+                      <Link2 className="w-3.5 h-3.5" />
+                    )}
+                    {directLinkUser.directLinkTokenId
+                      ? 'Regenerar y Copiar Enlace'
+                      : 'Generar y Copiar Enlace'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* MODAL CREATE / EDIT QUARRY */}
       {showQuarryModal && (

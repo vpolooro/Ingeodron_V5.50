@@ -8,6 +8,10 @@ export interface AppUser {
   role: 'admin' | 'client';
   clientId?: number;
   active?: boolean;
+  directLinkTokenId?: string;
+  directLinkActivatedAt?: string;
+  directLinkValidityDays?: number | null;
+  directLinkExpiresAt?: string | null;
   createdAt?: string;
 }
 

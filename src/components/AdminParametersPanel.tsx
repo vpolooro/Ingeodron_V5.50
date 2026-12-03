@@ -384,30 +384,36 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
   return (
     <section className="space-y-5">
       {/* Selector de subsección en Configuración */}
-      <div className="glass-panel p-2 rounded-2xl border border-gray-800 inline-flex flex-wrap gap-1.5">
+      <div className="glass-panel p-1.5 sm:p-2 rounded-2xl border border-gray-800 grid grid-cols-2 sm:inline-flex gap-1.5 w-full sm:w-auto">
         <button
           type="button"
           onClick={() => setActiveSubTab('materials')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition cursor-pointer ${
+          className={`min-h-[42px] sm:min-h-0 px-2.5 sm:px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 sm:gap-2 transition cursor-pointer ${
             activeSubTab === 'materials'
               ? 'bg-emerald-600 text-white shadow'
               : 'text-gray-400 hover:text-white hover:bg-gray-800/70'
           }`}
         >
-          <Sliders className="w-4 h-4" />
-          <span>Materiales y Densidades ({materials.length})</span>
+          <Sliders className="w-4 h-4 shrink-0" />
+          <span className="truncate">
+            <span className="sm:hidden">Materiales ({materials.length})</span>
+            <span className="hidden sm:inline">Materiales y Densidades ({materials.length})</span>
+          </span>
         </button>
         <button
           type="button"
           onClick={() => setActiveSubTab('dxf')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition cursor-pointer ${
+          className={`min-h-[42px] sm:min-h-0 px-2.5 sm:px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 sm:gap-2 transition cursor-pointer ${
             activeSubTab === 'dxf'
               ? 'bg-cyan-600 text-white shadow'
               : 'text-gray-400 hover:text-white hover:bg-gray-800/70'
           }`}
         >
-          <FileCode2 className="w-4 h-4" />
-          <span>Perímetros DXF 3D por Vuelo ({dxfOverlays.length})</span>
+          <FileCode2 className="w-4 h-4 shrink-0" />
+          <span className="truncate">
+            <span className="sm:hidden">DXF 3D ({dxfOverlays.length})</span>
+            <span className="hidden sm:inline">Perímetros DXF 3D por Vuelo ({dxfOverlays.length})</span>
+          </span>
         </button>
       </div>
 
@@ -519,7 +525,7 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
               <select
                 value={copySourceClientId}
                 onChange={(e) => setCopySourceClientId(parseInt(e.target.value, 10))}
-                className="bg-[#111827] border border-gray-700 rounded-lg px-2.5 py-1.5 text-xs text-gray-200 outline-none cursor-pointer max-w-[210px]"
+                className="flex-1 sm:flex-none bg-[#111827] border border-gray-700 rounded-lg px-2.5 py-2 sm:py-1.5 text-xs text-gray-200 outline-none cursor-pointer w-full sm:w-auto sm:max-w-[210px]"
               >
                 {clients
                   .filter((c) => c.id !== selectedClientId)
@@ -543,41 +549,41 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
         </div>
 
         {/* KPI Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="bg-[#0b0f17]/80 border border-gray-800 rounded-xl p-3 flex items-center justify-between">
-            <div>
-              <span className="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block">
-                Materiales de {selectedClient ? selectedClient.code : 'Cliente'}
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
+          <div className="bg-[#0b0f17]/80 border border-gray-800 rounded-xl p-3 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <span className="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block truncate">
+                Materiales ({selectedClient ? selectedClient.code : 'Cliente'})
               </span>
               <span className="text-lg font-extrabold text-white font-mono">
                 {materials.length}
               </span>
             </div>
-            <CheckCircle className="w-5 h-5 text-emerald-400/80" />
+            <CheckCircle className="w-5 h-5 text-emerald-400/80 shrink-0" />
           </div>
 
-          <div className="bg-[#0b0f17]/80 border border-gray-800 rounded-xl p-3 flex items-center justify-between">
-            <div>
-              <span className="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block">
-                Categorías / Familias
+          <div className="bg-[#0b0f17]/80 border border-gray-800 rounded-xl p-3 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <span className="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block truncate">
+                Categorías
               </span>
               <span className="text-lg font-extrabold text-cyan-300 font-mono">
                 {categories.length}
               </span>
             </div>
-            <Layers className="w-5 h-5 text-cyan-400/80" />
+            <Layers className="w-5 h-5 text-cyan-400/80 shrink-0" />
           </div>
 
-          <div className="bg-[#0b0f17]/80 border border-gray-800 rounded-xl p-3 flex items-center justify-between">
-            <div>
-              <span className="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block">
+          <div className="col-span-2 sm:col-span-1 bg-[#0b0f17]/80 border border-gray-800 rounded-xl p-3 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <span className="text-[10px] uppercase tracking-wider text-gray-400 font-semibold block truncate">
                 Densidad Aparente ({selectedClient ? selectedClient.code : 'Cliente'})
               </span>
               <span className="text-lg font-extrabold text-amber-300 font-mono">
                 {formatEsNumber(avgDensity, 2)} t/m³
               </span>
             </div>
-            <Sliders className="w-5 h-5 text-amber-400/80" />
+            <Sliders className="w-5 h-5 text-amber-400/80 shrink-0" />
           </div>
         </div>
 
@@ -642,24 +648,24 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
                         </div>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         onClick={() => handleOpenEdit(item)}
-                        className="p-1.5 bg-gray-800 hover:bg-gray-700 text-blue-400 rounded-lg transition cursor-pointer"
+                        className="p-2 min-w-[38px] min-h-[38px] inline-flex items-center justify-center bg-gray-800 hover:bg-gray-700 text-blue-400 rounded-lg transition cursor-pointer"
                         title="Editar material"
                         aria-label={`Editar ${item.name}`}
                       >
-                        <Edit className="w-3.5 h-3.5" />
+                        <Edit className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
                         onClick={() => handleRequestDelete(item)}
-                        className="p-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-lg transition cursor-pointer"
+                        className="p-2 min-w-[38px] min-h-[38px] inline-flex items-center justify-center bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-lg transition cursor-pointer"
                         title="Eliminar material"
                         aria-label={`Eliminar ${item.name}`}
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
@@ -766,7 +772,7 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
       {/* Modal Crear / Editar Material */}
       {showModal && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-          <div className="glass-panel w-full max-w-md p-4 sm:p-6 rounded-2xl border border-gray-700 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+          <div className="glass-panel w-full max-w-md p-4 sm:p-6 rounded-2xl border border-gray-700 shadow-2xl space-y-4 max-h-[92dvh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-gray-800 pb-3">
               <div>
                 <h3 className="font-bold text-white text-base flex items-center gap-2">

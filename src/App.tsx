@@ -29,7 +29,6 @@ import {
   Sun,
   Moon,
   Camera,
-  Eye,
   Loader2,
   Mail,
   MapPin,
@@ -39,6 +38,8 @@ import {
   Globe,
   PanelLeftClose,
   PanelLeftOpen,
+  ChevronDown,
+  MoreHorizontal,
 } from 'lucide-react';
 import { IngeodronLogo } from './components/IngeodronLogo.tsx';
 import { LoginPage } from './components/LoginPage.tsx';
@@ -82,6 +83,8 @@ import {
   uploadZonePhoto,
 } from './utils/zonePhotoUtils.ts';
 import { normalizeFlightWebUrl } from './utils/urlUtils.ts';
+import { QuarrySelect } from './components/QuarrySelect.tsx';
+import { ClientSelect } from './components/ClientSelect.tsx';
 
 const CopyStockpilesModal = lazy(() =>
   import('./components/CopyStockpilesModal.tsx').then((m) => ({ default: m.CopyStockpilesModal }))
@@ -252,10 +255,27 @@ function getAuthHeaders(customHeaders: Record<string, string> = {}): Record<stri
 }
 
 export default function App() {
-  const initialSession = useMemo(() => getInitialSession(), []);
+  const initialDirectAccessToken = useMemo(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return (params.get('acceso') || '').trim();
+    } catch {
+      return '';
+    }
+  }, []);
+
+  const initialSession = useMemo(
+    () => (initialDirectAccessToken ? null : getInitialSession()),
+    [initialDirectAccessToken]
+  );
 
   // Session & Role state (defaults to LoginPage when no session exists)
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(Boolean(initialSession));
+  const [isVerifyingDirectLink, setIsVerifyingDirectLink] = useState<boolean>(
+    Boolean(initialDirectAccessToken)
+  );
+  const [directLinkError, setDirectLinkError] = useState<string>('');
   const [authenticatedRole, setAuthenticatedRole] = useState<'admin' | 'client'>(
     initialSession?.role === 'admin' ? 'admin' : 'client'
   );
@@ -270,6 +290,22 @@ export default function App() {
   );
   const [loggedClientId, setLoggedClientId] = useState<number | null>(
     initialSession?.role === 'admin' ? null : (initialSession?.clientId ?? null)
+  );
+  const [loggedUserDirectAccess, setLoggedUserDirectAccess] = useState<{
+    directLinkActivatedAt?: string;
+    directLinkValidityDays?: number | null;
+    directLinkExpiresAt?: string | null;
+  } | null>(() =>
+    initialSession &&
+    (initialSession.directLinkActivatedAt !== undefined ||
+      initialSession.directLinkValidityDays !== undefined ||
+      initialSession.directLinkExpiresAt !== undefined)
+      ? {
+          directLinkActivatedAt: initialSession.directLinkActivatedAt,
+          directLinkValidityDays: initialSession.directLinkValidityDays,
+          directLinkExpiresAt: initialSession.directLinkExpiresAt,
+        }
+      : null
   );
   const [adminSelectedClientId, setAdminSelectedClientId] = useState<number | 'all'>('all');
 
@@ -493,6 +529,8 @@ export default function App() {
     variant?: 'info' | 'success' | 'error';
   } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const [mobileContextOpen, setMobileContextOpen] = useState<boolean>(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState<boolean>(false);
 
   useEffect(() => {
     return () => {
@@ -1038,12 +1076,72 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (!initialDirectAccessToken) return;
+
+    let cancelled = false;
+
+    try {
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete('acceso');
+      const nextUrl = `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}` || '/';
+      window.history.replaceState({}, document.title, nextUrl);
+    } catch {
+      // Ignore history replace errors
+    }
+
+    (async () => {
+      try {
+        localDataStore.setAdminServerSyncEnabled(false);
+        localDataStore.clearCachedData();
+        localStorage.removeItem('ingeodron_session');
+        localStorage.removeItem('ingeodron_token');
+
+        const resp = await fetch('/api/auth/direct-link', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: initialDirectAccessToken }),
+        });
+        const payload = await resp.json().catch(() => null);
+
+        if (cancelled) return;
+
+        if (resp.ok && payload?.ok && payload?.user && payload?.token) {
+          localStorage.setItem('ingeodron_token', payload.token);
+          localStorage.setItem('ingeodron_session', JSON.stringify(payload.user));
+          setDirectLinkError('');
+          handleLoginSuccess(payload.user);
+        } else {
+          setDirectLinkError(
+            payload?.error ||
+              'El enlace de acceso directo no es válido, ha sido revocado o ha caducado.'
+          );
+        }
+      } catch {
+        if (!cancelled) {
+          setDirectLinkError(
+            'No se pudo verificar el enlace de acceso directo con el servidor.'
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setIsVerifyingDirectLink(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [initialDirectAccessToken]);
+
+  useEffect(() => {
     if (isLoggedIn) {
       fetchData();
     }
   }, [isLoggedIn, loggedClientId, authenticatedRole]);
 
   const handleLoginSuccess = (user: AppUser) => {
+    setDirectLinkError('');
     const isAdmin = user.role === 'admin';
     const nextClientId = isAdmin ? null : (user.clientId ?? null);
     const cleanEmail = (user.email || '').trim();
@@ -1058,6 +1156,17 @@ export default function App() {
     setUserEmail(cleanEmail);
     setLoggedUserName(user.displayName || cleanUsername || cleanEmail || 'Usuario INGEODRON');
     setLoggedClientId(nextClientId);
+    setLoggedUserDirectAccess(
+      user.directLinkActivatedAt !== undefined ||
+        user.directLinkValidityDays !== undefined ||
+        user.directLinkExpiresAt !== undefined
+        ? {
+            directLinkActivatedAt: user.directLinkActivatedAt,
+            directLinkValidityDays: user.directLinkValidityDays,
+            directLinkExpiresAt: user.directLinkExpiresAt,
+          }
+        : null
+    );
     setAdminSelectedClientId('all');
     setActiveTab('tab-flights');
     setSelectedZoneFilterIds([]);
@@ -1122,6 +1231,7 @@ export default function App() {
     setLoggedUsername('');
     setUserEmail('');
     setLoggedUserName('');
+    setLoggedUserDirectAccess(null);
     setSelectedQuarryId('all');
     setActiveZone(null);
     setActiveFlightId(0);
@@ -1650,6 +1760,177 @@ export default function App() {
     }
     return activeClient;
   }, [authenticatedRole, loggedClientId, clients, activeClient]);
+
+  const trialNoticeTokenInfo = useMemo(() => {
+    if (authenticatedRole !== 'client') return null;
+    const cleanUser = loggedUsername.trim().toLowerCase();
+    const cleanMail = userEmail.trim().toLowerCase();
+
+    const matchedCurrentUser =
+      users.find(
+        (u) =>
+          (loggedUserId != null && u.id === loggedUserId) ||
+          (Boolean(cleanUser) && (u.username || '').trim().toLowerCase() === cleanUser) ||
+          (Boolean(cleanMail) && (u.email || '').trim().toLowerCase() === cleanMail)
+      ) || null;
+
+    const hasTokenMeta = (
+      candidate:
+        | {
+            directLinkActivatedAt?: string;
+            directLinkValidityDays?: number | null;
+            directLinkExpiresAt?: string | null;
+          }
+        | null
+        | undefined
+    ) =>
+      Boolean(
+        candidate &&
+          (candidate.directLinkActivatedAt !== undefined ||
+            candidate.directLinkValidityDays !== undefined ||
+            candidate.directLinkExpiresAt !== undefined)
+      );
+
+    const clientFallbackUser = trialNoticeClient
+      ? users.find(
+          (u) =>
+            u.role === 'client' &&
+            u.active !== false &&
+            u.clientId === trialNoticeClient.id &&
+            hasTokenMeta(u)
+        ) || null
+      : null;
+
+    const source = hasTokenMeta(matchedCurrentUser)
+      ? matchedCurrentUser
+      : hasTokenMeta(loggedUserDirectAccess)
+        ? loggedUserDirectAccess
+        : clientFallbackUser;
+
+    if (!source) {
+      return {
+        hasToken: false as const,
+        isUnlimited: false,
+        isExpired: false,
+        periodSummary: '1 mes (periodo estándar de prueba)',
+        dateRangeLabel: 'Acceso mediante credenciales de usuario',
+        remainingLabel: 'Sin token de enlace directo asignado',
+        remainingDaysCount: null as number | null,
+        progressPct: null as number | null,
+      };
+    }
+
+    const formatShortDate = (ms: number) =>
+      new Date(ms).toLocaleDateString('es-ES', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+      });
+
+    const activatedMsRaw = source.directLinkActivatedAt
+      ? Date.parse(source.directLinkActivatedAt)
+      : NaN;
+    const hasActivatedMs = Number.isFinite(activatedMsRaw);
+
+    if (source.directLinkValidityDays === null || source.directLinkExpiresAt === null) {
+      return {
+        hasToken: true as const,
+        isUnlimited: true,
+        isExpired: false,
+        periodSummary: 'Acceso ilimitado (sin caducidad)',
+        dateRangeLabel: hasActivatedMs
+          ? `Activado el ${formatShortDate(activatedMsRaw)}`
+          : 'Enlace directo permanente',
+        remainingLabel: 'Sin caducidad',
+        remainingDaysCount: null as number | null,
+        progressPct: 100,
+      };
+    }
+
+    const expMsRaw = source.directLinkExpiresAt ? Date.parse(source.directLinkExpiresAt) : NaN;
+    if (!Number.isFinite(expMsRaw)) {
+      return {
+        hasToken: true as const,
+        isUnlimited: false,
+        isExpired: false,
+        periodSummary:
+          typeof source.directLinkValidityDays === 'number' && source.directLinkValidityDays > 0
+            ? `${source.directLinkValidityDays} ${source.directLinkValidityDays === 1 ? 'día' : 'días'}`
+            : 'Periodo temporal configurado',
+        dateRangeLabel: hasActivatedMs ? `Activado el ${formatShortDate(activatedMsRaw)}` : 'Token activo',
+        remainingLabel: 'Vigente',
+        remainingDaysCount: null as number | null,
+        progressPct: null as number | null,
+      };
+    }
+
+    const nowMs = Date.now();
+    const derivedStartMs = hasActivatedMs
+      ? activatedMsRaw
+      : typeof source.directLinkValidityDays === 'number' && source.directLinkValidityDays > 0
+        ? expMsRaw - source.directLinkValidityDays * 24 * 60 * 60 * 1000
+        : NaN;
+    const totalDays =
+      typeof source.directLinkValidityDays === 'number' && source.directLinkValidityDays > 0
+        ? source.directLinkValidityDays
+        : Number.isFinite(derivedStartMs)
+          ? Math.max(1, Math.round((expMsRaw - derivedStartMs) / (24 * 60 * 60 * 1000)))
+          : null;
+
+    const periodSummary = totalDays
+      ? `${totalDays} ${totalDays === 1 ? 'día' : 'días'}`
+      : `Hasta el ${formatShortDate(expMsRaw)}`;
+    const dateRangeLabel = Number.isFinite(derivedStartMs)
+      ? `Del ${formatShortDate(derivedStartMs)} al ${formatShortDate(expMsRaw)}`
+      : `Caduca el ${formatShortDate(expMsRaw)}`;
+
+    const diffMs = expMsRaw - nowMs;
+    if (diffMs <= 0) {
+      return {
+        hasToken: true as const,
+        isUnlimited: false,
+        isExpired: true,
+        periodSummary,
+        dateRangeLabel,
+        remainingLabel: 'Caducado (0 días)',
+        remainingDaysCount: 0,
+        progressPct: 0,
+      };
+    }
+
+    const daysRemaining = Math.ceil(diffMs / (24 * 60 * 60 * 1000));
+    const hoursRemaining = Math.max(1, Math.ceil(diffMs / (60 * 60 * 1000)));
+    const remainingLabel =
+      diffMs < 24 * 60 * 60 * 1000
+        ? `Menos de 1 día (${hoursRemaining} h)`
+        : daysRemaining === 1
+          ? 'Queda 1 día'
+          : `Quedan ${daysRemaining} días`;
+
+    const spanMs = Number.isFinite(derivedStartMs) ? Math.max(1, expMsRaw - derivedStartMs) : null;
+    const progressPct = spanMs
+      ? Math.max(2, Math.min(100, Math.round((diffMs / spanMs) * 100)))
+      : null;
+
+    return {
+      hasToken: true as const,
+      isUnlimited: false,
+      isExpired: false,
+      periodSummary,
+      dateRangeLabel,
+      remainingLabel,
+      remainingDaysCount: daysRemaining,
+      progressPct,
+    };
+  }, [
+    authenticatedRole,
+    users,
+    loggedUserId,
+    loggedUsername,
+    userEmail,
+    loggedUserDirectAccess,
+    trialNoticeClient,
+  ]);
 
   useEffect(() => {
     if (!isLoggedIn || authenticatedRole !== 'client') return;
@@ -3301,15 +3582,34 @@ export default function App() {
     }
   };
 
+  if (isVerifyingDirectLink) {
+    return (
+      <div className="min-h-screen bg-[#070a10] text-gray-200 flex items-center justify-center p-4">
+        <div className="glass-panel max-w-sm w-full p-6 rounded-2xl border border-gray-800 shadow-2xl flex flex-col items-center text-center gap-4">
+          <IngeodronLogo size="md" />
+          <div className="w-10 h-10 rounded-full bg-blue-500/15 border border-blue-500/30 flex items-center justify-center">
+            <Loader2 className="w-5 h-5 text-blue-400 animate-spin" />
+          </div>
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-white">Verificando acceso directo…</p>
+            <p className="text-xs text-gray-400">
+              Validando credenciales del enlace de cliente con el servidor INGEODRON.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (!isLoggedIn) {
-    return <LoginPage onLoginSuccess={handleLoginSuccess} />;
+    return <LoginPage onLoginSuccess={handleLoginSuccess} initialErrorMessage={directLinkError} />;
   }
 
   return (
     <div className="bg-[#070a10] text-gray-200 antialiased min-h-screen flex flex-col selection:bg-blue-600 selection:text-white">
       {/* Toast Notification */}
       {toast && (
-        <div className="fixed top-4 right-4 z-[70] pointer-events-none max-w-sm">
+        <div className="fixed top-3 left-3 right-3 sm:top-4 sm:left-auto sm:right-4 z-[70] pointer-events-none sm:max-w-sm">
           <div
             className={`glass-panel p-3 px-4 rounded-xl border text-xs shadow-2xl flex items-start gap-3 pointer-events-auto ${
               toast.variant === 'success'
@@ -3350,9 +3650,9 @@ export default function App() {
         </div>
       )}
 
-      {/* CABECERA PRINCIPAL (Responsive) */}
+      {/* CABECERA PRINCIPAL (Compact sticky on mobile, full inline on desktop) */}
       <header
-        className={`border-b border-gray-800 bg-[#111827]/95 backdrop-blur sticky top-0 z-40 px-3 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 lg:gap-3 ${
+        className={`border-b border-gray-800 bg-[#111827]/95 backdrop-blur sticky top-0 z-40 px-3 sm:px-4 py-2 md:py-2.5 flex flex-wrap items-center justify-between gap-2 lg:gap-3 ${
           authenticatedRole === 'admin' ? '2xl:flex-nowrap' : 'xl:flex-nowrap'
         }`}
       >
@@ -3360,16 +3660,16 @@ export default function App() {
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 order-1">
           <IngeodronLogo
             subtitleText="Fotogravimetria con dron"
-            iconClassName="w-[46px] h-[39px] sm:w-[58px] sm:h-[49px]"
-            brandSpanClassName="text-[19px] sm:text-[23px]"
-            subtitleClassName={`text-[8px] sm:text-[9px] leading-[15px] sm:leading-[17px] font-bold tracking-wider uppercase ${theme === 'light' ? 'text-slate-700' : 'text-[#e5e3ef]'
+            iconClassName="w-[38px] h-[32px] sm:w-[46px] sm:h-[39px] md:w-[58px] md:h-[49px]"
+            brandSpanClassName="text-[17px] sm:text-[19px] md:text-[23px]"
+            subtitleClassName={`text-[7.5px] sm:text-[8.5px] md:text-[9px] leading-[13px] sm:leading-[15px] md:leading-[17px] font-bold tracking-wider uppercase ${theme === 'light' ? 'text-slate-700' : 'text-[#e5e3ef]'
               }`}
-            containerClassName="gap-2 sm:gap-2.5 shrink-0"
+            containerClassName="gap-1.5 sm:gap-2.5 shrink-0"
           />
 
           <div className="h-7 w-[1px] bg-gray-700 mx-0.5 hidden md:block shrink-0" />
 
-          {/* Active Client & Quarry display card */}
+          {/* Active Client & Quarry display card (Desktop/Tablet) */}
           <div className="hidden md:flex items-center gap-2.5 bg-[#0b0f17]/90 border border-gray-700/80 rounded-xl px-3 py-1.5 shadow-inner min-w-0 flex-initial md:max-w-[195px] lg:max-w-[290px] xl:max-w-[320px] 2xl:max-w-[290px] min-h-[58px]">
             <div className="w-[44px] h-[44px] rounded-lg bg-blue-600/20 border border-blue-500/40 flex items-center justify-center overflow-hidden shrink-0">
               {activeClient?.logoUrl ? (
@@ -3407,12 +3707,12 @@ export default function App() {
           </div>
         </div>
 
-        {/* Center Selectors (balanced equal-width grid; fits inline on wide desktops and spans cleanly on narrower screens) */}
+        {/* Center Selectors (Inline on tablet/desktop >= md; moved to collapsible bar on mobile < md to protect viewport space) */}
         <div
-          className={`order-3 w-full min-w-0 grid gap-2 sm:gap-2.5 items-stretch ${
+          className={`hidden md:grid order-3 w-full min-w-0 gap-2 sm:gap-2.5 items-stretch ${
             authenticatedRole === 'admin'
-              ? '2xl:order-2 2xl:w-auto 2xl:flex-1 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
-              : 'xl:order-2 xl:w-auto xl:flex-1 grid-cols-1 sm:grid-cols-2'
+              ? '2xl:order-2 2xl:w-auto 2xl:flex-1 md:grid-cols-2 lg:grid-cols-3'
+              : 'xl:order-2 xl:w-auto xl:flex-1 md:grid-cols-2'
           }`}
         >
           {/* Admin-only Client Switcher to inspect any client's data */}
@@ -3438,24 +3738,13 @@ export default function App() {
                   <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-amber-400 leading-none mb-1 whitespace-nowrap">
                     Cliente
                   </span>
-                  <select
+                  <ClientSelect
+                    clients={clients}
                     value={adminSelectedClientId}
-                    onChange={(e) => {
-                      const val = e.target.value === 'all' ? 'all' : parseInt(e.target.value, 10);
-                      handleAdminClientChange(val);
-                    }}
-                    className="bg-transparent text-amber-200 font-bold text-sm sm:text-[15px] leading-tight focus:outline-none cursor-pointer w-full min-w-0 max-w-full truncate"
+                    onChange={handleAdminClientChange}
+                    align="left"
                     title="Seleccionar cliente para visualizar exclusivamente sus explotaciones y datos"
-                  >
-                    <option value="all" className="bg-[#111827] text-white">
-                      Todos los clientes ({clients.length})
-                    </option>
-                    {clients.map((c) => (
-                      <option key={c.id} value={c.id} className="bg-[#111827] text-white">
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </div>
               </div>
             );
@@ -3470,7 +3759,8 @@ export default function App() {
               <span className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider text-blue-400 leading-none mb-1 whitespace-nowrap">
                 Explotación
               </span>
-              <select
+              <QuarrySelect
+                quarries={visibleQuarries}
                 value={
                   activeTab === 'tab-viewer3d'
                     ? viewer3DQuarry?.id || ''
@@ -3478,43 +3768,23 @@ export default function App() {
                     ? 'all'
                     : activeQuarry?.id || ''
                 }
+                allowAll={activeTab !== 'tab-viewer3d'}
                 disabled={visibleQuarries.length === 0}
-                onChange={(e) =>
-                  handleQuarryChange(e.target.value === 'all' ? 'all' : parseInt(e.target.value, 10))
-                }
-                className="bg-transparent text-white font-bold text-sm sm:text-[15px] leading-tight focus:outline-none cursor-pointer w-full min-w-0 max-w-full truncate disabled:opacity-50"
+                onChange={handleQuarryChange}
+                align="left"
                 title={
                   activeTab === 'tab-viewer3d'
                     ? 'En el Visor 3D solo se visualiza una explotación a la vez'
                     : 'Seleccionar una explotación o todas las asignadas'
                 }
-              >
-                {visibleQuarries.length === 0 ? (
-                  <option value="" className="bg-[#111827] text-gray-400">
-                    Sin explotaciones asignadas
-                  </option>
-                ) : (
-                  <>
-                    {activeTab !== 'tab-viewer3d' && visibleQuarries.length > 1 && (
-                      <option value="all" className="bg-[#111827] text-white">
-                        Todas las explotaciones ({visibleQuarries.length})
-                      </option>
-                    )}
-                    {visibleQuarries.map((q) => (
-                      <option key={q.id} value={q.id} className="bg-[#111827] text-white">
-                        {q.name}
-                      </option>
-                    ))}
-                  </>
-                )}
-              </select>
+              />
             </div>
           </div>
 
           {/* Active Flight Display & Global Selector (One, Several or All; strictly single-flight in 3D Viewer) */}
           <div
             className={`w-full min-w-0 flex items-center gap-2.5 bg-[#0b0f17] border-2 border-emerald-500/55 hover:border-emerald-400 focus-within:border-emerald-400 focus-within:ring-2 focus-within:ring-emerald-500/25 rounded-xl px-3 py-1.5 shadow-md transition min-h-[54px] ${
-              authenticatedRole === 'admin' ? 'sm:col-span-2 lg:col-span-1' : ''
+              authenticatedRole === 'admin' ? 'md:col-span-2 lg:col-span-1' : ''
             }`}
           >
             <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center shrink-0">
@@ -3539,7 +3809,7 @@ export default function App() {
                   ) : (
                     headerSortedViewer3DSurveys.map((f) => (
                       <option key={f.id} value={f.id} className="bg-[#111827] text-white">
-                        {f.flightCode} ({formatDateEu(f.surveyDate)})
+                        {formatDateEu(f.surveyDate)} · {f.notes?.trim() || f.flightCode}
                       </option>
                     ))
                   )}
@@ -3588,7 +3858,7 @@ export default function App() {
             authenticatedRole === 'admin' ? '2xl:order-3' : 'xl:order-3'
           }`}
         >
-          {/* Light / Dark Mode Selector (available to clients & admins) */}
+          {/* Light / Dark Mode Selector */}
           <div
             className="flex items-center bg-[#0b0f17] p-0.5 sm:p-1 rounded-lg border border-gray-700 text-xs shrink-0"
             role="group"
@@ -3598,7 +3868,8 @@ export default function App() {
               type="button"
               onClick={() => setTheme('light')}
               title="Activar diseño en modo claro"
-              className={`px-2 py-1 rounded text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition cursor-pointer ${theme === 'light'
+              aria-label="Modo claro"
+              className={`p-1.5 sm:px-2 sm:py-1 rounded text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition cursor-pointer ${theme === 'light'
                 ? 'bg-blue-600 text-white shadow-sm'
                 : 'text-gray-400 hover:text-white'
                 }`}
@@ -3610,7 +3881,8 @@ export default function App() {
               type="button"
               onClick={() => setTheme('dark')}
               title="Activar diseño en modo oscuro"
-              className={`px-2 py-1 rounded text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition cursor-pointer ${theme === 'dark'
+              aria-label="Modo oscuro"
+              className={`p-1.5 sm:px-2 sm:py-1 rounded text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap transition cursor-pointer ${theme === 'dark'
                 ? 'bg-blue-600 text-white shadow-sm'
                 : 'text-gray-400 hover:text-white'
                 }`}
@@ -3621,7 +3893,7 @@ export default function App() {
           </div>
 
           {authenticatedRole === 'admin' && (
-            <div className="flex items-center bg-[#0b0f17] p-0.5 sm:p-1 rounded-lg border border-gray-700 text-xs shrink-0">
+            <div className="hidden sm:flex items-center bg-[#0b0f17] p-0.5 sm:p-1 rounded-lg border border-gray-700 text-xs shrink-0">
               <button
                 type="button"
                 onClick={() => {
@@ -3654,113 +3926,236 @@ export default function App() {
           <button
             type="button"
             onClick={handleLogout}
-            className="px-2.5 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-lg border border-red-500/30 text-xs font-semibold whitespace-nowrap transition inline-flex items-center gap-1 shrink-0 cursor-pointer"
+            className="p-2 sm:px-2.5 sm:py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded-lg border border-red-500/30 text-xs font-semibold whitespace-nowrap transition inline-flex items-center gap-1 shrink-0 cursor-pointer"
             title="Cerrar sesión"
+            aria-label="Cerrar sesión"
           >
-            <LogOut className="w-3.5 h-3.5 shrink-0" /> <span className="hidden sm:inline">Salir</span>
+            <LogOut className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" /> <span className="hidden sm:inline">Salir</span>
           </button>
         </div>
       </header>
 
-      {/* PANEL PRINCIPAL: Mobile Horizontal Nav + Desktop Sidebar + Main Views */}
-      <div className="flex flex-col md:flex-row flex-1 min-w-0 overflow-x-clip">
-        {/* MOBILE NAVIGATION BAR (< md) */}
-        <nav
-          aria-label="Navegación principal móvil"
-          className="md:hidden border-b border-gray-800 bg-[#111827]/90 px-2.5 py-2 flex items-center gap-1.5 overflow-x-auto shrink-0"
+      {/* MOBILE ACTIVE CLIENT BAR (< md, directly below the header in a single line) */}
+      {activeClient && (
+        <div className="md:hidden border-b border-gray-800 bg-[#0b0f17]/95 px-3 py-2 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-blue-600/20 border border-blue-500/40 flex items-center justify-center overflow-hidden shrink-0">
+              {activeClient.logoUrl ? (
+                <img
+                  src={activeClient.logoUrl}
+                  alt={`Logo de ${activeClient.name}`}
+                  className="w-full h-full object-contain bg-white/95 p-0.5"
+                />
+              ) : (
+                <Building className="w-4 h-4 text-blue-400" />
+              )}
+            </div>
+            <span
+              className="text-sm text-amber-300 uppercase tracking-wide font-bold leading-tight truncate flex-1 min-w-0"
+              title={activeClient.name}
+            >
+              {activeClient.name}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* MOBILE CONTEXT BAR (< md, scrolls naturally with content so sticky chrome stays <= 15% of viewport) */}
+      <div className="md:hidden border-b border-gray-800 bg-[#0d1320] px-3 py-2 space-y-2 shrink-0">
+        <button
+          type="button"
+          onClick={() => setMobileContextOpen((prev) => !prev)}
+          className="w-full min-h-[44px] flex items-center justify-between gap-2.5 bg-[#0b0f17] border border-gray-700/90 rounded-xl px-3 py-2 text-left transition active:scale-[0.99] cursor-pointer"
+          aria-expanded={mobileContextOpen}
         >
-          <button
-            type="button"
-            onClick={() => setActiveTab('tab-flights')}
-            className={`px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition shrink-0 ${activeTab === 'tab-flights'
-              ? 'bg-blue-500/20 text-blue-300 border border-blue-500/40'
-              : 'bg-[#0b0f17]/70 text-gray-400 border border-gray-800 hover:text-white'
-              }`}
-          >
-            <Plane className="w-3.5 h-3.5 shrink-0 text-sky-400" />
-            <span>1. Vuelos</span>
-          </button>
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="w-8 h-8 rounded-lg bg-blue-600/20 border border-blue-500/40 flex items-center justify-center overflow-hidden shrink-0">
+              {activeClient?.logoUrl ? (
+                <img
+                  src={activeClient.logoUrl}
+                  alt={activeClient.name}
+                  className="w-full h-full object-contain bg-white/95 p-0.5"
+                />
+              ) : (
+                <Layers className="w-4 h-4 text-blue-400" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-bold text-white truncate">
+                {activeTab === 'tab-viewer3d'
+                  ? viewer3DQuarry?.name || 'Sin explotación'
+                  : isAllQuarries
+                    ? `Todas (${visibleQuarries.length} explot.)`
+                    : activeQuarry?.name || 'Sin explotación'}
+              </div>
+              <div className="flex items-center gap-1.5 text-[11px] truncate">
+                {activeClient && (
+                  <>
+                    <span className="text-amber-300 font-semibold truncate max-w-[115px]">
+                      {activeClient.name}
+                    </span>
+                    <span className="text-gray-500" aria-hidden="true">·</span>
+                  </>
+                )}
+                <span className="text-emerald-300 font-semibold truncate">
+                  {activeTab === 'tab-viewer3d'
+                    ? viewer3DFlight
+                      ? `${formatDateEu(viewer3DFlight.surveyDate)} · ${viewer3DFlight.notes?.trim() || viewer3DFlight.flightCode}`
+                      : 'Sin vuelo'
+                    : isAllFlights
+                      ? `Todos (${currentSurveys.length})`
+                      : isMultiFlights
+                        ? `${headerSelectedSurveys.length} vuelos`
+                        : activeFlight
+                          ? `${formatDateEu(activeFlight.surveyDate)} · ${activeFlight.notes?.trim() || activeFlight.flightCode}`
+                          : 'Sin vuelo'}
+                </span>
+              </div>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-blue-500/15 border border-blue-500/35 text-[11px] font-semibold text-blue-300 shrink-0">
+            <span>{mobileContextOpen ? 'Ocultar' : 'Cambiar'}</span>
+            <ChevronDown
+              className={`w-3.5 h-3.5 transition-transform ${mobileContextOpen ? 'rotate-180' : ''}`}
+            />
+          </span>
+        </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('tab-dashboard')}
-            className={`px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition shrink-0 ${activeTab === 'tab-dashboard'
-              ? 'bg-blue-500/20 text-blue-300 border border-blue-500/40'
-              : 'bg-[#0b0f17]/70 text-gray-400 border border-gray-800 hover:text-white'
-              }`}
-          >
-            <CubesIcon className="w-3.5 h-3.5 shrink-0 text-violet-400" />
-            <span>2. Acopios</span>
-          </button>
+        {mobileContextOpen && (
+          <div className="space-y-2 pb-1">
+            {authenticatedRole === 'admin' && (() => {
+              const switcherClient =
+                adminSelectedClientId === 'all'
+                  ? null
+                  : clients.find((c) => c.id === adminSelectedClientId) || null;
+              return (
+                <div className="w-full min-w-0 flex items-center gap-2.5 bg-[#0b0f17] border border-amber-500/55 rounded-xl px-3 py-2 min-h-[50px]">
+                  <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-500/40 flex items-center justify-center overflow-hidden shrink-0">
+                    {switcherClient?.logoUrl ? (
+                      <img
+                        src={switcherClient.logoUrl}
+                        alt={switcherClient.name}
+                        className="w-full h-full object-contain bg-white/95 p-0.5"
+                      />
+                    ) : (
+                      <Building className="w-4 h-4 text-amber-400" />
+                    )}
+                  </div>
+                  <div className="flex flex-col min-w-0 flex-1">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-400 leading-none mb-1">
+                      Cliente
+                    </span>
+                    <ClientSelect
+                      clients={clients}
+                      value={adminSelectedClientId}
+                      onChange={handleAdminClientChange}
+                      align="left"
+                      title="Seleccionar cliente para visualizar exclusivamente sus explotaciones y datos"
+                    />
+                  </div>
+                </div>
+              );
+            })()}
 
-          {canAccessViewer3d && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('tab-viewer3d')}
-              className={`px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition shrink-0 ${activeTab === 'tab-viewer3d'
-                ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
-                : 'bg-[#0b0f17]/70 text-gray-400 border border-gray-800 hover:text-white'
-                }`}
-            >
-              <Box className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
-              <span>3. Visor 3D</span>
-            </button>
-          )}
+            <div className="w-full min-w-0 flex items-center gap-2.5 bg-[#0b0f17] border border-blue-500/55 rounded-xl px-3 py-2 min-h-[50px]">
+              <div className="w-8 h-8 rounded-lg bg-blue-500/15 border border-blue-500/40 flex items-center justify-center shrink-0">
+                <Layers className="w-4 h-4 text-blue-400" />
+              </div>
+              <div className="flex flex-col min-w-0 flex-1">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-400 leading-none mb-1">
+                  Explotación
+                </span>
+                <QuarrySelect
+                  quarries={visibleQuarries}
+                  value={
+                    activeTab === 'tab-viewer3d'
+                      ? viewer3DQuarry?.id || ''
+                      : isAllQuarries
+                      ? 'all'
+                      : activeQuarry?.id || ''
+                  }
+                  allowAll={activeTab !== 'tab-viewer3d'}
+                  disabled={visibleQuarries.length === 0}
+                  onChange={handleQuarryChange}
+                  align="left"
+                  title={
+                    activeTab === 'tab-viewer3d'
+                      ? 'En el Visor 3D solo se visualiza una explotación a la vez'
+                      : 'Seleccionar una explotación o todas las asignadas'
+                  }
+                />
+              </div>
+            </div>
 
-          <button
-            type="button"
-            onClick={() => setActiveTab('tab-downloads')}
-            className={`px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition shrink-0 ${activeTab === 'tab-downloads'
-              ? 'bg-blue-500/20 text-blue-300 border border-blue-500/40'
-              : 'bg-[#0b0f17]/70 text-gray-400 border border-gray-800 hover:text-white'
-              }`}
-          >
-            <Download className="w-3.5 h-3.5 shrink-0 text-rose-400" />
-            <span>{deliverablesTabNum}. Entregables</span>
-          </button>
+            <div className="w-full min-w-0 flex items-center gap-2.5 bg-[#0b0f17] border border-emerald-500/55 rounded-xl px-3 py-2 min-h-[50px]">
+              <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center shrink-0">
+                <Plane className="w-4 h-4 text-emerald-400" />
+              </div>
+              <div className="flex flex-col min-w-0 flex-1">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400 leading-none mb-1">
+                  Vuelo
+                </span>
+                {activeTab === 'tab-viewer3d' ? (
+                  <select
+                    value={viewer3DFlight?.id || ''}
+                    disabled={viewer3DSurveys.length === 0}
+                    onChange={(e) => handleActivateFlight(parseInt(e.target.value, 10))}
+                    className="bg-transparent text-emerald-300 font-bold text-sm leading-tight focus:outline-none cursor-pointer w-full min-w-0 truncate disabled:opacity-50"
+                  >
+                    {headerSortedViewer3DSurveys.length === 0 ? (
+                      <option value="" className="bg-[#111827] text-gray-400">
+                        Sin vuelos registrados
+                      </option>
+                    ) : (
+                      headerSortedViewer3DSurveys.map((f) => (
+                        <option key={f.id} value={f.id} className="bg-[#111827] text-white">
+                          {formatDateEu(f.surveyDate)} · {f.notes?.trim() || f.flightCode}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                ) : (
+                  <MultiFlightSelect
+                    flights={headerSortedSurveys}
+                    zones={currentQuarryZones}
+                    mode={isAllFlights ? 'all' : 'custom_flights'}
+                    customModeValue="custom_flights"
+                    selectedFlightIds={headerFlightSelectionIds}
+                    variant="header"
+                    align="left"
+                    disabled={currentSurveys.length === 0}
+                    emptyLabel="Sin vuelos registrados"
+                    title="Seleccionar un vuelo, varios vuelos o todos los vuelos"
+                    presets={
+                      currentSurveys.length > 1
+                        ? [
+                            {
+                              value: 'all',
+                              label: `Todos los vuelos (${currentSurveys.length})`,
+                            },
+                          ]
+                        : []
+                    }
+                    onSelectPreset={(preset) => {
+                      if (preset === 'all') {
+                        handleActivateFlight('all');
+                      }
+                    }}
+                    onToggleFlight={handleToggleHeaderFlight}
+                    onSelectSingle={(flightId) => handleActivateFlight(flightId)}
+                    onClear={handleResetHeaderFlightToFirst}
+                    clearLabel="Limpiar"
+                    clearTitle="Limpiar selección y seleccionar el primer vuelo del listado"
+                  />
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
 
-          {canAccessWebViewer && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('tab-web-viewer')}
-              className={`px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition shrink-0 ${activeTab === 'tab-web-viewer'
-                ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
-                : 'bg-[#0b0f17]/70 text-gray-400 border border-gray-800 hover:text-white'
-                }`}
-            >
-              <Globe className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
-              <span>{webViewerTabNum}. Visor Web</span>
-            </button>
-          )}
-
-          {authenticatedRole === 'admin' && currentUserRole === 'admin' && (
-            <>
-              <button
-                type="button"
-                onClick={() => setActiveTab('tab-clients-admin')}
-                className={`px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition shrink-0 ${activeTab === 'tab-clients-admin'
-                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                  : 'bg-[#0b0f17]/70 text-gray-400 border border-gray-800 hover:text-white'
-                  }`}
-              >
-                <Users className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-                <span>{clientsTabNum}. Clientes</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab('tab-settings')}
-                className={`px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition shrink-0 ${activeTab === 'tab-settings'
-                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                  : 'bg-[#0b0f17]/70 text-gray-400 border border-gray-800 hover:text-white'
-                  }`}
-              >
-                <Sliders className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
-                <span>{settingsTabNum}. Parámetros</span>
-              </button>
-            </>
-          )}
-        </nav>
+      {/* PANEL PRINCIPAL: Desktop Sidebar + Main Views */}
+      <div className="flex flex-col md:flex-row flex-1 min-w-0 overflow-x-clip">
 
         {/* DESKTOP/TABLET ASIDE BAR (>= md, laterally minimizable) */}
         <aside
@@ -3802,7 +4197,7 @@ export default function App() {
                   : 'text-gray-400 hover:bg-gray-800 hover:text-white'
                   }`}
               >
-                <Plane className="w-5 h-5 shrink-0 text-center text-sky-400" />
+                <Plane className="w-5 h-5 shrink-0 text-center text-blue-400" />
                 {!isSidebarCollapsed && <span className="truncate">1. Listado de Vuelos</span>}
               </button>
 
@@ -3867,11 +4262,11 @@ export default function App() {
                   className={`w-full flex items-center ${
                     isSidebarCollapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2.5 text-left'
                   } rounded-lg text-sm font-medium transition cursor-pointer ${activeTab === 'tab-web-viewer'
-                    ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
+                    ? 'bg-fuchsia-500/15 text-fuchsia-300 border border-fuchsia-500/30'
                     : 'text-gray-400 hover:bg-gray-800 hover:text-white'
                     }`}
                 >
-                  <Globe className="w-5 h-5 shrink-0 text-center text-cyan-400" />
+                  <Globe className="w-5 h-5 shrink-0 text-center text-[#5dd65b]" />
                   {!isSidebarCollapsed && (
                     <span className="truncate">{webViewerTabNum}. Visor Web</span>
                   )}
@@ -3930,7 +4325,7 @@ export default function App() {
                 >
                   {(loggedUserName || 'ID').slice(0, 2)}
                 </div>
-                <span className="text-[10px] font-mono text-cyan-400 font-semibold">v6.20</span>
+                <span className="text-[10px] font-mono text-cyan-400 font-semibold">v6.30</span>
               </div>
             ) : (
               <>
@@ -3955,7 +4350,7 @@ export default function App() {
                     <span className="text-blue-500">INGEO</span>
                     <span className="text-amber-500">DRON</span>
                   </span>
-                  <span className="text-cyan-400 font-semibold">v6.20</span>
+                  <span className="text-cyan-400 font-semibold">v6.30</span>
                 </div>
               </>
             )}
@@ -3964,7 +4359,7 @@ export default function App() {
 
         {/* CONTENIDO PRINCIPAL */}
         <main
-          className={`flex-1 min-w-0 w-full overflow-y-auto p-3 sm:p-4 md:p-6 bg-[#070a10] ${
+          className={`flex-1 min-w-0 w-full overflow-y-auto p-3 sm:p-4 md:p-6 pb-24 md:pb-6 bg-[#070a10] ${
             activeTab === 'tab-viewer3d' || activeTab === 'tab-web-viewer'
               ? 'flex flex-col'
               : 'space-y-4 sm:space-y-6'
@@ -4004,31 +4399,41 @@ export default function App() {
           {hasQuarryScope && activeTab === 'tab-flights' && (
             <section className="space-y-6">
               <div className="glass-panel p-3.5 sm:p-5 rounded-xl border border-gray-800">
-                <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 mb-4 p-4 rounded-xl border border-gray-800 bg-gray-900/60">
-                  <div className="min-w-0">
-                    <h2 className="text-base sm:text-lg font-bold text-white flex flex-wrap items-center gap-2">
-                      <Plane className="w-5 h-5 text-blue-500 shrink-0" /> Histórico de Vuelos de{' '}
-                      <span className="text-blue-400">
-                        {isAllQuarries
-                          ? `Todas las Explotaciones (${scopedQuarries.length})`
-                          : activeQuarry?.name || 'Explotación Activa'}
+                <div
+                  className={`flex gap-2 sm:gap-3 mb-3 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-xl border border-gray-800 bg-gray-900/60 ${
+                    authenticatedRole === 'admin' && currentUserRole === 'admin'
+                      ? 'flex-col lg:flex-row lg:items-center lg:justify-between'
+                      : 'items-center justify-between'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-1.5 min-w-0 leading-snug">
+                      <Plane className="w-4 h-4 text-blue-500 shrink-0" />
+                      <span className="truncate">
+                        Histórico de Vuelos{' '}
+                        <span className="text-blue-400">
+                          ·{' '}
+                          {isAllQuarries
+                            ? `Todas (${scopedQuarries.length})`
+                            : activeQuarry?.name || 'Explotación Activa'}
+                        </span>
                       </span>
                     </h2>
-                    <p className="text-xs text-gray-400 mt-1">
+                    <p className="hidden md:block text-[11px] text-gray-400 mt-0.5 truncate">
                       Listado completo de vuelos y levantamientos topográficos de la explotación seleccionada ({currentSurveys.length}).
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     <button
                       type="button"
                       disabled={isGeneratingPdf || sortedDisplayedSurveys.length === 0}
                       onClick={handlePrintFlightsListPdf}
-                      className="flex-1 sm:flex-initial justify-center px-3 py-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-semibold rounded-lg shadow flex items-center gap-1.5 transition cursor-pointer"
+                      className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-[11px] sm:text-xs font-semibold rounded-lg shadow inline-flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer"
                       title="Imprimir o descargar PDF con el listado de vuelos"
                     >
-                      <Printer className="w-3.5 h-3.5" />
-                      {isGeneratingPdf ? 'Generando...' : 'Imprimir PDF'}
+                      <Printer className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isGeneratingPdf ? 'Generando...' : 'Imprimir PDF'}</span>
                     </button>
 
                     {authenticatedRole === 'admin' && currentUserRole === 'admin' && (
@@ -4042,10 +4447,10 @@ export default function App() {
                             });
                             showToast('Modelo CSV Vuelos', 'Plantilla CSV de vuelos descargada para rellenar e importar.');
                           }}
-                          className="flex-1 sm:flex-initial justify-center px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-sky-300 border border-gray-700 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition cursor-pointer"
+                          className="px-2.5 py-1.5 bg-gray-800 hover:bg-gray-700 text-sky-300 border border-gray-700 text-[11px] sm:text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer"
                           title="Descargar archivo CSV modelo para carga masiva de vuelos"
                         >
-                          <Download className="w-3.5 h-3.5" /> Modelo CSV
+                          <Download className="w-3.5 h-3.5 shrink-0" /> Modelo CSV
                         </button>
                         <button
                           type="button"
@@ -4053,17 +4458,17 @@ export default function App() {
                             setWorkspaceCsvMode('flights');
                             setShowWorkspaceCsvModal(true);
                           }}
-                          className="flex-1 sm:flex-initial justify-center px-3 py-1.5 bg-sky-700 hover:bg-sky-600 text-white text-xs font-semibold rounded-lg shadow flex items-center gap-1.5 transition cursor-pointer"
+                          className="px-2.5 py-1.5 bg-sky-700 hover:bg-sky-600 text-white text-[11px] sm:text-xs font-semibold rounded-lg shadow inline-flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer"
                           title="Importar vuelos masivamente desde un archivo CSV"
                         >
-                          <Upload className="w-3.5 h-3.5" /> Importar CSV
+                          <Upload className="w-3.5 h-3.5 shrink-0" /> Importar CSV
                         </button>
                         <button
                           type="button"
                           onClick={handleOpenAddFlight}
-                          className="flex-1 sm:flex-initial justify-center px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg shadow flex items-center gap-1.5 transition cursor-pointer"
+                          className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-[11px] sm:text-xs font-semibold rounded-lg shadow inline-flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer"
                         >
-                          <Plus className="w-3.5 h-3.5" /> Nuevo Vuelo
+                          <Plus className="w-3.5 h-3.5 shrink-0" /> Nuevo Vuelo
                         </button>
                       </>
                     )}
@@ -4111,7 +4516,7 @@ export default function App() {
                   </div>
                 )}
 
-                {/* RESPONSIVE FLIGHTS TABLE (mobile hides secondary columns, desktop shows all) */}
+                {/* RESPONSIVE FLIGHTS: Dedicated Mobile Cards (< md) + Full Desktop Table (>= md) */}
                 {(() => {
                   const flightsDistinctZoneIds = new Set(
                     sortedDisplayedSurveys.flatMap((s) => getSurveyZoneIds(s))
@@ -4119,7 +4524,167 @@ export default function App() {
                   const showFlightsZoneColumn =
                     currentQuarryZones.length > 1 || flightsDistinctZoneIds.size > 1;
                   return (
-                <div className="overflow-x-auto -mx-1 px-1 sm:mx-0 sm:px-0">
+                    <>
+                      {/* Mobile Flight Cards (< md) */}
+                      <div className="md:hidden space-y-2">
+                        {sortedDisplayedSurveys.length === 0 ? (
+                          <div className="p-5 text-center text-xs text-gray-400 bg-[#0b0f17]/60 rounded-xl border border-dashed border-gray-800">
+                            No hay vuelos registrados para esta explotación.
+                          </div>
+                        ) : (
+                          sortedDisplayedSurveys.map((flight) => {
+                            const linkedZones = getSurveyZones(flight, currentQuarryZones);
+                            const linkedZoneIds = getSurveyZoneIds(flight);
+                            const flightStockpiles = stockpilesBySurveyIdMap.get(flight.id) ?? [];
+                            const isSingleZoneFlight = linkedZoneIds.length <= 1;
+                            const zonePhotoEntries = Object.values(flight.zonePhotos || {}).filter((zp) =>
+                              Boolean(zp?.photoUrl)
+                            );
+                            const linkedZoneBasePhotos = linkedZones.filter((z) => Boolean(z.photoUrl));
+                            const rowThumbUrl =
+                              flight.photoUrl ||
+                              zonePhotoEntries[0]?.photoUrl ||
+                              linkedZoneBasePhotos[0]?.photoUrl;
+                            const totalFlightPhotosCount = isSingleZoneFlight
+                              ? rowThumbUrl
+                                ? 1
+                                : 0
+                              : (flight.photoUrl ? 1 : 0) +
+                                zonePhotoEntries.length +
+                                linkedZoneBasePhotos.length;
+                            const isAdminActions = authenticatedRole === 'admin' && currentUserRole === 'admin';
+
+                            return (
+                              <article
+                                key={`m-flight-${flight.id}`}
+                                className="flight-row-hover transition-colors bg-[#0b0f17]/90 border border-gray-800 rounded-xl px-2.5 py-2 space-y-2"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                                    {rowThumbUrl && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setPreviewFlightPhotos({ flight })}
+                                        className="relative w-10 h-10 rounded-lg overflow-hidden border border-gray-700 hover:border-sky-400 transition shrink-0 cursor-pointer bg-[#111827]"
+                                        title={`Ver fotografías de ${flight.flightCode} (${totalFlightPhotosCount})`}
+                                      >
+                                        <img
+                                          src={getAuthenticatedPhotoSrc(rowThumbUrl)}
+                                          alt={`Foto ${flight.flightCode}`}
+                                          className="w-full h-full object-cover"
+                                        />
+                                        {totalFlightPhotosCount > 1 && (
+                                          <span className="absolute bottom-0 right-0 px-1 bg-black/80 text-[8px] font-mono font-bold text-sky-300 rounded-tl leading-tight">
+                                            +{totalFlightPhotosCount - 1}
+                                          </span>
+                                        )}
+                                      </button>
+                                    )}
+
+                                    <div className="min-w-0 flex-1">
+                                      <h3 className="text-[13px] font-bold text-white leading-tight truncate">
+                                        {flight.notes || `Misión ${flight.flightCode}`}
+                                      </h3>
+                                      <div className="flex items-center gap-1.5 mt-0.5 text-[11px] font-mono min-w-0">
+                                        <span className="text-sky-300 inline-flex items-center gap-1 shrink-0 font-semibold">
+                                          <Calendar className="w-3 h-3 text-blue-400 shrink-0" />
+                                          {formatDateEu(flight.surveyDate)}
+                                        </span>
+                                        <span className="text-gray-600 shrink-0" aria-hidden="true">·</span>
+                                        <span className="text-gray-400 text-[10px] inline-flex items-center gap-1 truncate">
+                                          <Plane className="w-2.5 h-2.5 text-blue-400 shrink-0" />
+                                          <span className="truncate">{flight.flightCode}</span>
+                                        </span>
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleActivateFlight(flight.id, 'tab-dashboard')}
+                                    className="flight-cubication-btn px-2 py-1 bg-blue-600/20 hover:bg-blue-600/35 text-amber-300 border border-blue-500/40 rounded-lg text-[10px] font-bold transition cursor-pointer inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+                                    title="Ver cubicación del vuelo"
+                                  >
+                                    <CubesIcon className="w-3 h-3 shrink-0" />
+                                    <span>Cubicación</span>
+                                  </button>
+                                </div>
+
+                                {((canAccessWebViewer && flight.webUrl) || isAdminActions) && (
+                                  <div className="flex items-center justify-end gap-1.5 pt-1.5 border-t border-gray-800/70">
+                                    {canAccessWebViewer && flight.webUrl && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleOpenFlightWeb(flight)}
+                                        className="px-2 py-1 bg-cyan-600/20 hover:bg-cyan-600/35 text-cyan-300 border border-cyan-500/40 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 transition cursor-pointer mr-auto"
+                                        title="Abrir Visor Web"
+                                      >
+                                        <Globe className="w-3 h-3 shrink-0" />
+                                        <span>Web</span>
+                                      </button>
+                                    )}
+                                    {isAdminActions && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenAddStockpile(flight.id)}
+                                          className="w-7 h-7 bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-300 border border-indigo-500/40 rounded-lg inline-flex items-center justify-center shrink-0 cursor-pointer"
+                                          aria-label={`Añadir acopio al vuelo ${flight.flightCode}`}
+                                          title="Añadir acopio"
+                                        >
+                                          <Plus className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={flightStockpiles.length === 0}
+                                          onClick={() => {
+                                            const firstZone = linkedZones[0];
+                                            const linkedQ = firstZone
+                                              ? quarries.find((q) => q.id === firstZone.quarryId)
+                                              : activeQuarry;
+                                            setCopyStockpilesModal({
+                                              open: true,
+                                              clientId: linkedQ?.clientId ?? activeClient?.id,
+                                              zoneId: firstZone?.id ?? linkedZoneIds[0],
+                                              sourceSurveyId: flight.id,
+                                            });
+                                          }}
+                                          className="w-7 h-7 bg-cyan-600/15 disabled:opacity-40 text-cyan-300 border border-cyan-500/30 rounded-lg inline-flex items-center justify-center shrink-0 cursor-pointer"
+                                          aria-label={`Copiar acopios del vuelo ${flight.flightCode}`}
+                                          title="Copiar acopios"
+                                        >
+                                          <Copy className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleOpenEditFlight(flight)}
+                                          className="w-7 h-7 bg-gray-800 text-sky-300 border border-gray-700 rounded-lg inline-flex items-center justify-center shrink-0 cursor-pointer"
+                                          aria-label={`Editar vuelo ${flight.flightCode}`}
+                                          title="Editar vuelo"
+                                        >
+                                          <Edit className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDeleteFlight(flight)}
+                                          className="w-7 h-7 bg-red-500/10 text-red-400 border border-red-500/30 rounded-lg inline-flex items-center justify-center shrink-0 cursor-pointer"
+                                          aria-label={`Borrar vuelo ${flight.flightCode}`}
+                                          title="Borrar vuelo"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      </>
+                                    )}
+                                  </div>
+                                )}
+                              </article>
+                            );
+                          })
+                        )}
+                      </div>
+
+                      {/* Desktop / Tablet Flights Table (>= md) */}
+                      <div className="hidden md:block overflow-x-auto -mx-1 px-1 sm:mx-0 sm:px-0">
                   <table className="w-full md:min-w-[820px] lg:min-w-[920px] text-left text-xs md:text-sm border-collapse">
                     <thead>
                       <tr className="bg-[#253657] border-y border-slate-500/70 border-b-2 border-b-blue-400/70 text-white uppercase font-bold tracking-wider text-[11px] md:text-xs">
@@ -4217,7 +4782,7 @@ export default function App() {
                           return (
                             <tr
                               key={flight.id}
-                              className="transition odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a]"
+                              className="flight-row-hover transition-colors odd:bg-[#0a0f1a]/80 even:bg-[#1a2436]"
                             >
                               <td className="hidden md:table-cell p-2.5 lg:p-3 whitespace-nowrap">
                                 <div className="flex items-center gap-2">
@@ -4475,6 +5040,7 @@ export default function App() {
                     </tbody>
                   </table>
                 </div>
+                    </>
                   );
                 })()}
               </div>
@@ -4485,130 +5051,136 @@ export default function App() {
           {hasQuarryScope && activeTab === 'tab-dashboard' && (
             <section className="space-y-6">
               {/* Working Flight Selection Banner */}
-              <div className="glass-panel p-3.5 sm:p-4 rounded-xl border border-gray-800 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 text-xs shadow-lg">
-                <div className="flex items-start sm:items-center gap-3 min-w-0">
-                  <div className="p-2.5 bg-emerald-500/15 text-emerald-400 rounded-lg border border-emerald-500/30 shrink-0">
-                    <Plane className="w-5 h-5" />
+              <div className="glass-panel px-3 py-2 sm:px-3.5 sm:py-2 rounded-xl border border-gray-800 flex items-center justify-between gap-2 sm:gap-3 text-xs shadow-md">
+                <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
+                  <div className="p-1.5 bg-emerald-500/15 text-emerald-400 rounded-lg border border-emerald-500/30 shrink-0">
+                    <Plane className="w-4 h-4" />
                   </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold text-white text-sm">
-                        Vuelo Seleccionado:
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 flex-1">
+                    <span className="font-bold text-white text-xs sm:text-sm whitespace-nowrap">
+                      <span className="sm:hidden">Vuelo:</span>
+                      <span className="hidden sm:inline">Vuelo Seleccionado:</span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[11px] font-sans border border-emerald-500/40 font-bold truncate max-w-full">
+                      {isAllFlights
+                        ? `Todos los vuelos (${currentSurveys.length})`
+                        : isMultiFlights
+                          ? `${headerSelectedSurveys.length} vuelos (${headerSelectedSurveys
+                              .slice(0, 2)
+                              .map((s) => s.notes?.trim() || s.flightCode)
+                              .join(', ')}${headerSelectedSurveys.length > 2 ? '…' : ''})`
+                          : activeFlight
+                            ? activeFlight.notes?.trim() || activeFlight.flightCode
+                            : 'Sin vuelos'}
+                    </span>
+                    {!isAllFlights && !isMultiFlights && activeFlight?.surveyDate && (
+                      <span className="text-gray-400 text-[11px] whitespace-nowrap">
+                        ({formatDateEu(activeFlight.surveyDate)})
                       </span>
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-mono border border-emerald-500/40 font-bold">
-                        {isAllFlights
-                          ? `Todos los vuelos (${currentSurveys.length})`
-                          : isMultiFlights
-                            ? `${headerSelectedSurveys.length} vuelos (${headerMultiFlightPreview})`
-                            : activeFlight
-                              ? activeFlight.flightCode
-                              : 'Sin vuelos'}
-                      </span>
-                      {!isAllFlights && !isMultiFlights && activeFlight?.surveyDate && (
-                        <span className="text-gray-400 text-xs">({formatDateEu(activeFlight.surveyDate)})</span>
-                      )}
-                    </div>
-                    <p className="text-gray-400 text-[11px] mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                    )}
+                    <div className="hidden md:flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[11px] text-gray-400 lg:border-l lg:border-gray-700/80 lg:pl-2.5">
                       {isAllFlights || isMultiFlights ? (
                         <>
                           <span>
                             Explotaciones:{' '}
                             <strong className="text-gray-200">{scopedQuarries.length}</strong>
                           </span>
-                          <span className="hidden sm:inline">•</span>
+                          <span>•</span>
                           <span>
                             Vuelos sel.: <strong className="text-emerald-400">{headerSelectedSurveys.length}</strong>
                           </span>
-                          <span className="hidden sm:inline">•</span>
+                          <span>•</span>
                           <span>
                             Zonas: <strong className="text-emerald-400">{currentQuarryZones.length}</strong>
                           </span>
-                          <span className="hidden sm:inline">•</span>
+                          <span>•</span>
                           <span>
                             Acopios: <strong className="text-cyan-400">{tableFilteredStockpiles.length}</strong>
                           </span>
                         </>
                       ) : (
                         <>
-                          <span>Dron: <strong className="text-gray-200">{activeFlight?.droneModel || 'DJI Matrice 4E RTK'}</strong></span>
-                          <span className="hidden sm:inline">•</span>
-                          <span>Operador: <strong className="text-cyan-400">{activeFlight?.operator || 'INGEODRON'}</strong></span>
+                          <span>
+                            Dron: <strong className="text-gray-200">{activeFlight?.droneModel || 'DJI Matrice 4E RTK'}</strong>
+                          </span>
+                          <span>•</span>
+                          <span>
+                            Operador: <strong className="text-cyan-400">{activeFlight?.operator || 'INGEODRON'}</strong>
+                          </span>
                         </>
                       )}
-                    </p>
+                    </div>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-end w-full lg:w-auto shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('tab-flights')}
-                    className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg text-xs font-semibold border border-gray-700 transition shrink-0 cursor-pointer"
-                  >
-                    Lista de vuelos
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('tab-flights')}
+                  className="px-2.5 py-1 sm:px-3 sm:py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg text-[11px] sm:text-xs font-semibold border border-gray-700 transition shrink-0 whitespace-nowrap cursor-pointer"
+                >
+                  Lista de vuelos
+                </button>
               </div>
 
-              {/* 4 Executive KPI Cards */}
-              <div className="hidden md:grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-                <div className="hidden md:block glass-panel p-4 rounded-xl border border-gray-800 relative overflow-hidden group hover:border-blue-500/40 transition">
-                  <div className="flex items-center justify-between text-xs text-gray-400 font-medium uppercase tracking-wider">
-                    <span>Volumen Relleno</span>
-                    <span className="px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-400 text-[10px] font-bold">+R</span>
+              {/* 4 Executive KPI Cards (hidden on mobile < md, visible on tablet/desktop) */}
+              <div className="hidden md:grid md:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+                <div className="glass-panel p-3 sm:p-4 rounded-xl border border-gray-800 relative overflow-hidden group hover:border-blue-500/40 transition">
+                  <div className="flex items-center justify-between text-[10px] sm:text-xs text-gray-400 font-medium uppercase tracking-wider gap-1">
+                    <span className="truncate">Volumen Relleno</span>
+                    <span className="px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-400 text-[10px] font-bold shrink-0">+R</span>
                   </div>
-                  <h3 className="text-xl sm:text-2xl font-bold text-white mt-1.5 code-font">
-                    +{formatEsNumber(totals.totalFill)} <span className="text-xs font-normal text-gray-400">m³</span>
+                  <h3 className="text-base sm:text-xl lg:text-2xl font-bold text-white mt-1 sm:mt-1.5 code-font">
+                    +{formatEsNumber(totals.totalFill)} <span className="text-[11px] sm:text-xs font-normal text-gray-400">m³</span>
                   </h3>
-                  <span className="text-[11px] text-gray-400 mt-1 block">
-                    Desmonte: <strong className="text-red-400 font-semibold">-{formatEsNumber(totals.totalCut)} m³</strong>
+                  <span className="text-[10px] sm:text-[11px] text-gray-400 mt-1 block truncate">
+                    Desm.: <strong className="text-red-400 font-semibold">-{formatEsNumber(totals.totalCut)} m³</strong>
                   </span>
                 </div>
 
-                <div className="hidden md:block glass-panel p-4 rounded-xl border border-gray-800 relative overflow-hidden group hover:border-emerald-500/40 transition">
-                  <div className="flex items-center justify-between text-xs text-gray-400 font-medium uppercase tracking-wider">
-                    <span>Balance Neto (ΔV)</span>
-                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 text-[10px] font-bold">Neto</span>
+                <div className="glass-panel p-3 sm:p-4 rounded-xl border border-gray-800 relative overflow-hidden group hover:border-emerald-500/40 transition">
+                  <div className="flex items-center justify-between text-[10px] sm:text-xs text-gray-400 font-medium uppercase tracking-wider gap-1">
+                    <span className="truncate">Balance Neto</span>
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 text-[10px] font-bold shrink-0">ΔV</span>
                   </div>
-                  <h3 className="text-xl sm:text-2xl font-bold text-white mt-1.5 code-font">
-                    {formatEsNumber(totals.totalFill - totals.totalCut)} <span className="text-xs font-normal text-gray-400">m³</span>
+                  <h3 className="text-base sm:text-xl lg:text-2xl font-bold text-white mt-1 sm:mt-1.5 code-font">
+                    {formatEsNumber(totals.totalFill - totals.totalCut)} <span className="text-[11px] sm:text-xs font-normal text-gray-400">m³</span>
                   </h3>
-                  <span className="text-[11px] text-emerald-400 mt-1 block font-medium">
-                    {tableFilteredStockpiles.length} acopios en {currentQuarryZones.length} zonas
+                  <span className="text-[10px] sm:text-[11px] text-emerald-400 mt-1 block font-medium truncate">
+                    {tableFilteredStockpiles.length} acopios · {currentQuarryZones.length} zonas
                   </span>
                 </div>
 
-                <div className="hidden md:block glass-panel p-4 rounded-xl border border-gray-800 relative overflow-hidden group hover:border-cyan-500/40 transition">
-                  <div className="flex items-center justify-between text-xs text-gray-400 font-medium uppercase tracking-wider">
-                    <span>Tonelaje Estimado</span>
-                    <span className="px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-400 text-[10px] font-bold">Masa</span>
+                <div className="glass-panel p-3 sm:p-4 rounded-xl border border-gray-800 relative overflow-hidden group hover:border-cyan-500/40 transition">
+                  <div className="flex items-center justify-between text-[10px] sm:text-xs text-gray-400 font-medium uppercase tracking-wider gap-1">
+                    <span className="truncate">Tonelaje Est.</span>
+                    <span className="px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-400 text-[10px] font-bold shrink-0">t</span>
                   </div>
-                  <h3 className="text-xl sm:text-2xl font-bold text-white mt-1.5 code-font">
-                    {formatEsNumber(totals.totalTonnage, { maxDecimals: 1 })} <span className="text-xs font-normal text-gray-400">t</span>
+                  <h3 className="text-base sm:text-xl lg:text-2xl font-bold text-white mt-1 sm:mt-1.5 code-font">
+                    {formatEsNumber(totals.totalTonnage, { maxDecimals: 1 })} <span className="text-[11px] sm:text-xs font-normal text-gray-400">t</span>
                   </h3>
-                  <span className="text-[11px] text-cyan-400 mt-1 block">
-                    Densidad ponderada: {totals.totalFill > 0 ? formatEsNumber(totals.totalTonnage / totals.totalFill, 2) : '1,68'} t/m³
+                  <span className="text-[10px] sm:text-[11px] text-cyan-400 mt-1 block truncate">
+                    Dens.: {totals.totalFill > 0 ? formatEsNumber(totals.totalTonnage / totals.totalFill, 2) : '1,68'} t/m³
                   </span>
                 </div>
 
-                <div className="hidden md:block glass-panel p-4 rounded-xl border border-gray-800 relative overflow-hidden group hover:border-purple-500/40 transition">
-                  <div className="flex items-center justify-between text-xs text-gray-400 font-medium uppercase tracking-wider">
-                    <span>Vuelo Seleccionado</span>
-                    <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                <div className="glass-panel p-3 sm:p-4 rounded-xl border border-gray-800 relative overflow-hidden group hover:border-purple-500/40 transition">
+                  <div className="flex items-center justify-between text-[10px] sm:text-xs text-gray-400 font-medium uppercase tracking-wider gap-1">
+                    <span className="truncate">Vuelo Activo</span>
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
                   </div>
-                  <h3 className="text-lg sm:text-xl font-bold text-white mt-1.5 truncate">
+                  <h3 className="text-sm sm:text-lg lg:text-xl font-bold text-white mt-1 sm:mt-1.5 truncate">
                     {isAllFlights
                       ? `Todos (${currentSurveys.length})`
                       : isMultiFlights
-                        ? `${headerSelectedSurveys.length} vuelos sel.`
+                        ? `${headerSelectedSurveys.length} vuelos`
                         : activeFlight
                           ? activeFlight.flightCode
                           : 'Sin vuelos'}
                   </h3>
-                  <div className="flex items-center justify-between mt-1 text-[11px]">
+                  <div className="flex items-center justify-between gap-1 mt-1 text-[10px] sm:text-[11px]">
                     <span className="text-gray-400 truncate">
                       {isAllFlights
-                        ? `${currentStockpiles.length} acopios totales`
+                        ? `${currentStockpiles.length} acopios`
                         : isMultiFlights
                           ? headerMultiFlightPreview
                           : activeFlight?.surveyDate
@@ -4618,7 +5190,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setActiveTab('tab-flights')}
-                      className="text-blue-400 hover:text-blue-300 font-semibold cursor-pointer"
+                      className="text-blue-400 hover:text-blue-300 font-semibold cursor-pointer shrink-0"
                     >
                       Cambiar
                     </button>
@@ -4631,12 +5203,12 @@ export default function App() {
                 {/* Table of Stockpiles per Zone/Flight */}
                 <div className="glass-panel p-3.5 sm:p-5 rounded-xl border border-gray-800 flex flex-col justify-between min-w-0">
                   <div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                       <div>
-                        <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                          <CubesIcon className="w-5 h-5 text-blue-500" /> Desglose de Acopios por Zona y Vuelo
+                        <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-1.5 leading-tight">
+                          <CubesIcon className="w-4 h-4 text-blue-500 shrink-0" /> Desglose de Acopios por Zona y Vuelo
                         </h2>
-                        <p className="text-[11px] text-gray-400 mt-0.5">
+                        <p className="hidden md:block text-[11px] text-gray-400 mt-0.5">
                           Explotación única → Zonas únicas → Vuelos → 1 o varios Acopios medidos
                         </p>
                       </div>
@@ -4745,14 +5317,14 @@ export default function App() {
                           type="button"
                           disabled={isGeneratingPdf || tableFilteredSurveys.length === 0 || tableFilteredZones.length === 0}
                           onClick={() => handleGenerateZonePdf(undefined, undefined, false, pdfReportType)}
-                          className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-semibold rounded-lg shadow flex items-center gap-1.5 transition cursor-pointer"
+                          className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-[11px] leading-tight font-semibold rounded-lg shadow flex items-center gap-1 transition cursor-pointer"
                           title={
                             pdfReportType === 'photographic'
                               ? 'Descargar Informe Fotográfico PDF con miniaturas de los acopios'
                               : 'Descargar Informe Técnico PDF estándar con los datos visibles en la tabla según los filtros'
                           }
                         >
-                          <FileText className="w-3.5 h-3.5" />{' '}
+                          <FileText className="w-3 h-3 shrink-0" />{' '}
                           {isGeneratingPdf
                             ? 'Generando...'
                             : pdfReportType === 'photographic'
@@ -4793,18 +5365,43 @@ export default function App() {
                               showToast('Error Excel', err?.message || 'No se pudo generar el archivo Excel.', 'error');
                             }
                           }}
-                          className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50 text-white text-xs rounded-lg shadow flex items-center gap-1 transition font-semibold cursor-pointer"
+                          className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-600 disabled:opacity-50 text-white text-[11px] leading-tight rounded-lg shadow flex items-center gap-1 transition font-semibold cursor-pointer"
                           title="Descargar libro Excel con los datos visibles en la tabla según los filtros aplicados"
                         >
-                          <FileSpreadsheet className="w-3.5 h-3.5" /> Excel
+                          <FileSpreadsheet className="w-3 h-3 shrink-0" /> Excel
                         </button>
                       </div>
                     </div>
 
-                    {/* Zone Filter Chips (multi-select when quarry or flights span multiple zones) */}
+                    {/* Zone Filter Controls: Dropdown on mobile (< md), Multi-Select Chips on tablet/desktop (>= md) */}
                     {showZoneFilterControls && (
                       <div className="space-y-2 mb-4 bg-[#0b0f17]/60 p-2.5 rounded-xl border border-gray-800">
-                        <div className="flex flex-wrap items-center gap-2">
+                        {/* Mobile Dropdown Selector (< md) */}
+                        <div className="md:hidden space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="text-gray-400 font-medium inline-flex items-center gap-1.5">
+                              <Sliders className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                              Filtrar Zona(s):
+                            </span>
+                            <span className="text-[11px] font-mono text-blue-300 font-semibold">
+                              {tableFilteredZones.length} {tableFilteredZones.length === 1 ? 'zona' : 'zonas'}
+                            </span>
+                          </div>
+                          <MultiZoneSelect
+                            zones={currentQuarryZones}
+                            quarries={scopedQuarries}
+                            selectedZoneIds={selectedZoneFilterIds}
+                            onToggleZone={handleToggleZoneFilter}
+                            onSelectAll={() => setSelectedZoneFilterIds([])}
+                            onSelectSingle={handleSelectSingleZoneFilter}
+                            disabled={currentQuarryZones.length === 0}
+                            align="left"
+                            title="Seleccionar una, varias o todas las zonas"
+                          />
+                        </div>
+
+                        {/* Tablet & Desktop Multi-Select Chips (>= md) */}
+                        <div className="hidden md:flex flex-wrap items-center gap-2">
                           <span className="text-xs text-gray-400 font-medium mr-1 flex items-center gap-1 whitespace-nowrap">
                             <Sliders className="w-3.5 h-3.5 text-blue-500" /> Filtrar Zona(s):
                           </span>
@@ -4868,7 +5465,7 @@ export default function App() {
                     {tableFilteredSurveys.length >= 2 && (
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                         <div
-                          className="inline-flex items-center bg-[#0b0f17] border border-gray-800 rounded-lg p-1 text-xs"
+                          className="grid grid-cols-2 sm:inline-flex items-center bg-[#0b0f17] border border-gray-800 rounded-lg p-1 text-xs w-full sm:w-auto"
                           role="tablist"
                           aria-label="Modo de visualización de acopios"
                         >
@@ -4877,28 +5474,29 @@ export default function App() {
                             role="tab"
                             aria-selected={stockpilesTableViewMode === 'breakdown'}
                             onClick={() => setStockpilesTableViewMode('breakdown')}
-                            className={`px-3 py-1.5 rounded-md font-semibold transition cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                            className={`px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-md font-semibold transition cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 ${
                               stockpilesTableViewMode === 'breakdown'
                                 ? 'bg-blue-600 text-white shadow-sm'
                                 : 'text-gray-400 hover:text-white'
                             }`}
                           >
-                            <CubesIcon className="w-3.5 h-3.5" />
-                            <span>Desglose por Acopio</span>
+                            <CubesIcon className="w-3.5 h-3.5 shrink-0" />
+                            <span>Desglose</span>
+                            <span className="hidden sm:inline">por Acopio</span>
                           </button>
                           <button
                             type="button"
                             role="tab"
                             aria-selected={stockpilesTableViewMode === 'comparison'}
                             onClick={() => setStockpilesTableViewMode('comparison')}
-                            className={`px-3 py-1.5 rounded-md font-semibold transition cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                            className={`px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-md font-semibold transition cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 ${
                               stockpilesTableViewMode === 'comparison'
                                 ? 'bg-cyan-600 text-white shadow-sm'
                                 : 'text-gray-400 hover:text-white'
                             }`}
                           >
-                            <GitCompareArrows className="w-3.5 h-3.5" />
-                            <span>Comparativa entre Vuelos ({tableFilteredSurveys.length})</span>
+                            <GitCompareArrows className="w-3.5 h-3.5 shrink-0" />
+                            <span>Comparativa ({tableFilteredSurveys.length})</span>
                           </button>
                         </div>
                         {stockpilesTableViewMode === 'comparison' && (
@@ -4947,12 +5545,16 @@ export default function App() {
                             );
 
                           return (
-                            <div className="overflow-x-auto -mx-1 px-1 sm:mx-0 sm:px-0">
-                              <table className="w-full md:min-w-[820px] text-left text-xs md:text-sm border-collapse">
+                            <>
+                              <p className="md:hidden text-[11px] text-cyan-300/90 mb-1.5">
+                                Desliza horizontalmente para comparar los vuelos →
+                              </p>
+                              <div className="overflow-x-auto touch-scroll-x -mx-1 px-1 sm:mx-0 sm:px-0">
+                              <table className="w-full min-w-[540px] md:min-w-[820px] text-left text-xs md:text-sm border-collapse">
                                 <thead>
                                   <tr className="bg-[#253657] border-y border-slate-500/70 border-b-2 border-b-cyan-400/70 text-white uppercase font-bold tracking-wider text-[11px] md:text-xs">
                                     <th className="hidden md:table-cell p-2.5 lg:p-3">Código</th>
-                                    <th className="px-2 py-2.5 md:p-2.5 lg:p-3">Acopio / Material</th>
+                                    <th className="sticky left-0 z-10 bg-[#253657] md:static px-2 py-2.5 md:p-2.5 lg:p-3 shadow-[2px_0_6px_rgba(0,0,0,0.25)] md:shadow-none">Acopio / Material</th>
                                     {chronSurveys.map((s) => (
                                       <th
                                         key={`comp-th-${s.id}`}
@@ -5060,16 +5662,16 @@ export default function App() {
                                         {block.compRows.map((cRow, cIdx) => (
                                           <tr
                                             key={`comp-row-${block.zone.id}-${cRow.code}-${cIdx}`}
-                                            className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition"
+                                            className="flight-row-hover transition-colors odd:bg-[#0a0f1a]/80 even:bg-[#1a2436]"
                                           >
                                             <td className="hidden md:table-cell p-2.5 lg:p-3">
                                               <span className="code-font text-[13px] font-semibold text-indigo-300 whitespace-nowrap">
                                                 {cRow.code}
                                               </span>
                                             </td>
-                                            <td className="px-2 py-2.5 md:p-2.5 lg:p-3">
-                                              <div className="font-semibold text-white">{cRow.name}</div>
-                                              <div className="text-[11px] text-blue-300 mt-0.5">
+                                            <td className="sticky left-0 z-10 bg-[#0d1422] md:bg-transparent md:static px-2 py-2.5 md:p-2.5 lg:p-3 max-w-[145px] sm:max-w-[200px] md:max-w-none shadow-[2px_0_6px_rgba(0,0,0,0.22)] md:shadow-none">
+                                              <div className="font-semibold text-white truncate md:whitespace-normal">{cRow.name}</div>
+                                              <div className="text-[11px] text-blue-300 mt-0.5 truncate md:whitespace-normal">
                                                 {cRow.material}
                                               </div>
                                             </td>
@@ -5171,6 +5773,7 @@ export default function App() {
                                 </tbody>
                               </table>
                             </div>
+                            </>
                           );
                         })()
                       ) : (() => {
@@ -5279,7 +5882,214 @@ export default function App() {
                         const hasMultipleZoneGroups = zoneGroups.length > 1;
 
                         return (
-                          <div className="overflow-x-auto -mx-1 px-1 sm:mx-0 sm:px-0">
+                          <>
+                            {/* Mobile Stockpiles Card List (< md) */}
+                            <div className="md:hidden space-y-3">
+                              {rows.length === 0 ? (
+                                <div className="p-6 text-center text-xs text-gray-400 bg-[#0b0f17]/60 rounded-xl border border-dashed border-gray-800">
+                                  No hay acopios registrados para el filtro seleccionado.
+                                </div>
+                              ) : (
+                                <>
+                                  {zoneGroups.map((group) => (
+                                    <div key={`m-zone-grp-${group.key}`} className="space-y-2.5">
+                                        {hasAnyZones && (
+                                          <div className="bg-cyan-950/30 border border-cyan-800/60 rounded-xl px-3 py-2 flex items-center gap-2 text-xs">
+                                            <div className="min-w-0 flex items-center gap-1.5">
+                                              <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                                              <span className="font-bold text-white truncate">{group.label}</span>
+                                            </div>
+                                          </div>
+                                        )}
+
+                                        {group.rows.map(({ st, survey, zone, zones: surveyZones }) => {
+                                          const areaVal =
+                                            st.areaM2 ??
+                                            Math.round(
+                                              Math.max(Math.abs(st.fillVolumeM3 || 0), Math.abs(st.cutVolumeM3 || 0)) / 6.2
+                                            );
+                                          const linkedZones =
+                                            surveyZones && surveyZones.length > 0
+                                              ? surveyZones
+                                              : zone
+                                                ? [zone]
+                                                : [];
+                                          const hasRowCost =
+                                            typeof st.costPerTonEur === 'number' &&
+                                            Number.isFinite(st.costPerTonEur) &&
+                                            st.costPerTonEur >= 0;
+                                          const rowTotalCost = hasRowCost
+                                            ? Math.round(Math.abs(st.tonnageEst || 0) * st.costPerTonEur! * 100) / 100
+                                            : null;
+
+                                          return (
+                                            <article
+                                              key={`m-st-${st.id}`}
+                                              className="flight-row-hover transition-colors bg-[#0b0f17]/90 border border-gray-800 rounded-xl p-3.5 space-y-2.5"
+                                            >
+                                              <div className="flex items-start justify-between gap-2.5">
+                                                <div className="min-w-0 flex-1 space-y-1">
+                                                  {survey && (
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                      <span className="text-[11px] font-mono text-sky-300">
+                                                        {survey.flightCode} ({formatDateEu(survey.surveyDate)})
+                                                      </span>
+                                                    </div>
+                                                  )}
+                                                  <h4 className="text-sm font-bold text-white leading-snug">
+                                                    {st.name}
+                                                  </h4>
+                                                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => handleOpenEditStockpile(st)}
+                                                      className="px-2 py-0.5 rounded-md bg-blue-500/10 border border-blue-500/30 text-blue-300 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                                                      title="Cambiar material y densidad"
+                                                    >
+                                                      <span>{st.material}</span>
+                                                      <Sliders className="w-3 h-3 shrink-0" />
+                                                    </button>
+                                                  </div>
+                                                </div>
+
+                                                {st.photoUrl && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => setPreviewStockpilePhoto(st)}
+                                                    className="w-12 h-12 rounded-xl overflow-hidden border border-gray-700 hover:border-cyan-400 transition shrink-0 cursor-pointer bg-[#111827]"
+                                                    title={`Ver fotografía de ${st.name}`}
+                                                  >
+                                                    <img
+                                                      src={getAuthenticatedPhotoSrc(st.photoUrl)}
+                                                      alt={`Foto ${st.name}`}
+                                                      className="w-full h-full object-cover"
+                                                    />
+                                                  </button>
+                                                )}
+                                              </div>
+
+                                              {/* Metrics Box (Relleno / Desmonte / Sup. / Neto) */}
+                                              <div className="bg-[#111827]/90 border border-gray-800 rounded-lg px-2 py-2 font-mono text-[11px] tabular-nums">
+                                                <div className="grid grid-cols-4 gap-1.5">
+                                                  <div className="min-w-0">
+                                                    <span className="block text-[9px] font-sans uppercase text-gray-400 truncate">
+                                                      Relleno
+                                                    </span>
+                                                    <span className="text-emerald-400 font-bold leading-tight block truncate">
+                                                      +{formatEsNumber(st.fillVolumeM3)} m³
+                                                    </span>
+                                                  </div>
+                                                  <div className="min-w-0">
+                                                    <span className="block text-[9px] font-sans uppercase text-gray-400 truncate">
+                                                      Desmonte
+                                                    </span>
+                                                    <span className="text-red-400 font-bold leading-tight block truncate">
+                                                      -{formatEsNumber(st.cutVolumeM3)} m³
+                                                    </span>
+                                                  </div>
+                                                  <div className="min-w-0">
+                                                    <span className="block text-[9px] font-sans uppercase text-gray-400 truncate">
+                                                      Sup.
+                                                    </span>
+                                                    <span className="text-purple-300 font-bold leading-tight block truncate">
+                                                      {formatEsNumber(areaVal)} m²
+                                                    </span>
+                                                  </div>
+                                                  <div className="min-w-0 text-right">
+                                                    <span className="block text-[9px] font-sans uppercase text-gray-400 truncate">
+                                                      Neto / Ton.
+                                                    </span>
+                                                    <span className="block text-blue-400 font-bold leading-tight truncate">
+                                                      {formatEsNumber(st.netVolumeM3)} m³
+                                                    </span>
+                                                    <span className="block text-[10px] text-cyan-300 font-bold leading-tight truncate">
+                                                      {formatEsNumber(st.tonnageEst, 1)} t
+                                                    </span>
+                                                  </div>
+                                                </div>
+                                                {rowTotalCost !== null && (
+                                                  <div className="mt-1.5 pt-1.5 border-t border-gray-800/80 flex items-center justify-end gap-1.5 text-[11px]">
+                                                    <span className="font-sans text-[10px] uppercase text-gray-400">
+                                                      Coste:
+                                                    </span>
+                                                    <span className="text-emerald-300 font-bold">
+                                                      {formatEsNumber(rowTotalCost, 2)} €
+                                                    </span>
+                                                  </div>
+                                                )}
+                                              </div>
+
+                                              {/* Admin Actions */}
+                                              {currentUserRole === 'admin' && (
+                                                <div className="flex items-center gap-1.5 pt-2 border-t border-gray-800/80">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleOpenEditStockpile(st)}
+                                                    className="flex-1 min-h-[38px] px-2.5 py-1.5 bg-gray-800 text-blue-400 border border-gray-700 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                                  >
+                                                    <Edit className="w-3.5 h-3.5" /> Editar
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                      const firstZone = linkedZones[0];
+                                                      const linkedQ = firstZone
+                                                        ? quarries.find((q) => q.id === firstZone.quarryId)
+                                                        : activeQuarry;
+                                                      setCopyStockpilesModal({
+                                                        open: true,
+                                                        clientId: linkedQ?.clientId ?? activeClient?.id,
+                                                        zoneId: firstZone?.id,
+                                                        sourceSurveyId: st.surveyId,
+                                                        stockpileId: st.id,
+                                                      });
+                                                    }}
+                                                    className="min-h-[38px] min-w-[38px] px-2.5 py-1.5 bg-cyan-600/15 text-cyan-300 border border-cyan-500/30 rounded-lg inline-flex items-center justify-center cursor-pointer"
+                                                    title="Copiar acopio"
+                                                    aria-label={`Copiar ${st.name}`}
+                                                  >
+                                                    <Copy className="w-3.5 h-3.5" />
+                                                  </button>
+                                                  <label
+                                                    className={`min-h-[38px] min-w-[38px] px-2.5 py-1.5 bg-indigo-600/20 text-indigo-300 border border-indigo-500/40 rounded-lg inline-flex items-center justify-center cursor-pointer ${
+                                                      uploadingStockpilePhotoId === st.id ? 'opacity-60 pointer-events-none' : ''
+                                                    }`}
+                                                    title={st.photoUrl ? 'Cambiar foto' : 'Subir foto'}
+                                                  >
+                                                    <Camera className="w-3.5 h-3.5" />
+                                                    <input
+                                                      type="file"
+                                                      accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                                                      className="hidden"
+                                                      onChange={(e) => {
+                                                        const file = e.target.files?.[0];
+                                                        e.target.value = '';
+                                                        handleQuickUploadStockpilePhoto(st, file);
+                                                      }}
+                                                    />
+                                                  </label>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => handleDeleteStockpile(st)}
+                                                    className="min-h-[38px] min-w-[38px] px-2.5 py-1.5 bg-red-500/10 text-red-400 border border-red-500/30 rounded-lg inline-flex items-center justify-center cursor-pointer"
+                                                    title="Borrar acopio"
+                                                    aria-label={`Borrar ${st.name}`}
+                                                  >
+                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                  </button>
+                                                </div>
+                                              )}
+                                            </article>
+                                          );
+                                        })}
+                                      </div>
+                                  ))}
+                                </>
+                              )}
+                            </div>
+
+                            {/* Desktop / Tablet Stockpiles Table (>= md) */}
+                            <div className="hidden md:block overflow-x-auto -mx-1 px-1 sm:mx-0 sm:px-0">
                             <table className="w-full md:min-w-[980px] lg:min-w-[1060px] text-left text-xs md:text-sm border-collapse">
                               <thead>
                                 <tr className="bg-[#253657] border-y border-slate-500/70 border-b-2 border-b-blue-400/70 text-white uppercase font-bold tracking-wider text-[11px] md:text-xs">
@@ -5464,37 +6274,37 @@ export default function App() {
                                     return (
                                       <React.Fragment key={`zone-group-${group.key}`}>
                                         {hasAnyZones && (
-                                          <tr className="bg-cyan-950/30 border-y border-cyan-800/60">
-                                            <td colSpan={tableColCount} className="px-2.5 py-2 lg:px-3">
-                                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                                                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                                                  <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                                                  <span className="font-bold text-white">
+                                          <tr className="bg-[#1f3b54] border-y border-cyan-500/50">
+                                            <td colSpan={tableColCount} className="px-3 py-2.5 lg:px-4 lg:py-3">
+                                              <div className="flex flex-wrap items-center justify-between gap-2.5 text-sm md:text-[15px]">
+                                                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                                  <MapPin className="w-4 h-4 md:w-5 md:h-5 text-cyan-300 shrink-0" />
+                                                  <span className="text-sm md:text-base font-bold text-white">
                                                     {group.label}
                                                   </span>
                                                   {group.codeLabel && (
                                                     <>
-                                                      <span className="text-gray-500" aria-hidden="true">·</span>
-                                                      <span className="font-mono text-[11px] font-semibold text-cyan-300">
+                                                      <span className="text-slate-400" aria-hidden="true">·</span>
+                                                      <span className="font-mono text-xs md:text-sm font-semibold text-cyan-200">
                                                         {group.codeLabel}
                                                       </span>
                                                     </>
                                                   )}
                                                   {group.quarryLabel && (
                                                     <>
-                                                      <span className="text-gray-500 hidden sm:inline" aria-hidden="true">·</span>
-                                                      <span className="text-[11px] text-gray-400 hidden sm:inline">
+                                                      <span className="text-slate-400 hidden sm:inline" aria-hidden="true">·</span>
+                                                      <span className="text-xs md:text-sm text-slate-200 hidden sm:inline">
                                                         {group.quarryLabel}
                                                       </span>
                                                     </>
                                                   )}
                                                 </div>
-                                                <div className="flex items-center gap-2 text-[11px] font-mono text-gray-300 tabular-nums shrink-0">
+                                                <div className="flex items-center gap-2.5 text-xs md:text-sm font-mono text-slate-100 tabular-nums shrink-0">
                                                   <span>
                                                     {group.rows.length} {group.rows.length === 1 ? 'acopio' : 'acopios'}
                                                   </span>
-                                                  <span className="text-gray-500" aria-hidden="true">·</span>
-                                                  <span className="text-cyan-300 font-semibold">
+                                                  <span className="text-slate-400" aria-hidden="true">·</span>
+                                                  <span className="text-cyan-200 font-bold">
                                                     {formatEsNumber(gNet)} m³ ({formatEsNumber(gTon, 1)} t)
                                                     {gHasCost ? ` · ${formatEsNumber(gTotalCost, 2)} €` : ''}
                                                   </span>
@@ -5504,7 +6314,7 @@ export default function App() {
                                                         key={`grp-zone-thumb-${gz.id}`}
                                                         type="button"
                                                         onClick={() => setPreviewZonePhoto(gz)}
-                                                        className="w-7 h-7 rounded-md overflow-hidden border border-cyan-500/40 hover:border-cyan-300 transition shrink-0 cursor-pointer bg-[#0b0f17]"
+                                                        className="w-8 h-8 rounded-md overflow-hidden border border-cyan-400/50 hover:border-cyan-200 transition shrink-0 cursor-pointer bg-[#0b0f17]"
                                                         title={`Ver fotografía de la zona ${gz.name}`}
                                                       >
                                                         <img
@@ -5523,7 +6333,7 @@ export default function App() {
                                                           focusZoneId: firstGroupFlightThumb.focusZoneId ?? null,
                                                         })
                                                       }
-                                                      className="w-7 h-7 rounded-md overflow-hidden border border-sky-500/40 hover:border-sky-300 transition shrink-0 cursor-pointer bg-[#0b0f17]"
+                                                      className="w-8 h-8 rounded-md overflow-hidden border border-sky-400/50 hover:border-sky-200 transition shrink-0 cursor-pointer bg-[#0b0f17]"
                                                       title={`Ver fotografía del vuelo ${firstGroupFlightThumb.survey.flightCode}`}
                                                     >
                                                       <img
@@ -5560,7 +6370,7 @@ export default function App() {
                                             ).values()
                                           );
                                           return (
-                                            <tr key={st.id} className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition">
+                                            <tr key={st.id} className="flight-row-hover transition-colors odd:bg-[#0a0f1a]/80 even:bg-[#1a2436]">
                                               <td className="hidden md:table-cell p-2.5 lg:p-3">
                                                 <span className="code-font text-[13px] font-semibold text-indigo-300 whitespace-nowrap">
                                                   {st.code}
@@ -5890,7 +6700,8 @@ export default function App() {
                                 </tr>
                               </tfoot>
                             </table>
-                          </div>
+                            </div>
+                          </>
                         );
                       })()}
                     </div>
@@ -5923,8 +6734,8 @@ export default function App() {
                   />
                 </Suspense>
 
-                {/* Bottom: Official PDF Report Generator Card (Synced 1:1 with visible table filters) */}
-                <div className="glass-panel p-3.5 sm:p-5 rounded-xl border border-gray-800 space-y-4 min-w-0">
+                {/* Bottom: Official PDF Report Generator Card (Synced 1:1 with visible table filters; hidden on mobile < md) */}
+                <div className="hidden md:block glass-panel p-3.5 sm:p-5 rounded-xl border border-gray-800 space-y-4 min-w-0">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h3 className="font-bold text-white text-sm sm:text-base flex items-center gap-1.5">
@@ -6149,21 +6960,26 @@ export default function App() {
           {hasQuarryScope && activeTab === 'tab-downloads' && (
             <section className="space-y-6">
               <div className="glass-panel p-3.5 sm:p-5 rounded-xl border border-gray-800 space-y-5 sm:space-y-6">
-                <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4 border-b border-gray-800 pb-4">
-                  <div className="min-w-0">
-                    <h2 className="text-base sm:text-lg font-bold text-white flex flex-wrap items-center gap-2">
-                      <Download className="w-5 h-5 text-blue-500 shrink-0" /> Entregables Oficiales -{' '}
-                      <span className="text-blue-400">
-                        {isAllQuarries
-                          ? `Todas las Explotaciones (${scopedQuarries.length})`
-                          : activeQuarry?.name}
-                      </span>
-                      <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 border-b border-gray-800 pb-2.5 sm:pb-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-1.5 min-w-0">
+                        <Download className="w-4 h-4 text-blue-500 shrink-0" />
+                        <span className="truncate">
+                          Entregables Oficiales ·{' '}
+                          <span className="text-blue-400">
+                            {isAllQuarries
+                              ? `Todas (${scopedQuarries.length})`
+                              : activeQuarry?.name}
+                          </span>
+                        </span>
+                      </h2>
+                      <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30 shrink-0">
                         {officialDeliverables.length}{' '}
                         {officialDeliverables.length === 1 ? 'archivo' : 'archivos'}
                       </span>
-                    </h2>
-                    <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-[11px]">
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px]">
                       {activeClient && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-semibold">
                           <Building className="w-3 h-3 shrink-0" /> {activeClient.name}
@@ -6175,23 +6991,26 @@ export default function App() {
                           ? `Todas las explotaciones (${scopedQuarries.length})`
                           : activeQuarry?.name}
                       </span>
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono font-semibold">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-sans font-semibold">
                         <Plane className="w-3 h-3 shrink-0" />{' '}
                         {isAllFlights
                           ? `Todos los vuelos (${currentSurveys.length})`
                           : isMultiFlights
-                            ? `${headerSelectedSurveys.length} vuelos (${headerMultiFlightPreview})`
+                            ? `${headerSelectedSurveys.length} vuelos (${headerSelectedSurveys
+                                .slice(0, 2)
+                                .map((s) => s.notes?.trim() || s.flightCode)
+                                .join(', ')}${headerSelectedSurveys.length > 2 ? '…' : ''})`
                             : activeFlight
-                              ? `${activeFlight.flightCode} (${formatDateEu(activeFlight.surveyDate)})`
+                              ? `${formatDateEu(activeFlight.surveyDate)} · ${activeFlight.notes?.trim() || activeFlight.flightCode}`
                               : 'Sin vuelo seleccionado'}
                       </span>
                     </div>
-                    <p className="text-xs text-gray-400 mt-1.5">
-                      Archivos guardados en el servidor dentro de{' '}
+                    <p className="hidden md:block text-[11px] text-gray-400 mt-1 truncate">
+                      Archivos guardados en{' '}
                       <span className="font-mono text-emerald-400">
                         storage/&lt;Codigo&gt;-&lt;Cliente_Linux&gt;/&lt;CodigoVuelo&gt;-&lt;Mision&gt;/
                       </span>{' '}
-                      filtrados según el cliente, explotación y vuelo seleccionados en la cabecera.
+                      según los filtros de cabecera.
                     </p>
                   </div>
 
@@ -6199,9 +7018,9 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleOpenUploadDeliverableModal}
-                      className="w-full sm:w-auto justify-center px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg shadow flex items-center gap-1.5 transition cursor-pointer"
+                      className="self-start sm:self-center shrink-0 px-2.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg shadow inline-flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer"
                     >
-                      <Upload className="w-3.5 h-3.5" /> Subir archivos
+                      <Upload className="w-3.5 h-3.5 shrink-0" /> Subir archivos
                     </button>
                   )}
                 </div>
@@ -6526,7 +7345,7 @@ export default function App() {
       {
         showZoneModal && (
           <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-            <div className="glass-panel w-full max-w-md p-4 sm:p-6 rounded-2xl border border-gray-700 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+            <div className="glass-panel w-full max-w-md p-4 sm:p-6 rounded-2xl border border-gray-700 shadow-2xl space-y-4 max-h-[92dvh] overflow-y-auto">
               <div className="flex items-center justify-between border-b border-gray-800 pb-3">
                 <h3 className="font-bold text-white text-base flex items-center gap-2">
                   <CubesIcon className="w-5 h-5 text-cyan-400" />
@@ -6677,7 +7496,7 @@ export default function App() {
       {
         showStockpileModal && (
           <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-            <div className="glass-panel w-full max-w-md p-4 sm:p-6 rounded-2xl border border-gray-700 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+            <div className="glass-panel w-full max-w-md p-4 sm:p-6 rounded-2xl border border-gray-700 shadow-2xl space-y-4 max-h-[92dvh] overflow-y-auto">
               <div className="flex items-center justify-between border-b border-gray-800 pb-3">
                 <h3 className="font-bold text-white text-base flex items-center gap-2">
                   <Package className="w-5 h-5 text-indigo-400" />
@@ -7203,7 +8022,7 @@ export default function App() {
       {
         showAddFlightModal && (
           <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-            <div className="glass-panel w-full max-w-lg p-4 sm:p-6 rounded-2xl border border-gray-700 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+            <div className="glass-panel w-full max-w-lg p-4 sm:p-6 rounded-2xl border border-gray-700 shadow-2xl space-y-4 max-h-[92dvh] overflow-y-auto">
               <div className="flex items-center justify-between border-b border-gray-800 pb-3">
                 <h3 className="font-bold text-white text-base flex items-center gap-2">
                   <Plane className="w-5 h-5 text-blue-500" />
@@ -7478,7 +8297,7 @@ export default function App() {
 
           return (
             <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-              <div className="glass-panel w-full max-w-md p-4 sm:p-6 rounded-2xl border border-gray-700 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+              <div className="glass-panel w-full max-w-md p-4 sm:p-6 rounded-2xl border border-gray-700 shadow-2xl space-y-4 max-h-[92dvh] overflow-y-auto">
                 <div className="flex items-center justify-between border-b border-gray-800 pb-3">
                   <h3 className="font-bold text-white text-base flex items-center gap-2">
                     <Upload className="w-5 h-5 text-blue-400" />
@@ -7898,9 +8717,112 @@ export default function App() {
               <p className={theme === 'light' ? 'text-slate-700' : 'text-gray-200'}>
                 Le informamos que este acceso corresponde a una{' '}
                 <strong className="text-amber-400 font-semibold">versión de prueba</strong>{' '}
-                habilitada por un{' '}
-                <strong className="text-amber-400 font-semibold">periodo de 1 mes</strong>.
+                {trialNoticeTokenInfo?.hasToken ? (
+                  <>
+                    habilitada con un periodo de activación de{' '}
+                    <strong className="text-amber-400 font-semibold">
+                      {trialNoticeTokenInfo.periodSummary}
+                    </strong>
+                    .
+                  </>
+                ) : (
+                  <>
+                    habilitada por un{' '}
+                    <strong className="text-amber-400 font-semibold">periodo de 1 mes</strong>.
+                  </>
+                )}
               </p>
+
+              {trialNoticeTokenInfo && (
+                <div
+                  className={`rounded-xl border p-4 space-y-3 ${
+                    trialNoticeTokenInfo.isExpired
+                      ? theme === 'light'
+                        ? 'bg-red-50 border-red-200'
+                        : 'bg-red-950/30 border-red-500/40'
+                      : theme === 'light'
+                        ? 'bg-slate-50 border-slate-200'
+                        : 'bg-[#0b0f17] border-gray-800'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-0.5 min-w-0">
+                      <div
+                        className={`text-[11px] font-semibold uppercase tracking-wider ${
+                          theme === 'light' ? 'text-slate-500' : 'text-gray-400'
+                        }`}
+                      >
+                        Periodo de activación del token
+                      </div>
+                      <div
+                        className={`text-sm font-bold ${
+                          theme === 'light' ? 'text-slate-900' : 'text-white'
+                        }`}
+                      >
+                        {trialNoticeTokenInfo.periodSummary}
+                      </div>
+                      <div
+                        className={`text-xs ${
+                          theme === 'light' ? 'text-slate-600' : 'text-gray-400'
+                        }`}
+                      >
+                        {trialNoticeTokenInfo.dateRangeLabel}
+                      </div>
+                    </div>
+
+                    <div
+                      className={`px-3 py-1.5 rounded-lg border text-xs font-bold shrink-0 text-right ${
+                        trialNoticeTokenInfo.isExpired
+                          ? theme === 'light'
+                            ? 'bg-red-100 text-red-700 border-red-300'
+                            : 'bg-red-500/15 text-red-400 border-red-500/35'
+                          : trialNoticeTokenInfo.isUnlimited
+                            ? theme === 'light'
+                              ? 'bg-emerald-100 text-emerald-700 border-emerald-300'
+                              : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/35'
+                            : !trialNoticeTokenInfo.hasToken
+                              ? theme === 'light'
+                                ? 'bg-slate-200/70 text-slate-700 border-slate-300'
+                                : 'bg-gray-800 text-gray-300 border-gray-700'
+                              : trialNoticeTokenInfo.remainingDaysCount !== null &&
+                                  trialNoticeTokenInfo.remainingDaysCount <= 5
+                                ? theme === 'light'
+                                  ? 'bg-amber-100 text-amber-800 border-amber-300'
+                                  : 'bg-amber-500/15 text-amber-400 border-amber-500/40'
+                                : theme === 'light'
+                                  ? 'bg-cyan-100 text-cyan-800 border-cyan-300'
+                                  : 'bg-cyan-500/15 text-cyan-400 border-cyan-500/35'
+                      }`}
+                    >
+                      {trialNoticeTokenInfo.remainingLabel}
+                    </div>
+                  </div>
+
+                  {trialNoticeTokenInfo.progressPct !== null && (
+                    <div className="space-y-1">
+                      <div
+                        className={`h-2 w-full rounded-full overflow-hidden ${
+                          theme === 'light' ? 'bg-slate-200' : 'bg-gray-800'
+                        }`}
+                      >
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            trialNoticeTokenInfo.isExpired
+                              ? 'bg-red-500'
+                              : trialNoticeTokenInfo.isUnlimited
+                                ? 'bg-emerald-500'
+                                : trialNoticeTokenInfo.remainingDaysCount !== null &&
+                                    trialNoticeTokenInfo.remainingDaysCount <= 5
+                                  ? 'bg-amber-400'
+                                  : 'bg-cyan-400'
+                          }`}
+                          style={{ width: `${trialNoticeTokenInfo.progressPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <p className={theme === 'light' ? 'text-slate-600' : 'text-gray-300'}>
                 Si desea seguir utilizando la plataforma durante más tiempo o ampliar el periodo de acceso, por favor póngase en contacto con nuestro equipo en:
@@ -7964,6 +8886,242 @@ export default function App() {
             }}
           />
         </Suspense>
+      )}
+
+      {/* FIXED MOBILE BOTTOM NAVIGATION BAR (< md) */}
+      <nav
+        aria-label="Navegación principal móvil"
+        className="mobile-bottom-nav md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-600/70 backdrop-blur-md pb-safe shadow-[0_-6px_22px_rgba(0,0,0,0.45)]"
+      >
+        <div className="grid auto-cols-fr grid-flow-col items-stretch gap-1.5 px-1.5 py-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              setActiveTab('tab-flights');
+            }}
+            className={`mobile-nav-btn min-h-[48px] py-1 px-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 text-[10px] transition active:scale-[0.96] cursor-pointer ${
+              activeTab === 'tab-flights'
+                ? 'mobile-nav-btn-active mobile-nav-btn-active-blue font-bold text-white'
+                : 'mobile-nav-btn-idle font-semibold text-white'
+            }`}
+          >
+            <Plane className="w-4 h-4 shrink-0 mobile-nav-icon mobile-nav-icon-sky" strokeWidth={2.3} />
+            <span className="truncate max-w-full">Vuelos</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              setActiveTab('tab-dashboard');
+            }}
+            className={`mobile-nav-btn min-h-[48px] py-1 px-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 text-[10px] transition active:scale-[0.96] cursor-pointer ${
+              activeTab === 'tab-dashboard'
+                ? 'mobile-nav-btn-active mobile-nav-btn-active-blue font-bold text-white'
+                : 'mobile-nav-btn-idle font-semibold text-white'
+            }`}
+          >
+            <CubesIcon className="w-4 h-4 shrink-0 mobile-nav-icon mobile-nav-icon-violet" />
+            <span className="truncate max-w-full">Acopios</span>
+          </button>
+
+          {canAccessViewer3d && (
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMoreOpen(false);
+                setActiveTab('tab-viewer3d');
+              }}
+              className={`mobile-nav-btn min-h-[48px] py-1 px-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 text-[10px] transition active:scale-[0.96] cursor-pointer ${
+                activeTab === 'tab-viewer3d'
+                  ? 'mobile-nav-btn-active mobile-nav-btn-active-cyan font-bold text-white'
+                  : 'mobile-nav-btn-idle font-semibold text-white'
+              }`}
+            >
+              <Box className="w-4 h-4 shrink-0 mobile-nav-icon mobile-nav-icon-cyan" strokeWidth={2.3} />
+              <span className="truncate max-w-full">3D</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              setActiveTab('tab-downloads');
+            }}
+            className={`mobile-nav-btn min-h-[48px] py-1 px-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 text-[10px] transition active:scale-[0.96] cursor-pointer ${
+              activeTab === 'tab-downloads'
+                ? 'mobile-nav-btn-active mobile-nav-btn-active-blue font-bold text-white'
+                : 'mobile-nav-btn-idle font-semibold text-white'
+            }`}
+          >
+            <Download className="w-4 h-4 shrink-0 mobile-nav-icon mobile-nav-icon-rose" strokeWidth={2.3} />
+            <span className="truncate max-w-full">Archivos</span>
+          </button>
+
+          {authenticatedRole === 'admin' ? (
+            <button
+              type="button"
+              onClick={() => setMobileMoreOpen((prev) => !prev)}
+              className={`mobile-nav-btn min-h-[48px] py-1 px-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 text-[10px] transition active:scale-[0.96] cursor-pointer ${
+                mobileMoreOpen ||
+                activeTab === 'tab-web-viewer' ||
+                activeTab === 'tab-clients-admin' ||
+                activeTab === 'tab-settings'
+                  ? 'mobile-nav-btn-active mobile-nav-btn-active-amber font-bold text-white'
+                  : 'mobile-nav-btn-idle font-semibold text-white'
+              }`}
+              aria-expanded={mobileMoreOpen}
+            >
+              <MoreHorizontal className="w-4 h-4 shrink-0 mobile-nav-icon mobile-nav-icon-amber" strokeWidth={2.5} />
+              <span className="truncate max-w-full">Más</span>
+            </button>
+          ) : (
+            canAccessWebViewer && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  setActiveTab('tab-web-viewer');
+                }}
+                className={`mobile-nav-btn min-h-[48px] py-1 px-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 text-[10px] transition active:scale-[0.96] cursor-pointer ${
+                  activeTab === 'tab-web-viewer'
+                    ? 'mobile-nav-btn-active mobile-nav-btn-active-cyan font-bold text-white'
+                    : 'mobile-nav-btn-idle font-semibold text-white'
+                }`}
+              >
+                <Globe className="w-4 h-4 shrink-0 mobile-nav-icon mobile-nav-icon-cyan" strokeWidth={2.3} />
+                <span className="truncate max-w-full">Web</span>
+              </button>
+            )
+          )}
+        </div>
+      </nav>
+
+      {/* MOBILE "MÁS" BOTTOM SHEET (Admin extra tabs, role toggle & profile info) */}
+      {mobileMoreOpen && authenticatedRole === 'admin' && (
+        <div
+          className="md:hidden fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-end"
+          onClick={() => setMobileMoreOpen(false)}
+        >
+          <div
+            className="w-full bg-[#111827] border-t border-gray-700 rounded-t-2xl p-4 pb-safe space-y-3 shadow-2xl max-h-[82dvh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-gray-800 pb-2.5">
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-white truncate">{loggedUserName}</p>
+                <p className="text-[11px] font-mono text-blue-400 truncate">
+                  {userEmail || (loggedUsername ? `@${loggedUsername}` : '@admin')} · INGEODRON v6.30
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen(false)}
+                className="p-2 text-gray-400 hover:text-white rounded-lg cursor-pointer"
+                aria-label="Cerrar menú"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Role Preview Switcher */}
+            <div className="bg-[#0b0f17] border border-gray-800 rounded-xl p-2 flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-gray-300 pl-1">Modo de vista:</span>
+              <div className="inline-flex bg-[#111827] p-0.5 rounded-lg border border-gray-700 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCurrentUserRole('admin');
+                    showToast('Perfil Cambiado', 'Modo Administrador / Técnico');
+                  }}
+                  className={`px-3 py-1.5 rounded-md font-semibold transition cursor-pointer ${
+                    currentUserRole === 'admin'
+                      ? 'bg-blue-600 text-white'
+                      : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  Admin
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCurrentUserRole('manager');
+                    if (activeTab === 'tab-clients-admin' || activeTab === 'tab-settings') {
+                      setActiveTab('tab-flights');
+                    }
+                    showToast('Perfil Cambiado', 'Vista previa Modo Cliente');
+                  }}
+                  className={`px-3 py-1.5 rounded-md font-semibold transition cursor-pointer ${
+                    currentUserRole === 'manager'
+                      ? 'bg-amber-600 text-white'
+                      : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  Cliente
+                </button>
+              </div>
+            </div>
+
+            {/* Extra Navigation Links */}
+            <div className="space-y-2">
+              {canAccessWebViewer && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('tab-web-viewer');
+                    setMobileMoreOpen(false);
+                  }}
+                  className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border text-left text-xs font-semibold flex items-center gap-3 transition cursor-pointer ${
+                    activeTab === 'tab-web-viewer'
+                      ? 'bg-cyan-500/20 border-cyan-500/50 text-cyan-300'
+                      : 'bg-[#0b0f17] border-gray-800 text-gray-200'
+                  }`}
+                >
+                  <Globe className="w-4 h-4 text-cyan-400 shrink-0" />
+                  <span>{webViewerTabNum}. Visor Web del Vuelo</span>
+                </button>
+              )}
+
+              {currentUserRole === 'admin' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('tab-clients-admin');
+                      setMobileMoreOpen(false);
+                    }}
+                    className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border text-left text-xs font-semibold flex items-center gap-3 transition cursor-pointer ${
+                      activeTab === 'tab-clients-admin'
+                        ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
+                        : 'bg-[#0b0f17] border-gray-800 text-gray-200'
+                    }`}
+                  >
+                    <Users className="w-4 h-4 text-amber-400 shrink-0" />
+                    <span>{clientsTabNum}. Administración de Clientes y Explotaciones</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('tab-settings');
+                      setMobileMoreOpen(false);
+                    }}
+                    className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border text-left text-xs font-semibold flex items-center gap-3 transition cursor-pointer ${
+                      activeTab === 'tab-settings'
+                        ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                        : 'bg-[#0b0f17] border-gray-800 text-gray-200'
+                    }`}
+                  >
+                    <Sliders className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>{settingsTabNum}. Configuración de Parámetros y Materiales</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

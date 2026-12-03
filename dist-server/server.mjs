@@ -3609,12 +3609,29 @@ function writeUsers(users, options) {
     if (newPlainPassword) {
       nextHash = hashPassword(newPlainPassword);
     }
-    const { password: _omitted, passwordHash: _oldHash, ...rest } = u;
+    const {
+      password: _omitted,
+      passwordHash: _oldHash,
+      directLinkTokenId: incomingTokenId,
+      directLinkActivatedAt: incomingActivatedAt,
+      directLinkValidityDays: incomingValidityDays,
+      directLinkExpiresAt: incomingExpiresAt,
+      ...rest
+    } = u;
+    const isClientRole = u.role === "client";
+    const resolvedTokenId = isClientRole ? options?.allowDirectLinkMutation ? incomingTokenId : existing?.directLinkTokenId : void 0;
+    const resolvedActivatedAt = isClientRole && resolvedTokenId ? options?.allowDirectLinkMutation ? incomingActivatedAt : existing?.directLinkActivatedAt : void 0;
+    const resolvedValidityDays = isClientRole && resolvedTokenId ? options?.allowDirectLinkMutation ? incomingValidityDays : existing?.directLinkValidityDays : void 0;
+    const resolvedExpiresAt = isClientRole && resolvedTokenId ? options?.allowDirectLinkMutation ? incomingExpiresAt : existing?.directLinkExpiresAt : void 0;
     return {
       ...rest,
       username: cleanUsername || existing?.username || (cleanEmail ? cleanEmail.split("@")[0] : `user${u.id}`),
       email: cleanEmail,
-      ...nextHash ? { passwordHash: nextHash } : {}
+      ...nextHash ? { passwordHash: nextHash } : {},
+      ...resolvedTokenId ? { directLinkTokenId: resolvedTokenId } : {},
+      ...resolvedTokenId && resolvedActivatedAt ? { directLinkActivatedAt: resolvedActivatedAt } : {},
+      ...resolvedTokenId && resolvedValidityDays !== void 0 ? { directLinkValidityDays: resolvedValidityDays } : {},
+      ...resolvedTokenId && resolvedExpiresAt !== void 0 ? { directLinkExpiresAt: resolvedExpiresAt } : {}
     };
   });
   writeJsonFileAtomicSync(USERS_FILE_PATH, sanitized);
@@ -3707,6 +3724,46 @@ function verifySessionToken(token) {
     const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
     if (!payload || !payload.exp || payload.exp < Math.floor(Date.now() / 1e3)) {
       return null;
+    }
+    return payload;
+  } catch {
+    return null;
+  }
+}
+function generateDirectLinkToken(userId, tokenId, expiresAtMs) {
+  const payload = {
+    type: "direct_link",
+    userId,
+    tokenId,
+    iat: Math.floor(Date.now() / 1e3),
+    ...expiresAtMs !== null ? { exp: Math.floor(expiresAtMs / 1e3) } : {}
+  };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const signature = crypto.createHmac("sha256", SESSION_SECRET).update(encoded).digest("base64url");
+  return `${encoded}.${signature}`;
+}
+function verifyDirectLinkToken(token) {
+  if (!token || typeof token !== "string" || token.length > 2048) return null;
+  const dotIndex = token.indexOf(".");
+  if (dotIndex === -1) return null;
+  const encoded = token.slice(0, dotIndex);
+  const signature = token.slice(dotIndex + 1);
+  if (!encoded || !signature) return null;
+  const expectedSig = crypto.createHmac("sha256", SESSION_SECRET).update(encoded).digest("base64url");
+  const bSig = Buffer.from(signature);
+  const bExpected = Buffer.from(expectedSig);
+  if (bSig.length !== bExpected.length || !crypto.timingSafeEqual(bSig, bExpected)) {
+    return null;
+  }
+  try {
+    const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+    if (!payload || payload.type !== "direct_link" || typeof payload.userId !== "number" || !Number.isFinite(payload.userId) || typeof payload.tokenId !== "string" || payload.tokenId.length < 8) {
+      return null;
+    }
+    if (payload.exp !== void 0) {
+      if (typeof payload.exp !== "number" || payload.exp < Math.floor(Date.now() / 1e3)) {
+        return null;
+      }
     }
     return payload;
   } catch {
@@ -4490,6 +4547,7 @@ function isHttpsRequest(req) {
 async function startServer() {
   const app = express();
   app.disable("x-powered-by");
+  app.set("trust proxy", 1);
   app.use((_req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
@@ -4501,7 +4559,7 @@ async function startServer() {
   app.get("/api/health", (_req, res) => {
     res.json({
       ok: true,
-      version: "5.52",
+      version: "6.30",
       filesRootDir: FILES_ROOT_DIR,
       storageDir: STORAGE_DIR,
       security: {
@@ -4561,7 +4619,13 @@ async function startServer() {
         "Set-Cookie",
         `ingeodron_session_token=${token}; Path=/; ${cookieAttrs}; Max-Age=${7 * 24 * 3600}`
       );
-      const { password: _, passwordHash: __, ...safeUser } = matched;
+      const {
+        password: _,
+        passwordHash: __,
+        directLinkTokenId: _tokenId,
+        ...safeUserBase
+      } = matched;
+      const safeUser = matched.role === "admin" && matched.directLinkTokenId ? { ...safeUserBase, directLinkTokenId: matched.directLinkTokenId } : safeUserBase;
       res.json({
         ok: true,
         token,
@@ -4570,6 +4634,75 @@ async function startServer() {
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Error al autenticar usuario.";
+      res.status(500).json({ error: msg });
+    }
+  });
+  app.post("/api/auth/direct-link", (req, res) => {
+    try {
+      const attemptKey = `direct-link::${getClientIpKey(req)}`;
+      const now = Date.now();
+      const existingBucket = loginAttemptsByKey.get(attemptKey);
+      if (existingBucket && existingBucket.blockedUntil > now) {
+        const retryAfterSec = Math.max(1, Math.ceil((existingBucket.blockedUntil - now) / 1e3));
+        res.setHeader("Retry-After", String(retryAfterSec));
+        res.status(429).json({
+          error: "Demasiados intentos con enlaces inv\xE1lidos. Espera unos minutos antes de volver a intentarlo.",
+          code: "RATE_LIMITED"
+        });
+        return;
+      }
+      const rawToken = typeof req.body?.token === "string" ? req.body.token.trim() : "";
+      const payload = verifyDirectLinkToken(rawToken);
+      const users = readUsers();
+      const matched = payload ? users.find((u) => u.id === payload.userId) : void 0;
+      const clients = readClients();
+      const matchedClient = matched?.clientId ? clients.find((c) => c.id === matched.clientId) : void 0;
+      let tokenIdMatches = false;
+      if (payload && matched?.directLinkTokenId) {
+        const a = Buffer.from(matched.directLinkTokenId);
+        const b = Buffer.from(payload.tokenId);
+        tokenIdMatches = a.length === b.length && crypto.timingSafeEqual(a, b);
+      }
+      let notExpiredOnRecord = true;
+      if (matched?.directLinkExpiresAt) {
+        const expMs = Date.parse(matched.directLinkExpiresAt);
+        notExpiredOnRecord = Number.isFinite(expMs) && expMs > now;
+      }
+      if (!payload || !matched || matched.active === false || matched.role !== "client" || !matchedClient || !tokenIdMatches || !notExpiredOnRecord) {
+        const currentBucket = existingBucket && now - existingBucket.windowStart <= LOGIN_WINDOW_MS ? existingBucket : { failures: 0, windowStart: now, blockedUntil: 0 };
+        currentBucket.failures += 1;
+        if (currentBucket.failures >= LOGIN_MAX_FAILURES) {
+          currentBucket.blockedUntil = now + LOGIN_BLOCK_MS;
+        }
+        loginAttemptsByKey.set(attemptKey, currentBucket);
+        res.status(401).json({
+          error: "El enlace de acceso directo no es v\xE1lido, ha sido revocado o ha caducado. Solicita un nuevo enlace al administrador.",
+          code: "INVALID_DIRECT_LINK"
+        });
+        return;
+      }
+      loginAttemptsByKey.delete(attemptKey);
+      const clientFolder = buildClientFolderName(matchedClient.code, matchedClient.name);
+      const sessionToken = generateSessionToken(matched, matchedClient);
+      const cookieAttrs = isHttpsRequest(req) ? "HttpOnly; SameSite=None; Secure; Partitioned" : "HttpOnly; SameSite=Lax";
+      res.setHeader(
+        "Set-Cookie",
+        `ingeodron_session_token=${sessionToken}; Path=/; ${cookieAttrs}; Max-Age=${7 * 24 * 3600}`
+      );
+      const {
+        password: _,
+        passwordHash: __,
+        directLinkTokenId: _tokenId,
+        ...safeUser
+      } = matched;
+      res.json({
+        ok: true,
+        token: sessionToken,
+        user: safeUser,
+        clientFolder
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Error al validar el enlace de acceso directo.";
       res.status(500).json({ error: msg });
     }
   });
@@ -4648,6 +4781,111 @@ async function startServer() {
     writeUsers(bodyUsers);
     res.json({ ok: true, count: bodyUsers.length });
   });
+  app.post("/api/auth/users/:id/direct-link", requireAuth, requireAdmin, (req, res) => {
+    try {
+      const targetUserId = Number(req.params.id);
+      if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
+        res.status(400).json({ error: "Identificador de usuario inv\xE1lido." });
+        return;
+      }
+      const users = readUsers();
+      const targetIndex = users.findIndex((u) => u.id === targetUserId);
+      if (targetIndex === -1) {
+        res.status(404).json({ error: "Usuario no encontrado." });
+        return;
+      }
+      const targetUser = users[targetIndex];
+      if (targetUser.role !== "client") {
+        res.status(400).json({
+          error: "Los enlaces de acceso directo solo se permiten para cuentas de tipo Cliente."
+        });
+        return;
+      }
+      if (!targetUser.clientId) {
+        res.status(400).json({
+          error: "Asigna primero una empresa cliente al usuario antes de generar su enlace directo."
+        });
+        return;
+      }
+      const rawValidity = req.body?.validityDays;
+      let expiresAtMs = null;
+      let directLinkExpiresAt = null;
+      let directLinkValidityDays = null;
+      if (rawValidity === null || rawValidity === 0 || rawValidity === "unlimited") {
+        expiresAtMs = null;
+        directLinkExpiresAt = null;
+        directLinkValidityDays = null;
+      } else {
+        const parsedDays = rawValidity === void 0 ? 30 : Number(rawValidity);
+        if (!Number.isFinite(parsedDays) || parsedDays < 1 || parsedDays > 3650) {
+          res.status(400).json({
+            error: "Periodo de validez inv\xE1lido. Indica entre 1 y 3650 d\xEDas o selecciona acceso sin caducidad."
+          });
+          return;
+        }
+        const wholeDays = Math.round(parsedDays);
+        directLinkValidityDays = wholeDays;
+        expiresAtMs = Date.now() + wholeDays * 24 * 60 * 60 * 1e3;
+        directLinkExpiresAt = new Date(expiresAtMs).toISOString();
+      }
+      const tokenId = crypto.randomBytes(12).toString("hex");
+      const directLinkActivatedAt = (/* @__PURE__ */ new Date()).toISOString();
+      const updatedUsers = users.map(
+        (u, idx) => idx === targetIndex ? {
+          ...u,
+          directLinkTokenId: tokenId,
+          directLinkActivatedAt,
+          directLinkValidityDays,
+          directLinkExpiresAt
+        } : u
+      );
+      writeUsers(updatedUsers, { allowDirectLinkMutation: true });
+      const token = generateDirectLinkToken(targetUser.id, tokenId, expiresAtMs);
+      res.json({
+        ok: true,
+        userId: targetUser.id,
+        token,
+        tokenId,
+        activatedAt: directLinkActivatedAt,
+        validityDays: directLinkValidityDays,
+        expiresAt: directLinkExpiresAt
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "No se pudo generar el enlace directo.";
+      res.status(500).json({ error: msg });
+    }
+  });
+  app.delete("/api/auth/users/:id/direct-link", requireAuth, requireAdmin, (req, res) => {
+    try {
+      const targetUserId = Number(req.params.id);
+      if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
+        res.status(400).json({ error: "Identificador de usuario inv\xE1lido." });
+        return;
+      }
+      const users = readUsers();
+      const targetIndex = users.findIndex((u) => u.id === targetUserId);
+      if (targetIndex === -1) {
+        res.status(404).json({ error: "Usuario no encontrado." });
+        return;
+      }
+      const updatedUsers = users.map((u, idx) => {
+        if (idx !== targetIndex) return u;
+        const {
+          directLinkTokenId: _t,
+          directLinkActivatedAt: _a,
+          directLinkValidityDays: _v,
+          directLinkExpiresAt: _e,
+          ...rest
+        } = u;
+        return rest;
+      });
+      writeUsers(updatedUsers, { allowDirectLinkMutation: true });
+      res.json({ ok: true, userId: targetUserId });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "No se pudo revocar el enlace directo.";
+      res.status(500).json({ error: msg });
+    }
+  });
   app.post("/api/auth/sync-clients", requireAuth, requireAdmin, (req, res) => {
     const bodyClients = req.body?.clients;
     if (Array.isArray(bodyClients)) {
@@ -4684,9 +4922,10 @@ async function startServer() {
       }
       const scopedClientId = authUser.clientId;
       const scopedClients = scopedClientId ? allClients.filter((c) => c.id === scopedClientId) : [];
-      const scopedUsers = allUsers.filter(
-        (u) => u.id === authUser.userId || scopedClientId && u.clientId === scopedClientId
-      );
+      const scopedUsers = allUsers.filter((u) => u.id === authUser.userId || scopedClientId && u.clientId === scopedClientId).map((u) => {
+        const { directLinkTokenId: _t, ...publicClientUser } = u;
+        return publicClientUser;
+      });
       const scopedQuarries = scopedClientId ? portalData.quarries.filter((q) => q.clientId === scopedClientId) : [];
       const quarryIds = new Set(scopedQuarries.map((q) => q.id));
       const scopedZones = portalData.zones.filter((z) => quarryIds.has(z.quarryId));
@@ -5223,7 +5462,7 @@ async function startServer() {
       }
     };
   }
-  function registerDeliverableOnDisk(meta, expectedSize, alreadyExists) {
+  function registerDeliverableOnDisk(meta, expectedSize) {
     if (!fs2.existsSync(meta.finalDestPath)) {
       throw new Error("El archivo no se encontr\xF3 en el servidor tras finalizar la escritura.");
     }
@@ -5324,7 +5563,7 @@ async function startServer() {
           return;
         }
         moveFileSafe(uploadedFile.path, meta.finalDestPath);
-        const { bytesStored, record } = registerDeliverableOnDisk(meta, uploadedFile.size, alreadyExists);
+        const { bytesStored, record } = registerDeliverableOnDisk(meta, uploadedFile.size);
         res.status(alreadyExists ? 200 : 201).json({
           verified: true,
           bytesStored,
@@ -5562,8 +5801,7 @@ async function startServer() {
       moveFileSafe(assembledPath, sessionMeta.finalDestPath);
       const { bytesStored, record } = registerDeliverableOnDisk(
         sessionMeta,
-        sessionMeta.totalSize,
-        alreadyExists
+        sessionMeta.totalSize
       );
       res.status(alreadyExists ? 200 : 201).json({
         verified: true,

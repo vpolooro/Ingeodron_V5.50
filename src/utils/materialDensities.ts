@@ -466,38 +466,6 @@ export function saveMaterialDensityCatalog(entries: MaterialDensityEntry[]): Mat
   return sanitized;
 }
 
-export function upsertMaterialDensityEntry(
-  input: Omit<MaterialDensityEntry, 'id'> & { id?: string }
-): MaterialDensityEntry[] {
-  const current = getMaterialDensityCatalog();
-  const isEdit = Boolean(input.id && current.some((item) => item.id === input.id));
-  const entry = sanitizeMaterialEntry(
-    isEdit
-      ? input
-      : {
-          ...input,
-          id: `mat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        }
-  );
-
-  const next = isEdit
-    ? current.map((item) => (item.id === entry.id ? entry : item))
-    : [...current, entry];
-
-  return saveMaterialDensityCatalog(next);
-}
-
-export function deleteMaterialDensityEntry(id: string): MaterialDensityEntry[] {
-  const current = getMaterialDensityCatalog();
-  const next = current.filter((item) => item.id !== id);
-  return saveMaterialDensityCatalog(next);
-}
-
-export function resetMaterialDensityCatalog(): MaterialDensityEntry[] {
-  const defaults = MATERIAL_DENSITY_CATALOG.map((item) => ({ ...item }));
-  return saveMaterialDensityCatalog(defaults);
-}
-
 export function getMaterialCategories(entries?: readonly MaterialDensityEntry[]): string[] {
   const source = entries ?? getMaterialDensityCatalog();
   const seen = new Set<string>();

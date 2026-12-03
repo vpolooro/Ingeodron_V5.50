@@ -87,7 +87,7 @@ export const FlightWebViewer: React.FC<FlightWebViewerProps> = ({
   }, [currentFlight, zones, quarries]);
 
   return (
-    <section className="flex-1 flex flex-col min-h-[calc(100vh-145px)] gap-3">
+    <section className="flex-1 flex flex-col min-h-[calc(100dvh-195px)] md:min-h-[calc(100vh-145px)] gap-3">
       {/* Top Toolbar */}
       <div className="glass-panel p-3 sm:p-4 rounded-xl border border-gray-800 space-y-3 shrink-0">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -131,9 +131,9 @@ export const FlightWebViewer: React.FC<FlightWebViewerProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
             {surveys.length > 0 && (
-              <label className="inline-flex items-center gap-1.5 text-xs text-gray-300">
+              <label className="flex sm:inline-flex items-center gap-1.5 text-xs text-gray-300 w-full sm:w-auto">
                 <Plane className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                 <span className="hidden sm:inline font-medium whitespace-nowrap">Vuelo:</span>
                 <select
@@ -142,7 +142,7 @@ export const FlightWebViewer: React.FC<FlightWebViewerProps> = ({
                     const id = parseInt(e.target.value, 10);
                     if (!Number.isNaN(id)) onSelectFlight(id);
                   }}
-                  className="bg-[#0b0f17] border border-gray-700 rounded-lg px-2.5 py-1.5 text-xs text-white font-medium cursor-pointer max-w-[220px] truncate"
+                  className="flex-1 sm:flex-none bg-[#0b0f17] border border-gray-700 rounded-lg px-2.5 py-2 sm:py-1.5 text-xs text-white font-medium cursor-pointer w-full sm:w-auto sm:max-w-[220px] truncate"
                   title="Cambiar vuelo mostrado en el visor web"
                 >
                   {surveys.map((s) => {
@@ -162,7 +162,7 @@ export const FlightWebViewer: React.FC<FlightWebViewerProps> = ({
                 <button
                   type="button"
                   onClick={() => setReloadNonce((n) => n + 1)}
-                  className="px-2.5 py-1.5 bg-[#0b0f17] hover:bg-gray-800 text-gray-200 border border-gray-700 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+                  className="min-h-[38px] sm:min-h-0 px-3 sm:px-2.5 py-1.5 bg-[#0b0f17] hover:bg-gray-800 text-gray-200 border border-gray-700 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
                   title="Recargar página web integrada"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isIframeLoading ? 'animate-spin text-cyan-400' : ''}`} />
@@ -172,7 +172,7 @@ export const FlightWebViewer: React.FC<FlightWebViewerProps> = ({
                   href={safeUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="px-2.5 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0 shadow"
+                  className="min-h-[38px] sm:min-h-0 px-3 sm:px-2.5 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0 shadow"
                   title="Abrir esta página web en una pestaña externa del navegador"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
@@ -185,7 +185,7 @@ export const FlightWebViewer: React.FC<FlightWebViewerProps> = ({
               <button
                 type="button"
                 onClick={() => onEditFlight(currentFlight)}
-                className="px-2.5 py-1.5 bg-gray-800 hover:bg-gray-700 text-sky-300 border border-gray-700 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+                className="min-h-[38px] sm:min-h-0 px-3 sm:px-2.5 py-1.5 bg-gray-800 hover:bg-gray-700 text-sky-300 border border-gray-700 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
                 title="Configurar o modificar el enlace web de este vuelo"
               >
                 <Edit className="w-3.5 h-3.5" />
@@ -203,7 +203,7 @@ export const FlightWebViewer: React.FC<FlightWebViewerProps> = ({
                 {safeUrl}
               </span>
             </div>
-            <span className="text-[11px] text-gray-400 whitespace-nowrap shrink-0">
+            <span className="text-[11px] text-gray-400 whitespace-normal sm:whitespace-nowrap sm:shrink-0">
               Si la web externa impide mostrarse integrada, usa <strong className="text-gray-200">Abrir aparte</strong>.
             </span>
           </div>
@@ -212,7 +212,7 @@ export const FlightWebViewer: React.FC<FlightWebViewerProps> = ({
 
       {/* Embedded Web Viewport or Empty State */}
       {safeUrl && currentFlight ? (
-        <div className="glass-panel rounded-xl border border-gray-800 flex-1 flex flex-col overflow-hidden relative min-h-[520px]">
+        <div className="glass-panel rounded-xl border border-gray-800 flex-1 flex flex-col overflow-hidden relative min-h-[380px] sm:min-h-[520px]">
           {isIframeLoading && (
             <div className="absolute inset-x-0 top-0 z-10 bg-[#0b0f17]/85 backdrop-blur-sm border-b border-gray-800 px-3 py-2 flex items-center gap-2 text-xs text-cyan-300">
               <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -223,7 +223,7 @@ export const FlightWebViewer: React.FC<FlightWebViewerProps> = ({
             key={`${currentFlight.id}-${safeUrl}-${reloadNonce}`}
             src={safeUrl}
             title={`Página web del vuelo ${currentFlight.flightCode}`}
-            className="w-full flex-1 min-h-[520px] bg-white border-0"
+            className="w-full flex-1 min-h-[380px] sm:min-h-[520px] bg-white border-0"
             allow="fullscreen; geolocation; clipboard-read; clipboard-write"
             allowFullScreen
             referrerPolicy="no-referrer-when-downgrade"
@@ -232,7 +232,7 @@ export const FlightWebViewer: React.FC<FlightWebViewerProps> = ({
           />
         </div>
       ) : (
-        <div className="glass-panel rounded-xl border border-gray-800 flex-1 min-h-[420px] flex items-center justify-center p-6">
+        <div className="glass-panel rounded-xl border border-gray-800 flex-1 min-h-[340px] sm:min-h-[420px] flex items-center justify-center p-4 sm:p-6">
           <div className="max-w-lg w-full text-center space-y-4">
             <div className="w-12 h-12 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 flex items-center justify-center mx-auto">
               {currentFlight ? <Globe className="w-6 h-6" /> : <AlertCircle className="w-6 h-6" />}

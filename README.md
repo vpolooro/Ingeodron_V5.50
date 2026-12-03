@@ -1,4 +1,4 @@
-# INGEODRON - Portal de Gestión Topográfica, Fotogrametría y Cubicación (v6.20)
+# INGEODRON - Portal de Gestión Topográfica, Fotogrametría y Cubicación (v6.30)
 
 Plataforma profesional web de fotogrametría con dron, visor 3D interactivo de mallas y nubes de puntos, visor 2D de ortofotos georreferenciadas con curvas de nivel, cálculo volumétrico de acopios y control de acceso multi-cliente aislado.
 
@@ -78,16 +78,23 @@ La aplicación estará accesible en: `http://localhost:3000`
 
 ---
 
-## 🐳 Despliegue con Docker
+## 🐳 Despliegue con Docker Compose en Servidor Linux
 
-### Construcción y arranque local con Docker Compose:
+### Instalación automática directa desde GitHub (solo Linux):
 ```bash
+curl -fsSL https://raw.githubusercontent.com/vpolooro/Ingeodron_V5.50/main/install-docker.sh | bash
+```
+
+### Construcción y arranque manual con Docker Compose:
+```bash
+git clone https://github.com/vpolooro/Ingeodron_V5.50.git
+cd Ingeodron_V5.50
 docker compose up -d --build
 ```
 
 El servicio levantará el servidor Node en el puerto `3000` (o el configurado en `.env`).
 
-Para más detalles, consulta la [Guía de Docker](file:///c:/Users/vpolo/Downloads/igeodron_ver-4/DOCKER.md).
+Para más detalles, consulta la [Guía de Docker](./DOCKER.md).
 
 ---
 

@@ -1,9 +1,9 @@
 # ==============================================================================
-# DOCKERFILE MULTI-STAGE — PORTAL INGEODRON (v6.20)
+# DOCKERFILE MULTI-STAGE — PORTAL INGEODRON (v6.30)
+# Compilación local en servidor:
+#   docker build -t ingeodron-portal:6.30 .
 # Compilación directa desde GitHub:
-#   docker build -t ingeodron-portal:6.20 https://github.com/vpolooro/Ingeodron_V5.50.git#main
-# Compilación local:
-#   docker build -t ingeodron-portal:6.20 .
+#   docker build -t ingeodron-portal:6.30 https://github.com/vpolooro/Ingeodron_V5.50.git#main
 # ==============================================================================
 
 # ------------------------------------------------------------------------------
@@ -15,28 +15,33 @@ WORKDIR /app
 
 ENV NODE_OPTIONS=--max-old-space-size=2048
 
-# Copiar manifiestos para aprovechar la caché de capas de Docker
+# Copiar manifiestos primero para aprovechar la caché de capas de Docker
 COPY package.json package-lock.json* .npmrc* ./
 
 # Instalar todas las dependencias necesarias para compilar frontend y backend
 RUN npm install --include=dev --legacy-peer-deps --no-audit --no-fund
 
-# Copiar el código fuente y compilar frontend (dist/) + servidor (dist-server/)
+# Copiar código fuente y compilar frontend (dist/) + servidor (dist-server/)
 COPY . .
 RUN mkdir -p public \
  && NODE_ENV=production npm run build \
  && npm run build:server
 
 # ------------------------------------------------------------------------------
-# Etapa 2: Imagen final de producción (Node 22 puro + Express + SPA)
+# Etapa 2: Imagen final de producción (Node 22 + Express + SPA compilada)
 # ------------------------------------------------------------------------------
 FROM node:22-bookworm-slim AS runner
+
+LABEL org.opencontainers.image.title="Portal INGEODRON" \
+      org.opencontainers.image.description="Portal de Gestión Topográfica, Fotogrametría y Cubicación" \
+      org.opencontainers.image.version="6.30"
 
 WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=3000
 ENV FILES_ROOT_DIR=/app/storage
+ENV TZ=Europe/Madrid
 ENV NODE_OPTIONS=--max-old-space-size=1536
 
 # Instalar únicamente dependencias de producción limpias

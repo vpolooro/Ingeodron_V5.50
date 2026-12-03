@@ -10,6 +10,7 @@ dist-server
 .aistudio
 storage
 docker-compose*.yml
+install-docker.sh
 DOCKER.md
 README.md
 modos_visor.md

@@ -78,7 +78,7 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
     }
   }, [disabled, open]);
 
-  const zoneById = useMemo(() => new Map(zones.map((z) => [z.id, z])), [zones]);
+  const getFlightName = (f: Survey) => f.notes?.trim() || f.flightCode;
 
   const summaryLabel = useMemo(() => {
     if (flights.length === 0) return emptyLabel;
@@ -86,16 +86,17 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
       const selected = flights.filter((f) => selectedFlightIds.includes(f.id));
       if (selected.length === 1) {
         const f = selected[0];
+        const name = getFlightName(f);
         if (variant === 'header') {
-          return `${f.flightCode} (${formatDateEu(f.surveyDate)})`;
+          return `${formatDateEu(f.surveyDate)} · ${name}`;
         }
         const zCodes = formatSurveyZoneCodesLabel(f, zones);
-        return `${f.flightCode} (${formatDateEu(f.surveyDate)})${zCodes ? ` · ${zCodes}` : ''}`;
+        return `${formatDateEu(f.surveyDate)} · ${name}${zCodes ? ` · ${zCodes}` : ''}`;
       }
       if (selected.length > 1) {
         const preview = selected
           .slice(0, 2)
-          .map((f) => f.flightCode)
+          .map((f) => getFlightName(f))
           .join(', ');
         return `${selected.length} vuelos (${preview}${selected.length > 2 ? '…' : ''})`;
       }
@@ -109,6 +110,7 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
     return flights.filter((f) => {
       const fZones = getSurveyZones(f, zones);
       return (
+        getFlightName(f).toLowerCase().includes(q) ||
         f.flightCode.toLowerCase().includes(q) ||
         formatDateEu(f.surveyDate).toLowerCase().includes(q) ||
         fZones.some(
@@ -166,7 +168,9 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
       {open && (
         <div
           className={`absolute top-full mt-2.5 z-50 ${
-            isHeader ? 'w-96 max-w-[92vw] text-xs p-2.5' : 'w-80 max-w-[90vw] text-[11px] p-2'
+            isHeader
+              ? 'w-full sm:w-96 min-w-[260px] max-w-[calc(100vw-24px)] text-xs p-2.5'
+              : 'w-full sm:w-80 min-w-[260px] max-w-[calc(100vw-24px)] text-[11px] p-2'
           } bg-[#0f1623] border border-gray-700 rounded-xl shadow-2xl space-y-2 ${
             align === 'right' ? 'left-0 sm:left-auto sm:right-0' : 'left-0'
           }`}
@@ -184,7 +188,7 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
                       onSelectPreset(p.value);
                       setOpen(false);
                     }}
-                    className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between transition cursor-pointer ${
+                    className={`w-full text-left px-2.5 py-2.5 sm:py-1.5 rounded-lg flex items-center justify-between transition cursor-pointer ${
                       active
                         ? 'bg-emerald-600/20 text-emerald-300 font-semibold border border-emerald-500/40'
                         : 'text-gray-300 hover:bg-gray-800/80 hover:text-white'
@@ -215,7 +219,7 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Buscar código, fecha o zona..."
+                placeholder="Buscar nombre, fecha o zona..."
                 className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg px-2.5 py-1 text-[11px] text-white placeholder-gray-500 outline-none focus:border-emerald-500"
               />
             )}
@@ -248,7 +252,7 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
                       <button
                         type="button"
                         onClick={() => onToggleFlight(flight.id)}
-                        className="flex-1 min-w-0 text-left px-2 py-1.5 flex items-center gap-2 cursor-pointer"
+                        className="flex-1 min-w-0 text-left px-2 py-2.5 sm:py-1.5 flex items-center gap-2 cursor-pointer"
                       >
                         <span
                           className={`w-3.5 h-3.5 rounded flex items-center justify-center border shrink-0 ${
@@ -259,10 +263,10 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
                         >
                           {isChecked && <Check className="w-2.5 h-2.5" />}
                         </span>
-                        <span className="font-mono truncate">{flight.flightCode}</span>
-                        <span className="text-[10px] text-gray-400 shrink-0">
-                          ({formatDateEu(flight.surveyDate)})
+                        <span className="font-mono text-[11px] text-emerald-300/90 shrink-0 tabular-nums">
+                          {formatDateEu(flight.surveyDate)}
                         </span>
+                        <span className="truncate">{getFlightName(flight)}</span>
                         {fZoneLabel && (
                           <span
                             title={fZones.map((z) => z.name).join(', ')}
@@ -280,8 +284,8 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
                             onSelectSingle(flight.id);
                             setOpen(false);
                           }}
-                          className="mr-1.5 px-1.5 py-0.5 rounded text-[9px] font-semibold bg-gray-800 hover:bg-emerald-600 text-gray-300 hover:text-white border border-gray-700 hover:border-emerald-500 opacity-0 group-hover:opacity-100 focus:opacity-100 transition cursor-pointer shrink-0"
-                          title={`Seleccionar únicamente el vuelo ${flight.flightCode}`}
+                          className="mr-1.5 px-2 py-1 sm:px-1.5 sm:py-0.5 rounded text-[10px] sm:text-[9px] font-semibold bg-gray-800 hover:bg-emerald-600 text-gray-300 hover:text-white border border-gray-700 hover:border-emerald-500 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition cursor-pointer shrink-0"
+                          title={`Seleccionar únicamente el vuelo ${getFlightName(flight)}`}
                         >
                           Solo
                         </button>
@@ -304,7 +308,7 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
                   setQuery('');
                   setOpen(false);
                 }}
-                className="px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed text-gray-200 text-[10px] font-semibold inline-flex items-center gap-1 transition cursor-pointer"
+                className="px-3 py-1.5 sm:px-2 sm:py-1 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed text-gray-200 text-[11px] sm:text-[10px] font-semibold inline-flex items-center gap-1 transition cursor-pointer"
               >
                 <RotateCcw className="w-3 h-3" />
                 {clearLabel}
@@ -315,7 +319,7 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-semibold transition cursor-pointer"
+              className="px-3.5 py-1.5 sm:px-2.5 sm:py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] sm:text-[10px] font-semibold transition cursor-pointer"
             >
               Aplicar
             </button>
