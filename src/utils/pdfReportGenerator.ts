@@ -154,6 +154,310 @@ function drawPdfThumbInBox(
   }
 }
 
+interface ZonePdfAccent {
+  primary: [number, number, number];
+  tint: [number, number, number];
+  border: [number, number, number];
+}
+
+const ZONE_PDF_ACCENT_PALETTE: ZonePdfAccent[] = [
+  { primary: [3, 105, 161], tint: [224, 242, 254], border: [125, 211, 252] },   // Sky
+  { primary: [15, 118, 110], tint: [204, 251, 241], border: [94, 234, 212] },   // Teal
+  { primary: [67, 56, 202], tint: [224, 231, 255], border: [165, 180, 252] },   // Indigo
+  { primary: [109, 40, 217], tint: [237, 233, 254], border: [196, 181, 253] },  // Violet
+  { primary: [190, 18, 60], tint: [255, 228, 230], border: [253, 164, 175] },   // Rose
+  { primary: [14, 116, 144], tint: [207, 250, 254], border: [103, 232, 249] },  // Cyan
+];
+
+function getZonePdfAccent(index: number): ZonePdfAccent {
+  const safeIdx = ((index % ZONE_PDF_ACCENT_PALETTE.length) + ZONE_PDF_ACCENT_PALETTE.length) % ZONE_PDF_ACCENT_PALETTE.length;
+  return ZONE_PDF_ACCENT_PALETTE[safeIdx];
+}
+
+interface PdfHeaderFlightItem {
+  date: string;
+  name: string;
+}
+
+interface PdfHeaderZoneItem {
+  name: string;
+  quarryName?: string;
+}
+
+/**
+ * Draws a boxed subtitle immediately below the main report title:
+ *  - Left side: Flight name(s) larger on top, flight date(s) aligned below — without flight code or VUELO prefix
+ *  - Right side: Compact Sky tag + smaller per-zone tinted inline pills — without zone codes
+ */
+function drawFlightAndZonesSubtitle(
+  doc: jsPDF,
+  opts: {
+    startY: number;
+    margin: number;
+    contentWidth: number;
+    pageHeight: number;
+    flights: PdfHeaderFlightItem[];
+    zones: PdfHeaderZoneItem[];
+  }
+): number {
+  const { margin, contentWidth, pageHeight, flights, zones } = opts;
+  let curY = opts.startY;
+
+  // Deduplicate flights preserving order (date + flight name only, no codes)
+  const uniqueFlightsMap = new Map<string, PdfHeaderFlightItem>();
+  flights.forEach((f) => {
+    const formattedDate = f.date ? formatDateEu(f.date) : 'Sin fecha';
+    const cleanName = (f.name || '').trim() || 'Sin vuelo';
+    const key = `${formattedDate}|${cleanName.toLowerCase()}`;
+    if (!uniqueFlightsMap.has(key)) {
+      uniqueFlightsMap.set(key, { date: formattedDate, name: cleanName });
+    }
+  });
+  const uniqueFlights = Array.from(uniqueFlightsMap.values());
+  const isSingleFlight = uniqueFlights.length <= 1;
+
+  const onlyFlight = uniqueFlights[0] || {
+    date: 'Sin fecha asignada',
+    name: 'Sin vuelo seleccionado',
+  };
+  const uniqueDates = Array.from(new Set(uniqueFlights.map((f) => f.date).filter(Boolean)));
+  const flightDatePart = isSingleFlight
+    ? onlyFlight.date || 'Sin fecha'
+    : uniqueDates.length <= 2
+    ? uniqueDates.join(', ')
+    : `${uniqueDates[0]} – ${uniqueDates[uniqueDates.length - 1]}`;
+
+  const uniqueFlightNames = Array.from(new Set(uniqueFlights.map((f) => f.name).filter(Boolean)));
+  const maxShownFlights = 4;
+  const fullFlightNameText = isSingleFlight
+    ? onlyFlight.name
+    : uniqueFlightNames.length > maxShownFlights
+    ? `${uniqueFlightNames.slice(0, maxShownFlights).join(' · ')} (+${
+        uniqueFlightNames.length - maxShownFlights
+      } más)`
+    : uniqueFlightNames.join(' · ');
+
+  const effectiveZones: PdfHeaderZoneItem[] =
+    zones.length > 0 ? zones : [{ name: 'Sin zona asignada' }];
+
+  const boxPadX = 3.5;
+  const boxPadTop = 2.4;
+  const boxPadBottom = 2.4;
+  const innerWidth = contentWidth - boxPadX * 2;
+
+  const badgeH = 3.9;
+  const zoneBadgeW = effectiveZones.length === 1 ? 10.5 : 12.2;
+  const badgeGap = 1.6;
+  const minCenterGap = 4.5;
+
+  // Measure natural width of the left flight block (larger name on top, date aligned below)
+  const flightFontSize = 11.5;
+  const dateFontSize = 8.4;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(dateFontSize);
+  const dateW = doc.getTextWidth(flightDatePart);
+  doc.setFontSize(flightFontSize);
+  const flightNameNaturalW = doc.getTextWidth(fullFlightNameText);
+  const leftNaturalW = Math.max(dateW, flightNameNaturalW);
+
+  // Measure natural width of each zone chip (smaller compact typography)
+  const chipFontSize = 6.9;
+  const chipH = 3.9;
+  const chipGapX = 1.4;
+  const chipGapY = 1.2;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(chipFontSize);
+
+  const measuredChips = effectiveZones.map((z, idx) => {
+    const accent = getZonePdfAccent(idx);
+    const cleanName = (z.name || 'Sin nombre').trim();
+    const rawLabel = z.quarryName?.trim()
+      ? `${z.quarryName.trim()} — ${cleanName}`
+      : cleanName;
+    const labelW = doc.getTextWidth(rawLabel);
+    const chipW = Math.max(13, labelW + 5.2); // 1.9 dot center + 1.5 space + 1.8 right pad
+    return {
+      rawLabel,
+      accent,
+      chipW,
+    };
+  });
+
+  const rightSingleLineChipsW =
+    measuredChips.reduce((sum, c) => sum + c.chipW, 0) +
+    Math.max(0, measuredChips.length - 1) * chipGapX;
+  const rightNaturalW = zoneBadgeW + badgeGap + rightSingleLineChipsW;
+
+  // Decide horizontal space split inside innerWidth so Left (Flight) and Right (Zones) fit side-by-side cleanly
+  let leftMaxW: number;
+  let rightMaxW: number;
+
+  if (leftNaturalW + minCenterGap + rightNaturalW <= innerWidth) {
+    leftMaxW = leftNaturalW;
+    rightMaxW = rightNaturalW;
+  } else {
+    const minLeftShare = Math.min(leftNaturalW, innerWidth * 0.50);
+    const minRightShare = Math.min(rightNaturalW, innerWidth * 0.44);
+    if (minLeftShare + minCenterGap + minRightShare <= innerWidth) {
+      rightMaxW = Math.min(rightNaturalW, innerWidth - minLeftShare - minCenterGap);
+      leftMaxW = innerWidth - rightMaxW - minCenterGap;
+    } else {
+      rightMaxW = innerWidth * 0.44;
+      leftMaxW = innerWidth - rightMaxW - minCenterGap;
+    }
+  }
+
+  // Layout Right (Zones) into 1 or more right-aligned rows inside rightMaxW
+  interface PositionedChip {
+    label: string;
+    accent: ZonePdfAccent;
+    w: number;
+    row: number;
+  }
+  const positionedChips: PositionedChip[] = [];
+  let rIdx = 0;
+  let curRowUsedW = zoneBadgeW + badgeGap; // First row includes [ZONA]/[ZONAS] badge
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(chipFontSize);
+  measuredChips.forEach((mc) => {
+    const rowLimitW = rightMaxW;
+    const chipMaxAllowW = rowLimitW - (rIdx === 0 ? zoneBadgeW + badgeGap : 0);
+    const cappedW = Math.min(mc.chipW, Math.max(15, chipMaxAllowW));
+    const displayLabel =
+      mc.chipW > cappedW
+        ? (doc.splitTextToSize(mc.rawLabel, cappedW - 5.4) as string[])[0] || mc.rawLabel
+        : mc.rawLabel;
+
+    const neededW = (curRowUsedW > (rIdx === 0 ? zoneBadgeW + badgeGap : 0) ? chipGapX : 0) + cappedW;
+    if (curRowUsedW + neededW > rowLimitW + 0.1 && positionedChips.some((c) => c.row === rIdx)) {
+      rIdx += 1;
+      curRowUsedW = 0;
+    }
+
+    const rowChipsMaxW = rIdx === 0 ? rowLimitW - zoneBadgeW - badgeGap : rowLimitW;
+    const finalW = Math.min(cappedW, Math.max(15, rowChipsMaxW));
+    const finalLabel =
+      mc.chipW > finalW
+        ? (doc.splitTextToSize(mc.rawLabel, finalW - 5.4) as string[])[0] || mc.rawLabel
+        : displayLabel;
+
+    curRowUsedW +=
+      (curRowUsedW > (rIdx === 0 ? zoneBadgeW + badgeGap : 0) ? chipGapX : 0) + finalW;
+
+    positionedChips.push({
+      label: finalLabel,
+      accent: mc.accent,
+      w: finalW,
+      row: rIdx,
+    });
+  });
+
+  const rightRowCount = rIdx + 1;
+  const rightTotalH = rightRowCount * chipH + Math.max(0, rightRowCount - 1) * chipGapY;
+
+  // Layout Left (Flight: larger Name on top, Date aligned right below) inside leftMaxW
+  const leftTextStartX = margin + boxPadX;
+  const leftTextMaxW = Math.max(30, leftMaxW);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(flightFontSize);
+  const flightNameLines = (doc.splitTextToSize(fullFlightNameText, leftTextMaxW) as string[]).slice(
+    0,
+    2
+  );
+
+  doc.setFontSize(dateFontSize);
+  const flightDateLines = (doc.splitTextToSize(flightDatePart, leftTextMaxW) as string[]).slice(
+    0,
+    2
+  );
+
+  const flightLineH = 4.6;
+  const dateLineH = 3.7;
+  const dateStartOffsetY = flightNameLines.length * flightLineH + 0.4;
+  const leftTotalH = Math.max(
+    badgeH,
+    dateStartOffsetY + Math.max(1, flightDateLines.length) * dateLineH - 0.3
+  );
+  const blockBodyH = Math.max(leftTotalH, rightTotalH);
+  const boxH = boxPadTop + blockBodyH + boxPadBottom;
+
+  if (curY + boxH > pageHeight - 18) {
+    doc.addPage();
+    curY = 18;
+  }
+
+  // ---- DRAW OUTER SUBTITLE BOX ----
+  doc.setFillColor(248, 250, 252); // Slate-50
+  doc.setDrawColor(203, 213, 225); // Slate-300
+  doc.setLineWidth(0.3);
+  doc.roundedRect(margin, curY, contentWidth, boxH, 1.8, 1.8, 'FD');
+
+  const contentStartY = curY + boxPadTop;
+
+  // ---- DRAW LEFT: Larger Flight Name on top, Flight Date aligned beneath ----
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(flightFontSize);
+  doc.setTextColor(15, 23, 42); // Slate-900
+  if (flightNameLines.length > 0) {
+    doc.text(flightNameLines, leftTextStartX, contentStartY + 3.5);
+  }
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(dateFontSize);
+  doc.setTextColor(180, 83, 9); // Amber-700 for Flight Date
+  if (flightDateLines.length > 0) {
+    doc.text(flightDateLines, leftTextStartX, contentStartY + 3.5 + dateStartOffsetY);
+  }
+
+  // ---- DRAW RIGHT: ZONA / ZONAS (Right-aligned, smaller compact chips) ----
+  const rightEdgeX = margin + contentWidth - boxPadX;
+  const zoneBadgeText = effectiveZones.length === 1 ? 'ZONA' : 'ZONAS';
+  const rightOriginY = contentStartY + Math.max(0, (blockBodyH - rightTotalH) / 2);
+
+  for (let row = 0; row < rightRowCount; row++) {
+    const rowChips = positionedChips.filter((c) => c.row === row);
+    const chipsW =
+      rowChips.reduce((sum, c) => sum + c.w, 0) + Math.max(0, rowChips.length - 1) * chipGapX;
+    const totalRowW = (row === 0 ? zoneBadgeW + badgeGap : 0) + chipsW;
+    let drawX = rightEdgeX - totalRowW;
+    const drawY = rightOriginY + row * (chipH + chipGapY);
+
+    if (row === 0) {
+      doc.setFillColor(224, 242, 254); // Sky-100
+      doc.setDrawColor(125, 211, 252); // Sky-300
+      doc.setLineWidth(0.22);
+      doc.roundedRect(drawX, drawY, zoneBadgeW, badgeH, 0.9, 0.9, 'FD');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(5.9);
+      doc.setTextColor(3, 105, 161); // Sky-700
+      doc.text(zoneBadgeText, drawX + zoneBadgeW / 2, drawY + 2.75, { align: 'center' });
+      drawX += zoneBadgeW + badgeGap;
+    }
+
+    rowChips.forEach((chip) => {
+      doc.setFillColor(chip.accent.tint[0], chip.accent.tint[1], chip.accent.tint[2]);
+      doc.setDrawColor(chip.accent.border[0], chip.accent.border[1], chip.accent.border[2]);
+      doc.setLineWidth(0.2);
+      doc.roundedRect(drawX, drawY, chip.w, chipH, 0.9, 0.9, 'FD');
+
+      doc.setFillColor(chip.accent.primary[0], chip.accent.primary[1], chip.accent.primary[2]);
+      doc.circle(drawX + 2.0, drawY + chipH / 2, 0.68, 'F');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(chipFontSize);
+      doc.setTextColor(15, 23, 42); // Slate-900
+      doc.text(chip.label, drawX + 3.5, drawY + 2.75);
+
+      drawX += chip.w + chipGapX;
+    });
+  }
+
+  return curY + boxH + 4.5;
+}
+
 const COLIBRI_LOGO_SVG = `<svg width="384" height="248" viewBox="69 32 96 62" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <linearGradient id="wing" x1="71" y1="40" x2="129" y2="56" gradientUnits="userSpaceOnUse">
@@ -281,6 +585,84 @@ function drawColibriVectorFallback(
   const [ex, ey] = mapPt(144.8, 53.83);
   doc.setFillColor(255, 255, 255);
   doc.circle(ex, ey, Math.max(0.22, (0.92 / 96) * width), 'F');
+}
+
+function drawHeaderLogoAndContact(
+  doc: jsPDF,
+  colibriPng: string | null,
+  logoX: number,
+  logoY: number,
+  logoWidth: number
+): void {
+  const logoHeight = Number(((logoWidth * 62) / 96).toFixed(2));
+  if (colibriPng) {
+    try {
+      doc.addImage(colibriPng, 'PNG', logoX, logoY, logoWidth, logoHeight, undefined, 'FAST');
+    } catch {
+      drawColibriVectorFallback(doc, logoX, logoY, logoWidth, logoHeight);
+    }
+  } else {
+    drawColibriVectorFallback(doc, logoX, logoY, logoWidth, logoHeight);
+  }
+
+  const phoneText = '636 49 95 71';
+  const emailText = 'info@ingeodron.es';
+
+  const iconW = 2.1;
+  const iconGap = 1.0;
+  const textStartX = logoX + iconW + iconGap;
+  const textTargetW = Math.max(8, logoWidth - iconW - iconGap);
+
+  // Fit email font size so [icon + gap + emailText] spans logoWidth exactly
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(10);
+  const emailRefW = Math.max(1, doc.getTextWidth(emailText));
+  const contactFontSize = Math.min(8.2, (textTargetW / emailRefW) * 10);
+
+  const phoneY = logoY + logoHeight + 3.4;
+  const emailY = phoneY + 3.5;
+
+  // Phone handset icon (white)
+  const pX = logoX;
+  const pY = phoneY - 1.72;
+  doc.setFillColor(255, 255, 255);
+  doc.roundedRect(pX + 0.08, pY + 0.05, 0.72, 0.72, 0.18, 0.18, 'F');
+  doc.roundedRect(pX + 1.22, pY + 1.15, 0.72, 0.72, 0.18, 0.18, 'F');
+  doc.setDrawColor(255, 255, 255);
+  doc.setLineWidth(0.46);
+  doc.line(pX + 0.42, pY + 0.52, pX + 1.52, pY + 1.56);
+
+  // Draw phone number matching remaining width so [icon + phone] == logoWidth
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(contactFontSize);
+  doc.setTextColor(255, 255, 255);
+  const phoneChars = Array.from(phoneText);
+  const phoneCharWidths = phoneChars.map((ch) => doc.getTextWidth(ch));
+  const phoneNaturalW = phoneCharWidths.reduce((acc, w) => acc + w, 0);
+  const phoneExtraGap =
+    phoneChars.length > 1 ? (textTargetW - phoneNaturalW) / (phoneChars.length - 1) : 0;
+  let phoneCursorX = textStartX;
+  phoneChars.forEach((ch, idx) => {
+    doc.text(ch, phoneCursorX, phoneY);
+    phoneCursorX += phoneCharWidths[idx] + phoneExtraGap;
+  });
+
+  // Mail envelope icon (white)
+  const mX = logoX;
+  const mY = emailY - 1.48;
+  const mH = 1.5;
+  doc.setDrawColor(255, 255, 255);
+  doc.setLineWidth(0.24);
+  doc.roundedRect(mX, mY, iconW, mH, 0.2, 0.2, 'D');
+  doc.line(mX + 0.1, mY + 0.14, mX + iconW / 2, mY + mH * 0.58);
+  doc.line(mX + iconW / 2, mY + mH * 0.58, mX + iconW - 0.1, mY + 0.14);
+  doc.setLineWidth(0.2);
+
+  // Draw email directly after mail icon at exact textTargetW
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(contactFontSize);
+  doc.setTextColor(255, 255, 255);
+  doc.text(emailText, textStartX, emailY);
 }
 
 function computeChartNiceMax(rawMax: number): number {
@@ -1043,24 +1425,15 @@ export async function generateZonePdfReport({
   doc.setFillColor(245, 158, 11); // #f59e0b (text-amber-500)
   doc.rect(pageWidth * 0.62, 0, pageWidth * 0.38, 2.5, 'F');
 
-  // INGEODRON App Colibrí Logo
-  const logoWidth = 21;
-  const logoHeight = Number(((logoWidth * 62) / 96).toFixed(2));
-  const logoX = margin;
-  const logoY = 6.2;
+  // INGEODRON App Colibrí Logo + Contact (shifted left; width-matched phone & email below icon)
+  const logoWidth = 22.0;
+  const logoX = 5.5;
+  const logoY = 4.0;
   const colibriPng = await renderColibriLogoPngDataUrl();
-  if (colibriPng) {
-    try {
-      doc.addImage(colibriPng, 'PNG', logoX, logoY, logoWidth, logoHeight, undefined, 'FAST');
-    } catch {
-      drawColibriVectorFallback(doc, logoX, logoY, logoWidth, logoHeight);
-    }
-  } else {
-    drawColibriVectorFallback(doc, logoX, logoY, logoWidth, logoHeight);
-  }
+  drawHeaderLogoAndContact(doc, colibriPng, logoX, logoY, logoWidth);
 
   // Brand Name in exact App colors ("INGEO" blue-500 + "DRON" amber-500) & Subtitle
-  const brandX = margin + 23.5;
+  const brandX = logoX + logoWidth + 4.5;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(17);
   doc.setTextColor(59, 130, 246); // #3b82f6 (blue-500)
@@ -1069,12 +1442,14 @@ export async function generateZonePdfReport({
   doc.setTextColor(245, 158, 11); // #f59e0b (amber-500)
   doc.text('DRON', brandX + ingeoWidth, 13.5);
 
-  doc.setFontSize(8.2);
+  doc.setFontSize(6.8);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(255, 255, 255); // Pure white for maximum contrast against #0b0f17
+  doc.text('FOTOGRAMETRÍA CON DRON & GEOMÁTICA MINERA APLICADA', brandX, 17.8);
+  doc.setFontSize(6.4);
   doc.setFont('helvetica', 'normal');
-  doc.setTextColor(226, 232, 240); // Slate-200
-  doc.text('FOTOGRAVIMETRÍA CON DRON & GEOMÁTICA MINERA APLICADA', brandX, 18.4);
-  doc.setTextColor(148, 163, 184); // Slate-400
-  doc.text('SISTEMA OFICIAL DE CUBICACIÓN Y CONTROL TOPOGRÁFICO', brandX, 22.6);
+  doc.setTextColor(248, 250, 252); // Slate-50 high-contrast white
+  doc.text('SISTEMA OFICIAL DE CUBICACIÓN Y CONTROL TOPOGRÁFICO', brandX, 21.3);
 
   // Right Header Info (Report Reference)
   doc.setFontSize(9);
@@ -1091,14 +1466,34 @@ export async function generateZonePdfReport({
   let curY = 36.5;
 
   // ==========================================
-  // 2. DOCUMENT TITLE
+  // 2. DOCUMENT TITLE & FLIGHT / ZONES SUBTITLE
   // ==========================================
   doc.setTextColor(15, 23, 42); // Slate-900
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(18.5);
   doc.text('INFORME TÉCNICO DE CUBICACIÓN', margin, curY);
 
-  curY += 6.5;
+  curY += 3.2;
+
+  const headerFlightSources =
+    filteredSurveys.length > 0
+      ? filteredSurveys
+      : currentSurvey
+      ? [currentSurvey]
+      : [];
+  curY = drawFlightAndZonesSubtitle(doc, {
+    startY: curY,
+    margin,
+    contentWidth,
+    pageHeight,
+    flights: headerFlightSources.map((s) => ({
+      date: s.surveyDate,
+      name: getFlightDisplayName(s),
+    })),
+    zones: targetZones.map((z) => ({
+      name: z.name,
+    })),
+  });
 
   // ==========================================
   // 3. METADATA SECTIONS (1. Información de la Explotación & 2. Datos de Vuelo y Zona, stacked)
@@ -1111,12 +1506,17 @@ export async function generateZonePdfReport({
       valueColor?: [number, number, number];
       boldValue?: boolean;
     }>,
-    rightThumb?: PdfThumbnailAsset | null
+    rightThumb?: PdfThumbnailAsset | null,
+    thumbOpts?: {
+      alignTop?: boolean;
+      width?: number;
+      height?: number;
+    }
   ) => {
     const labelX = margin + 4.5;
     const valueX = margin + 52;
-    const thumbBoxW = rightThumb ? 34 : 0;
-    const thumbBoxH = rightThumb ? 21 : 0;
+    const thumbBoxW = rightThumb ? (thumbOpts?.width ?? 34) : 0;
+    const thumbBoxH = rightThumb ? (thumbOpts?.height ?? 21) : 0;
     const thumbGap = rightThumb ? 4 : 0;
     const valueMaxWidth = contentWidth - 56 - thumbBoxW - thumbGap;
     const lineHeight = 5.0;
@@ -1170,40 +1570,52 @@ export async function generateZonePdfReport({
 
     if (rightThumb) {
       const thumbX = margin + contentWidth - thumbBoxW - 3;
-      const thumbY = curY + (boxHeight - thumbBoxH) / 2;
+      const thumbY = thumbOpts?.alignTop
+        ? curY + 2.8
+        : curY + (boxHeight - thumbBoxH) / 2;
       drawPdfThumbInBox(doc, rightThumb, thumbX, thumbY, thumbBoxW, thumbBoxH);
     }
 
     curY += boxHeight + 4.5;
   };
 
-  drawMetadataPointsBlock('1. INFORMACIÓN DE LA EXPLOTACIÓN', [
-    {
-      label: 'Cliente / Titular',
-      value: `${client?.name || 'Sin cliente asignado'} (CIF: ${client?.cif || 'N/D'})`,
-      boldValue: true,
-    },
-    {
-      label: 'Explotación / Cantera',
-      value: `${quarry?.name || 'Sin explotación asignada'} (${quarry?.code || 'N/D'})`,
-      boldValue: true,
-    },
-    {
-      label: 'Ubicación Geográfica',
-      value: `${quarry?.location || 'N/D'}`,
-      boldValue: false,
-    },
-    {
-      label: 'Sistema de Referencia (CRS)',
-      value: effectiveCrs,
-      boldValue: false,
-    },
-    {
-      label: 'Contacto Técnico',
-      value: `${client?.contactName || 'Dpto. Técnico'} (${client?.contactEmail || 'N/D'})`,
-      boldValue: false,
-    },
-  ]);
+  const clientLogoUrl = client?.logoUrl?.trim() || '';
+  const clientLogoThumb = clientLogoUrl
+    ? await loadStockpileThumbnailForPdf(clientLogoUrl)
+    : null;
+
+  drawMetadataPointsBlock(
+    '1. INFORMACIÓN DE LA EXPLOTACIÓN',
+    [
+      {
+        label: 'Cliente / Titular',
+        value: `${client?.name || 'Sin cliente asignado'} (CIF: ${client?.cif || 'N/D'})`,
+        boldValue: true,
+      },
+      {
+        label: 'Explotación / Cantera',
+        value: `${quarry?.name || 'Sin explotación asignada'} (${quarry?.code || 'N/D'})`,
+        boldValue: true,
+      },
+      {
+        label: 'Ubicación Geográfica',
+        value: `${quarry?.location || 'N/D'}`,
+        boldValue: false,
+      },
+      {
+        label: 'Sistema de Referencia (CRS)',
+        value: effectiveCrs,
+        boldValue: false,
+      },
+      {
+        label: 'Contacto Técnico',
+        value: `${client?.contactName || 'Dpto. Técnico'} (${client?.contactEmail || 'N/D'})`,
+        boldValue: false,
+      },
+    ],
+    clientLogoThumb,
+    clientLogoThumb ? { alignTop: true, width: 34, height: 17 } : undefined
+  );
 
   const section2PhotoUrl = isPhotographic && uniqueFlightCodes.length <= 1
     ? currentSurvey?.photoUrl?.trim() ||
@@ -1221,12 +1633,13 @@ export async function generateZonePdfReport({
       {
         label: uniqueFlightCodes.length > 1 ? 'Vuelos' : 'Vuelo',
         value: activeFlightLabel,
-        valueColor: [14, 116, 144],
+        valueColor: [180, 83, 9], // Amber-700 to distinguish Flight from Zones
         boldValue: true,
       },
       {
-        label: 'Fecha',
+        label: 'Fecha de Vuelo',
         value: datesSummaryLabel,
+        valueColor: [15, 23, 42],
         boldValue: true,
       },
       {
@@ -1235,10 +1648,15 @@ export async function generateZonePdfReport({
         boldValue: false,
       },
       {
-        label: isMultiZone ? 'Zonas / Acopios' : 'Zona / Acopios',
+        label: isMultiZone ? 'Zonas de Vuelo' : 'Zona de Vuelo',
         value: isMultiZone
-          ? `${targetZones.length} zonas · ${filteredStockpiles.length} acopios`
-          : primaryZone.name,
+          ? `${targetZones.length} zonas (${targetZones
+              .map((z, idx) => `Z${idx + 1}: ${z.code ? `[${z.code}] ` : ''}${z.name}`)
+              .join(' · ')}) — ${filteredStockpiles.length} acopios`
+          : `Z1: ${primaryZone.code ? `[${primaryZone.code}] ` : ''}${primaryZone.name} (${filteredStockpiles.length} ${
+              filteredStockpiles.length === 1 ? 'acopio' : 'acopios'
+            })`,
+        valueColor: [3, 105, 161], // Sky-700 to distinguish Zones from Flight
         boldValue: true,
       },
     ],
@@ -1291,7 +1709,7 @@ export async function generateZonePdfReport({
   // ==========================================
   // 5. PER-ZONE TABLES & INDIVIDUAL ZONE BAR CHARTS
   // ==========================================
-  zoneSectionsData.forEach((zData) => {
+  zoneSectionsData.forEach((zData, zoneOrderIdx) => {
     const {
       zone: z,
       surveys: zSurveys,
@@ -1304,6 +1722,9 @@ export async function generateZonePdfReport({
       hasMaterialCost: zHasMaterialCost,
       totalCostEur: zTotalCostEur,
     } = zData;
+    const zoneAccent = getZonePdfAccent(zoneOrderIdx);
+    const zoneCodeBadge = z.code ? `Z${zoneOrderIdx + 1} · ${z.code}` : `Z${zoneOrderIdx + 1}`;
+    const zoneHeadingTitle = `${sectionIdx}. ZONA: ${z.name}`;
 
     const zoneHeaderPhotoUrl =
       isPhotographic && isMultiZone
@@ -1364,56 +1785,76 @@ export async function generateZonePdfReport({
         ? zoneUniqueFlightDates[0]
         : `${zoneUniqueFlightDates.length} fechas`;
 
-    const zoneBannerH = zoneHeaderThumb ? 23 : 13.5;
+    const zoneBannerH = zoneHeaderThumb ? 23.5 : 15.0;
 
-    doc.setFillColor(241, 245, 249); // Slate-100
-    doc.setDrawColor(203, 213, 225); // Slate-300
+    doc.setFillColor(240, 249, 255); // Sky-50
+    doc.setDrawColor(zoneAccent.border[0], zoneAccent.border[1], zoneAccent.border[2]);
+    doc.setLineWidth(0.3);
     doc.roundedRect(margin, curY, contentWidth, zoneBannerH, 1.5, 1.5, 'FD');
-    doc.setFillColor(14, 116, 144); // Cyan-700 left accent stripe
-    doc.rect(margin, curY, 2.2, zoneBannerH, 'F');
+    doc.setFillColor(zoneAccent.primary[0], zoneAccent.primary[1], zoneAccent.primary[2]);
+    doc.rect(margin, curY, 2.4, zoneBannerH, 'F');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.2);
+    const zBadgeW = Math.max(10, doc.getTextWidth(zoneCodeBadge) + 4.4);
+    doc.roundedRect(margin + 4.5, curY + 2.5, zBadgeW, 4.8, 0.9, 0.9, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.text(zoneCodeBadge, margin + 4.5 + zBadgeW / 2, curY + 5.85, { align: 'center' });
+
+    const titleStartX = margin + 4.5 + zBadgeW + 2.4;
 
     if (zoneHeaderThumb) {
       const thumbW = 30;
       const thumbH = 18;
       const thumbX = margin + contentWidth - thumbW - 2.5;
       const thumbY = curY + (zoneBannerH - thumbH) / 2;
-      const textMaxW = contentWidth - 4.5 - thumbW - 6;
+      const textMaxW = contentWidth - (titleStartX - margin) - thumbW - 6;
 
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10);
       doc.setTextColor(15, 23, 42);
-      const titleLine = doc.splitTextToSize(`${sectionIdx}. ZONA ${z.name}`, textMaxW) as string[];
-      doc.text(titleLine[0] || `${sectionIdx}. ZONA ${z.name}`, margin + 4.5, curY + 7.8);
+      const titleLine = doc.splitTextToSize(zoneHeadingTitle, textMaxW) as string[];
+      doc.text(titleLine[0] || zoneHeadingTitle, titleStartX, curY + 6.1);
+
+      const metaAvailW = contentWidth - 4.5 - thumbW - 6;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.9);
+      doc.setTextColor(180, 83, 9); // Amber-700 for Flight reference
+      const flightRefLines = doc.splitTextToSize(`VUELO: ${zoneFlightText}`, metaAvailW) as string[];
+      doc.text(flightRefLines[0] || `VUELO: ${zoneFlightText}`, margin + 4.5, curY + 12.2);
 
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8.2);
+      doc.setFontSize(8.0);
       doc.setTextColor(71, 85, 105);
-      const metaLines = doc.splitTextToSize(
-        `Densidad media: ${formatEsNumber(dens, 2)} t/m³  ·  Acopios: ${zStockpiles.length}  ·  Vuelo: ${zoneFlightText}`,
-        textMaxW
-      ) as string[];
-      doc.text(metaLines.slice(0, 2), margin + 4.5, curY + 13.6);
+      doc.text(
+        `Densidad media: ${formatEsNumber(dens, 2)} t/m³  ·  Acopios: ${zStockpiles.length}`,
+        margin + 4.5,
+        curY + 17.5
+      );
 
       drawPdfThumbInBox(doc, zoneHeaderThumb, thumbX, thumbY, thumbW, thumbH, [148, 163, 184]);
     } else {
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(10);
       doc.setTextColor(15, 23, 42);
-      const titleLine = doc.splitTextToSize(`${sectionIdx}. ZONA ${z.name}`, contentWidth - 8) as string[];
-      doc.text(titleLine[0] || `${sectionIdx}. ZONA ${z.name}`, margin + 4.5, curY + 5.6);
+      const titleMaxW = contentWidth - (titleStartX - margin) - 4;
+      const titleLine = doc.splitTextToSize(zoneHeadingTitle, titleMaxW) as string[];
+      doc.text(titleLine[0] || zoneHeadingTitle, titleStartX, curY + 6.1);
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.9);
+      doc.setTextColor(180, 83, 9); // Amber-700
+      const flightMeta = `VUELO: ${zoneFlightText}`;
+      const zoneStatsMeta = `Densidad media: ${formatEsNumber(dens, 2)} t/m³  ·  Acopios: ${zStockpiles.length}`;
+      const statsW = doc.getTextWidth(zoneStatsMeta);
+      const maxFlightMetaW = Math.max(40, contentWidth - 10 - statsW);
+      const flightMetaLines = doc.splitTextToSize(flightMeta, maxFlightMetaW) as string[];
+      doc.text(flightMetaLines[0] || flightMeta, margin + 4.5, curY + 11.8);
 
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8.2);
+      doc.setFontSize(8.0);
       doc.setTextColor(71, 85, 105);
-      const metaLine = doc.splitTextToSize(
-        `Densidad media: ${formatEsNumber(dens, 2)} t/m³  ·  Acopios: ${zStockpiles.length}  ·  Vuelo: ${zoneFlightText}`,
-        contentWidth - 8
-      ) as string[];
-      doc.text(
-        metaLine[0] || `Densidad media: ${formatEsNumber(dens, 2)} t/m³  ·  Acopios: ${zStockpiles.length}`,
-        margin + 4.5,
-        curY + 10.8
-      );
+      doc.text(zoneStatsMeta, margin + contentWidth - 3.5, curY + 11.8, { align: 'right' });
     }
 
     curY += zoneBannerH + 2.5;
@@ -2676,22 +3117,37 @@ export async function generateZonePdfReport({
       const drawZoneBanner = (
         yPos: number,
         z: Zone,
+        zoneOrderIdx: number,
         flightName: string,
         surveyDate: string,
         stockpileCount: number,
         zoneThumb: PdfThumbnailAsset | null
       ): number => {
         const hasPhoto = isPhotographic && Boolean(zoneThumb);
-        const bannerH = hasPhoto ? 18.5 : 8.2;
-        doc.setFillColor(224, 242, 254); // Sky-100
-        doc.setDrawColor(125, 211, 252); // Sky-300
-        doc.setLineWidth(0.25);
+        const bannerH = hasPhoto ? 18.5 : 8.6;
+        const zoneAccent = getZonePdfAccent(zoneOrderIdx);
+        const zoneBadgeText = z.code ? `Z${zoneOrderIdx + 1} · ${z.code}` : `Z${zoneOrderIdx + 1}`;
+        doc.setFillColor(240, 249, 255); // Sky-50
+        doc.setDrawColor(zoneAccent.border[0], zoneAccent.border[1], zoneAccent.border[2]);
+        doc.setLineWidth(0.28);
         doc.roundedRect(margin, yPos, contentWidth, bannerH, 1.2, 1.2, 'FD');
+        doc.setFillColor(zoneAccent.primary[0], zoneAccent.primary[1], zoneAccent.primary[2]);
+        doc.rect(margin, yPos, 2.0, bannerH, 'F');
 
         const dateLabel = surveyDate ? formatDateEu(surveyDate) : 'Sin fecha';
-        const subtitleText = `${truncateChartText(flightName, 32)} (${dateLabel}) · ${stockpileCount} ${
+        const subtitleText = `Vuelo: ${truncateChartText(flightName, 28)} (${dateLabel}) · ${stockpileCount} ${
           stockpileCount === 1 ? 'acopio' : 'acopios'
         }`;
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.0);
+        const zPillW = Math.max(9, doc.getTextWidth(zoneBadgeText) + 3.8);
+        const zPillY = hasPhoto ? yPos + 2.8 : yPos + 1.9;
+        doc.roundedRect(margin + 3.6, zPillY, zPillW, 4.6, 0.8, 0.8, 'F');
+        doc.setTextColor(255, 255, 255);
+        doc.text(zoneBadgeText, margin + 3.6 + zPillW / 2, zPillY + 3.3, { align: 'center' });
+
+        const zTitleX = margin + 3.6 + zPillW + 2.2;
 
         if (hasPhoto && zoneThumb) {
           const thumbW = 25;
@@ -2701,11 +3157,11 @@ export async function generateZonePdfReport({
 
           doc.setFont('helvetica', 'bold');
           doc.setFontSize(9.0);
-          doc.setTextColor(3, 105, 161); // Sky-700
+          doc.setTextColor(zoneAccent.primary[0], zoneAccent.primary[1], zoneAccent.primary[2]);
           doc.text(
-            truncateChartText(`ZONA ${z.name}`, 54),
-            margin + 3.8,
-            yPos + 7.2
+            truncateChartText(`ZONA ${z.name}`, 48),
+            zTitleX,
+            yPos + 6.4
           );
 
           doc.setFont('helvetica', 'normal');
@@ -2716,17 +3172,17 @@ export async function generateZonePdfReport({
           drawPdfThumbInBox(doc, zoneThumb, thumbX, thumbY, thumbW, thumbH, [125, 211, 252]);
         } else {
           doc.setFont('helvetica', 'normal');
-          doc.setFontSize(7.9);
+          doc.setFontSize(7.8);
           doc.setTextColor(51, 65, 85);
           const subW = doc.getTextWidth(subtitleText);
-          doc.text(subtitleText, margin + contentWidth - 3.5, yPos + 5.5, { align: 'right' });
+          doc.text(subtitleText, margin + contentWidth - 3.5, yPos + 5.6, { align: 'right' });
 
           doc.setFont('helvetica', 'bold');
           doc.setFontSize(8.8);
-          doc.setTextColor(3, 105, 161); // Sky-700
-          const maxZoneW = Math.max(35, contentWidth - 3.5 - 3.5 - subW - 4);
+          doc.setTextColor(zoneAccent.primary[0], zoneAccent.primary[1], zoneAccent.primary[2]);
+          const maxZoneW = Math.max(35, contentWidth - (zTitleX - margin) - 3.5 - subW - 4);
           const zoneLines = doc.splitTextToSize(`ZONA ${z.name}`, maxZoneW) as string[];
-          doc.text(zoneLines[0] || `ZONA ${z.name}`, margin + 3.5, yPos + 5.5);
+          doc.text(zoneLines[0] || `ZONA ${z.name}`, zTitleX, yPos + 5.6);
         }
         return yPos + bannerH + 1.8;
       };
@@ -2807,9 +3263,11 @@ export async function generateZonePdfReport({
             annexY = drawAnnexHeader(18, true);
           }
 
+          const matchedZoneIdx = targetZones.findIndex((tz) => tz.id === zGroup.zone.id);
           annexY = drawZoneBanner(
             annexY,
             zGroup.zone,
+            matchedZoneIdx >= 0 ? matchedZoneIdx : 0,
             fGroup.flightName,
             fGroup.surveyDate,
             zGroup.entries.length,
@@ -2828,6 +3286,7 @@ export async function generateZonePdfReport({
               annexY = drawZoneBanner(
                 annexY,
                 z,
+                matchedZoneIdx >= 0 ? matchedZoneIdx : 0,
                 fGroup.flightName,
                 fGroup.surveyDate,
                 zGroup.entries.length,
@@ -3156,7 +3615,8 @@ export async function generateZonePdfReport({
   // 8B. OFFICIAL ENGINEERING CERTIFICATION & VISADO (Always at end & bottom of final page)
   // ==========================================
   {
-    const certBoxH = 26;
+    const collabLogoThumb = await loadStockpileThumbnailForPdf('/assets/aistudio/logo2_e6b26d75.jpg');
+    const certBoxH = 29;
     const certTargetY = pageHeight - 13.5 - certBoxH;
     if (finalContentY + 4 > certTargetY) {
       doc.addPage();
@@ -3168,31 +3628,96 @@ export async function generateZonePdfReport({
     doc.setLineWidth(0.3);
     doc.roundedRect(margin, certY, contentWidth, certBoxH, 2, 2, 'FD');
 
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9.2);
-    doc.setTextColor(30, 41, 59);
-    doc.text('CERTIFICACIÓN TÉCNICA Y GARANTÍA DE EXACTITUD GEOMÉTRICA', margin + 4, certY + 6.2);
+    const dividerX = margin + contentWidth - 65;
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.25);
+    doc.line(dividerX, certY + 3.0, dividerX, certY + certBoxH - 3.0);
 
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.2);
-    doc.setTextColor(71, 85, 105);
-    doc.text(
+    // Left column: Technical Certification & CSV
+    const leftX = margin + 4;
+    const leftMaxW = dividerX - leftX - 3.0;
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.6);
+    doc.setTextColor(30, 41, 59);
+    const certTitleLines = doc.splitTextToSize(
+      'CERTIFICACIÓN TÉCNICA Y GARANTÍA DE EXACTITUD GEOMÉTRICA',
+      leftMaxW
+    ) as string[];
+    doc.text(certTitleLines, leftX, certY + 6.4);
+
+    let leftCurY = certY + 6.4 + certTitleLines.length * 3.8 + 1.8;
+    const certStatements = [
       'Cálculo volumétrico efectuado conforme a la norma UNE-EN de Topografía y Minería.',
-      margin + 4,
-      certY + 11.8
-    );
-    doc.text(
       'Vuelos ejecutados mediante levantamiento fotogramétrico con dron.',
-      margin + 4,
-      certY + 16.8
-    );
-    doc.text(
       `Código Seguro de Verificación (CSV): ING-CLOUDSQL-${
         isMultiZone ? `EXP-${quarry?.id || 0}` : primaryZone.id
       }-${Date.now().toString(36).toUpperCase()}`,
-      margin + 4,
-      certY + 21.8
-    );
+    ];
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.7);
+    doc.setTextColor(71, 85, 105);
+    certStatements.forEach((stmt) => {
+      const lines = doc.splitTextToSize(stmt, leftMaxW) as string[];
+      doc.text(lines, leftX, leftCurY);
+      leftCurY += lines.length * 3.5 + 1.4;
+    });
+
+    // Right column: Collaborating Company & Logo
+    const collabAreaX = dividerX + 3.0;
+    const collabAreaRight = margin + contentWidth - 3.0;
+    const collabAreaW = collabAreaRight - collabAreaX;
+
+    const collabLogoW = collabLogoThumb ? 24.5 : 0;
+    const collabLogoH = collabLogoThumb ? 22.5 : 0;
+    const collabLogoGap = collabLogoThumb ? 2.5 : 0;
+    const collabTextW = collabAreaW - collabLogoW - collabLogoGap;
+    const collabTextCenterX = collabAreaX + collabTextW / 2;
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.0);
+    const companyLines = doc.splitTextToSize(
+      'INGEOMIN DESARROLLOS Y PROYECTOS, S.L.',
+      collabTextW
+    ) as string[];
+
+    const kickerHeight = 3.2;
+    const kickerGap = 1.4;
+    const companyLineStep = 3.5;
+    const totalCollabTextH =
+      kickerHeight + kickerGap + Math.max(1, companyLines.length - 1) * companyLineStep + 2.4;
+    const textStartY = certY + (certBoxH - totalCollabTextH) / 2 + 2.2;
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(5.7);
+    doc.setTextColor(14, 116, 144); // Cyan-700 matching report section accent
+    doc.text('EMPRESA DEL GRUPO', collabTextCenterX, textStartY, { align: 'center' });
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.0);
+    doc.setTextColor(15, 23, 42); // Slate-900
+    companyLines.forEach((line, idx) => {
+      doc.text(line, collabTextCenterX, textStartY + kickerHeight + kickerGap + idx * companyLineStep, {
+        align: 'center',
+      });
+    });
+
+    if (collabLogoThumb) {
+      const collabLogoX = collabAreaRight - collabLogoW;
+      const collabLogoY = certY + (certBoxH - collabLogoH) / 2;
+      drawPdfThumbInBox(
+        doc,
+        collabLogoThumb,
+        collabLogoX,
+        collabLogoY,
+        collabLogoW,
+        collabLogoH,
+        [226, 232, 240],
+        [255, 255, 255],
+        0.8
+      );
+    }
   }
 
   // ==========================================
@@ -3217,7 +3742,7 @@ export async function generateZonePdfReport({
     doc.setFontSize(7.8);
     doc.setTextColor(148, 163, 184);
     doc.text(
-      ' Topografía y Drones S.L. - Informe Técnico Confidencial',
+      ' Topografia y Drones - Informe Técnico Confidencial',
       margin + fIngeoW + fDronW,
       pageHeight - 5
     );
@@ -3303,64 +3828,86 @@ export async function generateFlightsListPdfReport(
   // 1. HEADER (INGEODRON Brand Bar)
   // ==========================================
   doc.setFillColor(11, 15, 23); // #0b0f17
-  doc.rect(0, 0, pageWidth, 26, 'F');
+  doc.rect(0, 0, pageWidth, 28, 'F');
 
   doc.setFillColor(59, 130, 246); // #3b82f6
-  doc.rect(0, 0, pageWidth * 0.62, 2.2, 'F');
+  doc.rect(0, 0, pageWidth * 0.62, 2.5, 'F');
   doc.setFillColor(245, 158, 11); // #f59e0b
-  doc.rect(pageWidth * 0.62, 0, pageWidth * 0.38, 2.2, 'F');
+  doc.rect(pageWidth * 0.62, 0, pageWidth * 0.38, 2.5, 'F');
 
-  const logoWidth = 18.5;
-  const logoHeight = Number(((logoWidth * 62) / 96).toFixed(2));
-  const logoX = margin;
-  const logoY = 5.8;
+  const logoWidth = 22.0;
+  const logoX = 5.5;
+  const logoY = 4.0;
   const colibriPng = await renderColibriLogoPngDataUrl();
-  if (colibriPng) {
-    try {
-      doc.addImage(colibriPng, 'PNG', logoX, logoY, logoWidth, logoHeight, undefined, 'FAST');
-    } catch {
-      drawColibriVectorFallback(doc, logoX, logoY, logoWidth, logoHeight);
-    }
-  } else {
-    drawColibriVectorFallback(doc, logoX, logoY, logoWidth, logoHeight);
-  }
+  drawHeaderLogoAndContact(doc, colibriPng, logoX, logoY, logoWidth);
 
-  const brandX = margin + 21;
+  const brandX = logoX + logoWidth + 4.5;
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(16);
+  doc.setFontSize(16.5);
   doc.setTextColor(59, 130, 246);
-  doc.text('INGEO', brandX, 12.4);
+  doc.text('INGEO', brandX, 13.2);
   const ingeoWidth = doc.getTextWidth('INGEO');
   doc.setTextColor(245, 158, 11);
-  doc.text('DRON', brandX + ingeoWidth, 12.4);
+  doc.text('DRON', brandX + ingeoWidth, 13.2);
 
-  doc.setFontSize(8.0);
+  doc.setFontSize(6.8);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(255, 255, 255); // Pure white for maximum contrast against #0b0f17
+  doc.text('LISTADO OFICIAL DE VUELOS TOPOGRÁFICOS', brandX, 17.5);
+  doc.setFontSize(6.4);
   doc.setFont('helvetica', 'normal');
-  doc.setTextColor(226, 232, 240);
-  doc.text('LISTADO OFICIAL DE VUELOS TOPOGRÁFICOS', brandX, 17.4);
-  doc.setTextColor(148, 163, 184);
-  doc.text('FOTOGRAVIMETRÍA CON DRON & GEOMÁTICA MINERA', brandX, 21.6);
+  doc.setTextColor(248, 250, 252); // Slate-50 high-contrast white
+  doc.text('FOTOGRAMETRÍA CON DRON & GEOMÁTICA MINERA', brandX, 21.0);
 
   doc.setFontSize(8.5);
   doc.setTextColor(96, 165, 250);
   doc.setFont('helvetica', 'bold');
-  doc.text(`DOC: ${reportCode}`, pageWidth - margin, 11.4, { align: 'right' });
+  doc.text(`DOC: ${reportCode}`, pageWidth - margin, 11.8, { align: 'right' });
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(148, 163, 184);
-  doc.text(`Fecha Emisión: ${generationDate}`, pageWidth - margin, 16.5, { align: 'right' });
-  doc.text(`${sortedSurveys.length} ${sortedSurveys.length === 1 ? 'vuelo' : 'vuelos'}`, pageWidth - margin, 21.2, { align: 'right' });
+  doc.text(`Fecha Emisión: ${generationDate}`, pageWidth - margin, 17, { align: 'right' });
+  doc.text(`${sortedSurveys.length} ${sortedSurveys.length === 1 ? 'vuelo' : 'vuelos'}`, pageWidth - margin, 21.8, { align: 'right' });
 
-  let curY = 35;
+  let curY = 36.5;
 
   // ==========================================
-  // 2. TITLE
+  // 2. TITLE & FLIGHT / ZONES SUBTITLE
   // ==========================================
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(18.5);
   doc.text('LISTADO DE VUELOS', margin, curY);
 
-  curY += 6;
+  curY += 3.2;
+
+  const listContentWidth = pageWidth - margin * 2;
+  const distinctHeaderZonesMap = new Map<number, Zone>();
+  sortedSurveys.forEach((flight) => {
+    getSurveyZones(flight, zones).forEach((z) => {
+      if (!distinctHeaderZonesMap.has(z.id)) {
+        distinctHeaderZonesMap.set(z.id, z);
+      }
+    });
+  });
+  const sortedHeaderZones = Array.from(distinctHeaderZonesMap.values()).sort((a, b) =>
+    (a.code || a.name).localeCompare(b.code || b.name, 'es', { numeric: true })
+  );
+
+  curY = drawFlightAndZonesSubtitle(doc, {
+    startY: curY,
+    margin,
+    contentWidth: listContentWidth,
+    pageHeight,
+    flights: sortedSurveys.map((f) => ({
+      date: f.surveyDate,
+      name: f.notes?.trim() || f.flightCode,
+    })),
+    zones: sortedHeaderZones.map((z) => ({
+      name: z.name,
+      quarryName:
+        isAllQuarries && quarries.length > 1 ? quarryById.get(z.quarryId)?.name : undefined,
+    })),
+  });
 
   // ==========================================
   // 3. FLIGHTS TABLE ONLY (Ordered by Date)
@@ -3378,18 +3925,19 @@ export async function generateFlightsListPdfReport(
     const linkedZoneIds = getSurveyZoneIds(flight);
     if (linkedZones.length === 0) {
       return linkedZoneIds.length > 0
-        ? linkedZoneIds.map((id) => `Zona #${id}`).join(', ')
+        ? linkedZoneIds.map((id) => `Zona #${id}`).join('\n')
         : 'Sin zona';
     }
-    if (isAllQuarries && quarries.length > 1) {
-      return linkedZones
-        .map((z) => {
+    return linkedZones
+      .map((z) => {
+        const zoneLabel = z.code ? `[${z.code}] ${z.name}` : z.name;
+        if (isAllQuarries && quarries.length > 1) {
           const q = quarryById.get(z.quarryId);
-          return q ? `${q.name}: ${z.name}` : z.name;
-        })
-        .join('\n');
-    }
-    return linkedZones.map((z) => z.name).join(', ');
+          return q ? `${q.name}: ${zoneLabel}` : zoneLabel;
+        }
+        return zoneLabel;
+      })
+      .join('\n');
   };
 
   const bodyRows = sortedSurveys.map((flight) => {
@@ -3411,7 +3959,10 @@ export async function generateFlightsListPdfReport(
     totalCut += flightCut;
     totalTonnage = Math.round((totalTonnage + flightTons) * 10) / 10;
 
-    const flightName = flight.notes?.trim() || flight.flightCode;
+    const flightName =
+      flight.flightCode && flight.notes?.trim() && flight.flightCode.trim() !== flight.notes.trim()
+        ? `${flight.flightCode.trim()} — ${flight.notes.trim()}`
+        : flight.notes?.trim() || flight.flightCode;
 
     return [
       formatDateEu(flight.surveyDate),
@@ -3426,7 +3977,7 @@ export async function generateFlightsListPdfReport(
   const headRow = [
     'Fecha Vuelo',
     'Nombre del Vuelo',
-    'Zonas',
+    'Zonas de Vuelo',
     'Nº Acopios',
     'Relleno (+) /\nDesmonte (-)',
     'Toneladas Totales',
@@ -3443,8 +3994,8 @@ export async function generateFlightsListPdfReport(
 
   const columnStyles: Record<number, Record<string, unknown>> = {
     0: { cellWidth: 24, halign: 'center', fontStyle: 'bold' },
-    1: { cellWidth: 52, halign: 'left', fontStyle: 'bold' },
-    2: { cellWidth: 38, halign: 'left' },
+    1: { cellWidth: 50, halign: 'left', fontStyle: 'bold' },
+    2: { cellWidth: 40, halign: 'left', fontStyle: 'bold' },
     3: { cellWidth: 18, halign: 'center', fontStyle: 'bold' },
     4: { cellWidth: 28, halign: 'right', fontStyle: 'bold' },
     5: { cellWidth: 22, halign: 'right', fontStyle: 'bold' },
@@ -3491,7 +4042,9 @@ export async function generateFlightsListPdfReport(
         if (hookData.column.index === 0 || hookData.column.index === 4 || hookData.column.index === 5) {
           hookData.cell.styles.textColor = [15, 23, 42];
         } else if (hookData.column.index === 1) {
-          hookData.cell.styles.textColor = [14, 116, 144];
+          hookData.cell.styles.textColor = [146, 64, 14]; // Amber-800 for Flight
+        } else if (hookData.column.index === 2) {
+          hookData.cell.styles.textColor = [3, 105, 161]; // Sky-700 for Zones
         }
       }
     },
@@ -3567,7 +4120,7 @@ export async function generateFlightsListPdfReport(
     doc.setFontSize(7.8);
     doc.setTextColor(148, 163, 184);
     doc.text(
-      ' Topografía y Drones S.L. - Listado Oficial de Vuelos',
+      ' Topografia y Drones - Listado Oficial de Vuelos',
       margin + fIngeoW + fDronW,
       pageHeight - 5
     );
