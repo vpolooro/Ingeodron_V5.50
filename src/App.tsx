@@ -7000,12 +7000,17 @@ export default function App() {
                                   })
                                 )}
                               </tbody>
-                              <tfoot className="bg-[#0b0f17]/90 font-bold border-t border-gray-700">
+                              <tfoot className="bg-[#1c2f4d] font-bold border-t-2 border-blue-400/70">
                                 <tr>
-                                  <td className="hidden md:table-cell" />
-                                  <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-left md:text-right text-gray-300 uppercase text-[11px] md:text-xs">
+                                  <td
+                                    colSpan={2}
+                                    className="px-2 py-2.5 md:p-2.5 lg:p-3 text-left text-gray-300 uppercase text-[11px] leading-tight tracking-tight"
+                                  >
                                     <span className="md:hidden">Totales ({rows.length})</span>
-                                    <span className="hidden md:inline">Totales Filtrados ({rows.length} acopios):</span>
+                                    <span className="hidden md:inline text-[14px]">
+                                      Totales Filtrados ({rows.length}{' '}
+                                      {rows.length === 1 ? 'acopio' : 'acopios'}):
+                                    </span>
                                   </td>
                                   <td colSpan={showZoneColumnInTable ? 4 : 3} className="hidden md:table-cell" />
                                   <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right font-mono text-xs md:text-sm text-emerald-400 whitespace-nowrap">
@@ -7695,7 +7700,7 @@ export default function App() {
                                       );
                                     })}
 
-                                    <div className="bg-[#0b0f17]/90 border border-cyan-900/60 rounded-xl px-3 py-2.5 font-mono text-[11px] flex flex-wrap items-center justify-between gap-2">
+                                    <div className="bg-[#1c2f4d] border border-blue-400/45 rounded-xl px-3 py-2.5 font-mono text-[11px] flex flex-wrap items-center justify-between gap-2">
                                       <span className="font-sans font-bold text-cyan-300 uppercase">
                                         Total {group.label} ({group.rows.length})
                                       </span>
@@ -8131,7 +8136,7 @@ export default function App() {
                                           );
                                         })}
                                       </tbody>
-                                      <tfoot className="bg-[#0b0f17]/90 font-bold border-t border-gray-700">
+                                      <tfoot className="bg-[#1c2f4d] font-bold border-t-2 border-blue-400/70">
                                         <tr>
                                           <td className="hidden md:table-cell" />
                                           <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-left md:text-right text-cyan-300 uppercase text-[11px] md:text-xs">
@@ -11457,6 +11462,15 @@ export default function App() {
                   </button>
                 </>
               )}
+            </div>
+            <div className="pt-2 border-t border-gray-800 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen(false)}
+                className="w-full px-4 py-2.5 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-200 text-xs font-semibold border border-gray-700 transition cursor-pointer"
+              >
+                Cerrar
+              </button>
             </div>
           </div>
         </div>

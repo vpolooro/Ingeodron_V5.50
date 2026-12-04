@@ -244,10 +244,10 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
                 aria-label="Vuelos"
               >
                 <div
-                  className="bg-[#111827] border border-gray-700 rounded-2xl w-full max-w-sm shadow-2xl overflow-hidden"
+                  className="bg-[#111827] border border-gray-700 rounded-2xl w-full max-w-sm shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <div className="px-4 py-3 border-b border-gray-800 flex items-center justify-between gap-2 bg-[#0b0f17]/70">
+                  <div className="px-4 py-3 border-b border-gray-800 flex items-center justify-between gap-2 bg-[#0b0f17]/70 shrink-0">
                     <div className="flex items-center gap-2 min-w-0">
                       <Plane className="w-4 h-4 text-emerald-400 shrink-0" />
                       <h3 className="text-sm font-bold text-white truncate">
@@ -263,7 +263,7 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
                       <X className="w-4 h-4" />
                     </button>
                   </div>
-                  <ul className="divide-y divide-gray-800 max-h-[65vh] overflow-y-auto">
+                  <ul className="divide-y divide-gray-800 flex-1 min-h-0 overflow-y-auto">
                     {presets.map((p) => {
                       const active = mode === p.value;
                       return (
@@ -340,6 +340,15 @@ export const MultiFlightSelect: React.FC<MultiFlightSelectProps> = ({
                       })
                     )}
                   </ul>
+                  <div className="px-4 py-3 border-t border-gray-800 bg-[#0b0f17]/70 flex justify-end shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setOpen(false)}
+                      className="w-full sm:w-auto px-4 py-2 rounded-xl bg-gray-800 hover:bg-gray-700 text-gray-200 text-xs font-semibold border border-gray-700 transition cursor-pointer"
+                    >
+                      Cerrar
+                    </button>
+                  </div>
                 </div>
               </div>,
               document.body

@@ -268,6 +268,10 @@ html.theme-light .even\:bg-\[\#1a2436\]:nth-child(even):not(.gis-canvas-surface 
   background-color: #f8fafc !important;
 }
 
+html.theme-light .bg-\[\#1c2f4d\]:not(.gis-canvas-surface *) {
+  background-color: #dbeafe !important;
+}
+
 html.theme-light .hover\:bg-\[\#22304a\]:hover:not(.gis-canvas-surface *) {
   background-color: #eff6ff !important;
 }

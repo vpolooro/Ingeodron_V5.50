@@ -589,6 +589,16 @@ export const FlightPhotosModal: React.FC<FlightPhotosModalProps> = ({
               </>
             )}
           </div>
+
+          <div className="pt-2 border-t border-gray-800 flex justify-end shrink-0">
+            <button
+              type="button"
+              onClick={handleCloseAll}
+              className="w-full sm:w-auto px-4 py-2 bg-gray-800 hover:bg-gray-700 text-gray-200 rounded-lg text-xs font-semibold border border-gray-700 transition cursor-pointer"
+            >
+              Cerrar
+            </button>
+          </div>
         </div>
       </div>
 
@@ -636,10 +646,11 @@ export const FlightPhotosModal: React.FC<FlightPhotosModalProps> = ({
               <button
                 type="button"
                 onClick={handleCloseAll}
-                className="p-1.5 text-gray-400 hover:text-white rounded-lg hover:bg-gray-800 transition cursor-pointer"
+                className="px-2.5 py-1.5 bg-gray-800 hover:bg-gray-700 text-gray-200 border border-gray-700 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
                 aria-label="Cerrar galería"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
+                <span>Cerrar</span>
               </button>
             </div>
           </div>
