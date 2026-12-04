@@ -2658,7 +2658,6 @@ export async function generateZonePdfReport({
     const summaryHead = [
       'Código',
       'Zona / Acopio',
-      'Material',
       ...(includeDensity ? ['Densidad\n(t/m³)'] : []),
       'Vuelo',
       'Fecha',
@@ -2673,29 +2672,27 @@ export async function generateZonePdfReport({
 
     const summaryColDefs: Array<Record<string, unknown>> = hasAnyMaterialCost
       ? [
-          { cellWidth: includeDensity ? 12 : 13, halign: 'center', fontStyle: 'bold' },
-          { cellWidth: includeDensity ? 23 : 27.5, fontStyle: 'bold' },
-          { cellWidth: includeDensity ? 17 : 20.5 },
-          ...(includeDensity ? [{ cellWidth: 14.5, halign: 'right' }] : []),
-          { cellWidth: includeDensity ? 19 : 22, halign: 'center' },
-          { cellWidth: 17, halign: 'center' },
-          { cellWidth: includeDensity ? 15.5 : 16.5, halign: 'right', textColor: [16, 149, 93] },
-          { cellWidth: includeDensity ? 16 : 16.5, halign: 'right', textColor: [220, 38, 38] },
-          { cellWidth: includeDensity ? 15.5 : 16, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
-          { cellWidth: includeDensity ? 15.5 : 16, halign: 'right', fontStyle: 'bold' },
-          { cellWidth: 17, halign: 'right', fontStyle: 'bold', textColor: [5, 150, 105] },
+          { cellWidth: includeDensity ? 14 : 15, halign: 'center', fontStyle: 'bold' },
+          { cellWidth: includeDensity ? 30 : 36, fontStyle: 'bold' },
+          ...(includeDensity ? [{ cellWidth: 15.5, halign: 'right' }] : []),
+          { cellWidth: includeDensity ? 23 : 28, halign: 'center' },
+          { cellWidth: includeDensity ? 18 : 19, halign: 'center' },
+          { cellWidth: includeDensity ? 16 : 17, halign: 'right', textColor: [16, 149, 93] },
+          { cellWidth: includeDensity ? 16 : 17, halign: 'right', textColor: [220, 38, 38] },
+          { cellWidth: includeDensity ? 16 : 16.5, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
+          { cellWidth: includeDensity ? 16 : 16.5, halign: 'right', fontStyle: 'bold' },
+          { cellWidth: includeDensity ? 17.5 : 17, halign: 'right', fontStyle: 'bold', textColor: [5, 150, 105] },
         ]
       : [
-          { cellWidth: includeDensity ? 13 : 14, halign: 'center', fontStyle: 'bold' },
-          { cellWidth: includeDensity ? 25 : 30, fontStyle: 'bold' },
-          { cellWidth: includeDensity ? 19 : 23 },
-          ...(includeDensity ? [{ cellWidth: 15, halign: 'right' }] : []),
-          { cellWidth: includeDensity ? 22 : 25, halign: 'center' },
-          { cellWidth: 18, halign: 'center' },
-          { cellWidth: includeDensity ? 17.5 : 18, halign: 'right', textColor: [16, 149, 93] },
-          { cellWidth: includeDensity ? 17.5 : 18, halign: 'right', textColor: [220, 38, 38] },
-          { cellWidth: includeDensity ? 17.5 : 18, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
-          { cellWidth: includeDensity ? 17.5 : 18, halign: 'right', fontStyle: 'bold' },
+          { cellWidth: includeDensity ? 15 : 16, halign: 'center', fontStyle: 'bold' },
+          { cellWidth: includeDensity ? 34 : 41, fontStyle: 'bold' },
+          ...(includeDensity ? [{ cellWidth: 16, halign: 'right' }] : []),
+          { cellWidth: includeDensity ? 26 : 31, halign: 'center' },
+          { cellWidth: includeDensity ? 19 : 20, halign: 'center' },
+          { cellWidth: includeDensity ? 18 : 18.5, halign: 'right', textColor: [16, 149, 93] },
+          { cellWidth: includeDensity ? 18 : 18.5, halign: 'right', textColor: [220, 38, 38] },
+          { cellWidth: includeDensity ? 18 : 18.5, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
+          { cellWidth: includeDensity ? 18 : 18.5, halign: 'right', fontStyle: 'bold' },
         ];
     const summaryColumnStyles: Record<number, Record<string, unknown>> = {};
     summaryColDefs.forEach((col, i) => {
@@ -2753,10 +2750,6 @@ export async function generateZonePdfReport({
                 Math.abs(sNet) > 0 && sTons > 0
                   ? Math.round((sTons / Math.abs(sNet)) * 100) / 100
                   : sDefaultDens;
-              const sMatSummary =
-                Array.from(new Set(sStockpiles.map((st) => st.material).filter(Boolean)))
-                  .slice(0, 2)
-                  .join(', ') || 'Áridos';
               const sHasCost = includeCosts && sStockpiles.some(hasStockpileMaterialCost);
               const sTotalCost = sHasCost
                 ? Math.round(
@@ -2767,7 +2760,6 @@ export async function generateZonePdfReport({
               const cells = [
                 row.zone.code,
                 row.zone.name,
-                sMatSummary,
                 ...(includeDensity ? [`${formatEsNumber(sDens, 2)}`] : []),
                 getFlightDisplayName(s),
                 formatDateEu(s.surveyDate) || '—',
@@ -2783,14 +2775,9 @@ export async function generateZonePdfReport({
             })
           : [
               (() => {
-                const zoneMaterialSummary =
-                  Array.from(new Set(row.stockpiles.map((st) => st.material).filter(Boolean)))
-                    .slice(0, 2)
-                    .join(', ') || 'Áridos';
                 const cells = [
                   row.zone.code,
                   row.zone.name,
-                  zoneMaterialSummary,
                   ...(includeDensity ? [`${formatEsNumber(row.dens, 2)}`] : []),
                   currentSurvey ? getFlightDisplayName(currentSurvey) : 'Sin vuelo',
                   summaryDateFoot,
@@ -2809,7 +2796,6 @@ export async function generateZonePdfReport({
       const zoneTableFoot = [
         '',
         `Total ${row.zone.name}`,
-        '',
         ...(includeDensity ? [`${formatEsNumber(row.dens, 2)}`] : []),
         `${row.surveys.length} vuelos`,
         '',
