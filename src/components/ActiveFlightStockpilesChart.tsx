@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { BarChart3, Layers, Plane } from 'lucide-react';
 import { Stockpile, Survey, Zone } from '../types.ts';
 import { estimateStockpileAreaM2 } from '../utils/localDataStore.ts';
@@ -19,6 +19,8 @@ interface ActiveFlightStockpilesChartProps {
   stockpiles: Stockpile[];
   zones: Zone[];
   theme?: 'dark' | 'light';
+  title?: string;
+  embedded?: boolean;
 }
 
 type ChartMetric = 'volume' | 'tonnage' | 'area';
@@ -77,10 +79,12 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
   stockpiles,
   zones,
   theme = 'dark',
+  title,
+  embedded = false,
 }) => {
+  const chartUid = useId().replace(/:/g, '');
   const isLight = theme === 'light';
   const desmonteStroke = isLight ? '#e11d48' : '#fb7185';
-  const rellenoSwatch = isLight ? '#0284c7' : '#38bdf8';
 
   const [metric, setMetric] = useState<ChartMetric>('volume');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
@@ -215,13 +219,19 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
   const flightCountBadge = representedSurveys.length || surveysCount || surveys.length;
 
   return (
-    <div className="glass-panel p-3.5 sm:p-5 rounded-xl border border-gray-800 space-y-4">
+    <div
+      className={
+        embedded
+          ? 'bg-[#0b0f17]/45 p-3 sm:p-4 rounded-xl border border-gray-800/90 space-y-4'
+          : 'glass-panel p-3.5 sm:p-5 rounded-xl border border-gray-800 space-y-4'
+      }
+    >
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div className="min-w-0">
           <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
             <BarChart3 className="w-5 h-5 text-cyan-400 shrink-0" />
-            Gráfica de Acopios por Acopio y Vuelo
+            <span className="truncate">{title || 'Gráfica de Acopios por Acopio y Vuelo'}</span>
           </h3>
           <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-gray-400">
             {representedSurveys.length > 1 ? (
@@ -367,36 +377,9 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
                 </div>
               ) : (
                 <div className="flex flex-wrap items-center gap-4 text-gray-400">
-                  {metric === 'volume' ? (
-                    <>
-                      <span className="inline-flex items-center gap-1.5">
-                        <svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true">
-                          <rect x="0" y="0" width="11" height="11" rx="2" fill={rellenoSwatch} />
-                        </svg>
-                        <span>
-                          <strong className="text-gray-200">Relleno</strong> (barra sólida)
-                        </span>
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true">
-                          <defs>
-                            <pattern id="key-hatch" width="4" height="4" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
-                              <rect width="4" height="4" fill={desmonteStroke} fillOpacity={isLight ? '0.18' : '0.25'} />
-                              <line x1="0" y1="0" x2="0" y2="4" stroke={desmonteStroke} strokeWidth="2" />
-                            </pattern>
-                          </defs>
-                          <rect x="0.5" y="0.5" width="10" height="10" rx="2" fill="url(#key-hatch)" stroke={desmonteStroke} />
-                        </svg>
-                        <span>
-                          <strong className="text-rose-300">Desmonte</strong> (en positivo, barra rayada)
-                        </span>
-                      </span>
-                    </>
-                  ) : (
-                    <span className="text-gray-500">
-                      Toca o pasa el cursor sobre cualquier barra para ver el detalle completo del acopio.
-                    </span>
-                  )}
+                  <span className="text-gray-500">
+                    Toca o pasa el cursor sobre cualquier barra para ver el detalle completo del acopio.
+                  </span>
                 </div>
               )}
 
@@ -441,7 +424,7 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
                 {chartItems.map((item, idx) => (
                   <React.Fragment key={`defs-${item.st.id}`}>
                     <linearGradient
-                      id={`stockpile-bar-grad-${idx}`}
+                      id={`stockpile-bar-grad-${chartUid}-${idx}`}
                       x1="0"
                       y1="0"
                       x2="0"
@@ -451,7 +434,7 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
                       <stop offset="100%" stopColor={isLight ? item.color.labelLight : item.color.soft} stopOpacity={isLight ? '0.82' : '0.58'} />
                     </linearGradient>
                     <pattern
-                      id={`stockpile-cut-hatch-${idx}`}
+                      id={`stockpile-cut-hatch-${chartUid}-${idx}`}
                       width="6"
                       height="6"
                       patternTransform="rotate(45 0 0)"
@@ -559,7 +542,7 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
                         width={barW}
                         height={fillBarH}
                         rx={5}
-                        fill={`url(#stockpile-bar-grad-${idx})`}
+                        fill={`url(#stockpile-bar-grad-${chartUid}-${idx})`}
                         stroke={isLight ? item.color.soft : item.color.hex}
                         strokeWidth={isHovered ? 2 : 1}
                       />
@@ -582,7 +565,7 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
                         width={barW}
                         height={cutBarH}
                         rx={5}
-                        fill={`url(#stockpile-cut-hatch-${idx})`}
+                        fill={`url(#stockpile-cut-hatch-${chartUid}-${idx})`}
                         stroke={desmonteStroke}
                         strokeWidth={isHovered ? 2 : 1.4}
                       />
@@ -712,7 +695,7 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
                       width={barW}
                       height={barH}
                       rx={6}
-                      fill={`url(#stockpile-bar-grad-${idx})`}
+                      fill={`url(#stockpile-bar-grad-${chartUid}-${idx})`}
                       stroke={isLight ? item.color.soft : item.color.hex}
                       strokeWidth={isHovered ? 2 : 1}
                     />
@@ -782,45 +765,6 @@ export const ActiveFlightStockpilesChart: React.FC<ActiveFlightStockpilesChartPr
               })}
             </svg>
             </div>
-          </div>
-
-          {/* Per-Stockpile Color Legend */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
-            {chartItems.map((item, idx) => {
-              const isHovered = hoveredIdx === idx;
-              return (
-                <div
-                  key={`legend-${item.st.id}`}
-                  onMouseEnter={() => setHoveredIdx(idx)}
-                  onMouseLeave={() => setHoveredIdx(null)}
-                  className={`flex items-center gap-2.5 p-2.5 rounded-lg border transition cursor-default ${
-                    isHovered
-                      ? 'bg-gray-800/80 border-gray-600'
-                      : 'bg-[#0b0f17]/70 border-gray-800/90 hover:border-gray-700'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <svg width="12" height="12" viewBox="0 0 12 12" className="shrink-0" aria-hidden="true">
-                      <rect
-                        x="0.5"
-                        y="0.5"
-                        width="11"
-                        height="11"
-                        rx="2.5"
-                        fill={isLight ? item.color.soft : item.color.hex}
-                        stroke={isLight ? item.color.labelLight : 'none'}
-                        strokeWidth={isLight ? 0.75 : 0}
-                      />
-                    </svg>
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-white truncate" title={item.st.name}>
-                        {item.st.name}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
           </div>
         </div>
       )}

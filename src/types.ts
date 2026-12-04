@@ -38,6 +38,7 @@ export interface Quarry {
   code: string;
   location: string;
   crs?: string;
+  zoneMode?: 'single' | 'multiple';
   status: 'active' | 'in_restoration' | 'inactive';
   createdAt?: string;
 }

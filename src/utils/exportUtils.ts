@@ -5,6 +5,7 @@ import { formatEsNumber } from './numberFormat.ts';
 import {
   formatSurveyZonesLabel,
   getStockpileZones,
+  isQuarrySingleZone,
   surveyHasZone,
 } from './surveyZones.ts';
 
@@ -131,6 +132,72 @@ function applyTableSheetStyling(
   ws['!rows'] = rowHeights;
 }
 
+function sanitizeExcelSheetPart(raw: string): string {
+  return String(raw || '')
+    .replace(/[\\/?*[\]:]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function formatDateDashEu(dateStr?: string | null): string {
+  const eu = formatDateEu(dateStr || '');
+  return eu ? eu.replace(/\//g, '-') : 'Sin-fecha';
+}
+
+function formatShortDateDashEu(dateStr?: string | null): string {
+  const full = formatDateDashEu(dateStr);
+  const match = full.match(/^(\d{2}-\d{2})-(\d{4})$/);
+  return match ? `${match[1]}-${match[2].slice(-2)}` : full;
+}
+
+function buildUniqueZoneSheetName(
+  zone: Zone,
+  zoneSurveys: Survey[],
+  usedSheetNamesLower: Set<string>
+): string {
+  const sortedDates = Array.from(
+    new Set(
+      zoneSurveys
+        .map((s) => (s.surveyDate || '').trim())
+        .filter(Boolean)
+        .sort()
+    )
+  );
+
+  let datePart = 'Sin fecha';
+  if (sortedDates.length === 1) {
+    datePart = formatDateDashEu(sortedDates[0]);
+  } else if (sortedDates.length > 1) {
+    const firstFull = formatDateDashEu(sortedDates[0]);
+    const lastFull = formatDateDashEu(sortedDates[sortedDates.length - 1]);
+    if (firstFull === lastFull) {
+      datePart = firstFull;
+    } else {
+      const firstShort = formatShortDateDashEu(sortedDates[0]);
+      const lastShort = formatShortDateDashEu(sortedDates[sortedDates.length - 1]);
+      datePart = `${firstShort} a ${lastShort}`;
+    }
+  }
+
+  const suffix = ` - (${sanitizeExcelSheetPart(datePart)})`;
+  const cleanZoneName = sanitizeExcelSheetPart(zone.name || zone.code || `Zona_${zone.id}`);
+  const maxZoneLen = Math.max(4, 31 - suffix.length);
+
+  let baseZone = cleanZoneName.slice(0, maxZoneLen).trim();
+  if (!baseZone) baseZone = `Z${zone.id}`.slice(0, maxZoneLen);
+
+  let candidate = `${baseZone}${suffix}`.slice(0, 31);
+  let counter = 2;
+  while (usedSheetNamesLower.has(candidate.toLowerCase())) {
+    const tag = ` ${counter}`;
+    const trimmedLen = Math.max(2, maxZoneLen - tag.length);
+    candidate = `${baseZone.slice(0, trimmedLen).trim()}${tag}${suffix}`.slice(0, 31);
+    counter += 1;
+  }
+  usedSheetNamesLower.add(candidate.toLowerCase());
+  return candidate;
+}
+
 /**
  * Client-side Excel (.xlsx) export generated 100% in JavaScript with styled cells,
  * unified bold colored headers, zebra striping, semantic volume highlights, and totals.
@@ -141,9 +208,11 @@ export function exportQuarryToExcel(
   surveys: Survey[],
   client?: Client | null,
   stockpiles?: Stockpile[],
-  options?: { filterSummary?: string; fileTag?: string }
+  options?: { filterSummary?: string; fileTag?: string; singleZoneMode?: boolean }
 ): void {
   const wb = XLSX.utils.book_new();
+  const isSingleZone = options?.singleZoneMode ?? isQuarrySingleZone(quarry, zones);
+  const usedSheetNamesLower = new Set<string>(['resumen cantera', 'historico vuelos', 'balance desmonte-relleno']);
 
   const surveyIdSet = new Set(surveys.map((s) => s.id));
   const scopedStockpiles = (stockpiles || []).filter((st) => surveyIdSet.has(st.surveyId));
@@ -186,7 +255,7 @@ export function exportQuarryToExcel(
     ['Total Volumen Desmonte (- Extracción):', `${formatEsNumber(totalCut)} m³`],
     ['Balance Neto General:', `${formatEsNumber(totalNet)} m³`],
     ['Masa Total Estimada de Acopios:', `${formatEsNumber(totalTonnage)} toneladas`],
-    ['Número de Zonas de la Explotación:', zones.length],
+    ...(!isSingleZone ? [['Número de Zonas de la Explotación:', zones.length] as [string, number]] : []),
     ['Número de Misiones / Vuelos Registrados:', surveys.length],
     ['Número de Acopios Individuales:', scopedStockpiles.length || surveys.length],
     ...(options?.filterSummary
@@ -278,112 +347,203 @@ export function exportQuarryToExcel(
   wsResumen['!rows'] = resumenRowHeights;
   XLSX.utils.book_append_sheet(wb, wsResumen, 'Resumen Cantera');
 
-  // 2. Volúmenes y Acopios Sheet
-  const stockpileRows: Array<Record<string, string | number>> =
-    scopedStockpiles.length > 0
-      ? scopedStockpiles.map((st) => {
-          const s = surveys.find((item) => item.id === st.surveyId);
-          const sZones = getStockpileZones(st, s, zones);
-          const zonesLabel =
-            sZones.length > 0
-              ? sZones.map((z) => `${z.name} (${z.code})`).join(', ')
-              : 'Zona General';
-          return {
-            'Código Acopio': st.code,
-            'Acopio / Pila': st.name,
-            'Zona Perteneciente': zonesLabel,
-            'Vuelo': s ? s.flightCode : 'N/D',
-            'Fecha Medición': s ? formatDateEu(s.surveyDate) : 'N/D',
-            'Material Clasificado': st.material,
-            'Cota Base Datum (m)': st.baseElevationM,
-            'Densidad (t/m³)': st.densityTonM3,
-            'Relleno (+m³)': st.fillVolumeM3,
-            'Desmonte (-m³)': st.cutVolumeM3,
-            'Volumen Neto (m³)': st.netVolumeM3,
-            'Masa Estimada (t)': st.tonnageEst,
-            'Superficie (m²)':
-              st.areaM2 ??
-              Math.round(Math.max(Math.abs(st.fillVolumeM3 || 0), Math.abs(st.cutVolumeM3 || 0)) / 6.2),
-            'Observaciones': st.notes || '',
-          };
-        })
-      : zones.map((z) => {
-          const zoneSurveys = surveys.filter((s) => surveyHasZone(s, z.id));
-          const latestSurvey =
-            zoneSurveys.length > 0
-              ? [...zoneSurveys].sort(
-                  (a, b) => new Date(b.surveyDate).getTime() - new Date(a.surveyDate).getTime()
-                )[0]
-              : null;
+  // 2. Volúmenes y Acopios Sheet(s): one sheet per zone when multiple zones exist, otherwise consolidated
+  const appendStockpilesSheet = (
+    sheetName: string,
+    rows: Array<Record<string, string | number>>,
+    includeZoneColumn: boolean
+  ) => {
+    const stFillSum = rows.reduce((acc, r) => acc + Number(r['Relleno (+m³)'] || 0), 0);
+    const stCutSum = rows.reduce((acc, r) => acc + Number(r['Desmonte (-m³)'] || 0), 0);
+    const stNetSum = rows.reduce((acc, r) => acc + Number(r['Volumen Neto (m³)'] || 0), 0);
+    const stTonSum = rows.reduce((acc, r) => acc + Number(r['Masa Estimada (t)'] || 0), 0);
+    const stAreaSum = rows.reduce((acc, r) => acc + Number(r['Superficie (m²)'] || 0), 0);
 
-          const fillM3 = latestSurvey ? latestSurvey.fillVolumeM3 : 0;
-          const cutM3 = latestSurvey ? latestSurvey.cutVolumeM3 : 0;
-          const netM3 = latestSurvey ? latestSurvey.netVolumeM3 : 0;
-          const tonEst = latestSurvey ? latestSurvey.tonnageEst : 0;
+    const finalRows = [...rows];
+    if (finalRows.length > 0) {
+      finalRows.push({
+        'Código Acopio': 'TOTAL',
+        'Acopio / Pila': `${finalRows.length} acopios`,
+        ...(includeZoneColumn ? { 'Zona Perteneciente': '-' } : {}),
+        'Vuelo': '-',
+        'Fecha Medición': '-',
+        'Material Clasificado': 'Consolidado',
+        'Cota Base Datum (m)': '-',
+        'Densidad (t/m³)': '-',
+        'Relleno (+m³)': stFillSum,
+        'Desmonte (-m³)': stCutSum,
+        'Volumen Neto (m³)': stNetSum,
+        'Masa Estimada (t)': Math.round(stTonSum * 10) / 10,
+        'Superficie (m²)': stAreaSum,
+        'Observaciones': 'Total acumulado de la tabla',
+      });
+    }
 
-          return {
-            'Código Acopio': z.code,
-            'Acopio / Pila': z.name,
-            'Zona Perteneciente': z.name,
-            'Vuelo': latestSurvey ? latestSurvey.flightCode : 'Sin registrar',
-            'Fecha Medición': latestSurvey ? formatDateEu(latestSurvey.surveyDate) : 'N/D',
-            'Material Clasificado': 'Árido clasificado',
-            'Cota Base Datum (m)': 115.0,
-            'Densidad (t/m³)': 1.68,
-            'Relleno (+m³)': fillM3,
-            'Desmonte (-m³)': cutM3,
-            'Volumen Neto (m³)': netM3,
-            'Masa Estimada (t)': tonEst,
-            'Superficie (m²)': Math.round(Math.max(Math.abs(fillM3), Math.abs(cutM3)) / 6.2),
-            'Observaciones': 'Zona',
-          };
-        });
+    const ws = XLSX.utils.json_to_sheet(finalRows);
+    const headers = Object.keys(finalRows[0] || {});
+    ws['!cols'] = [
+      { wch: 16 },
+      { wch: 32 },
+      ...(includeZoneColumn ? [{ wch: 28 }] : []),
+      { wch: 18 },
+      { wch: 16 },
+      { wch: 24 },
+      { wch: 18 },
+      { wch: 16 },
+      { wch: 16 },
+      { wch: 16 },
+      { wch: 18 },
+      { wch: 18 },
+      { wch: 16 },
+      { wch: 32 },
+    ];
+    applyTableSheetStyling(ws, headers, { hasTotalsRow: finalRows.length > 1 });
+    XLSX.utils.book_append_sheet(wb, ws, sheetName);
+  };
 
-  const stFillSum = stockpileRows.reduce((acc, r) => acc + Number(r['Relleno (+m³)'] || 0), 0);
-  const stCutSum = stockpileRows.reduce((acc, r) => acc + Number(r['Desmonte (-m³)'] || 0), 0);
-  const stNetSum = stockpileRows.reduce((acc, r) => acc + Number(r['Volumen Neto (m³)'] || 0), 0);
-  const stTonSum = stockpileRows.reduce((acc, r) => acc + Number(r['Masa Estimada (t)'] || 0), 0);
-  const stAreaSum = stockpileRows.reduce((acc, r) => acc + Number(r['Superficie (m²)'] || 0), 0);
+  if (!isSingleZone && zones.length > 1) {
+    zones.forEach((z) => {
+      const zoneSurveys = surveys
+        .filter((s) => surveyHasZone(s, z.id))
+        .sort((a, b) => a.surveyDate.localeCompare(b.surveyDate) || a.id - b.id);
+      const zoneSurveyIdSet = new Set(zoneSurveys.map((s) => s.id));
+      const zoneStockpiles = scopedStockpiles.filter((st) => {
+        if (!zoneSurveyIdSet.has(st.surveyId)) return false;
+        if (st.zoneId != null && st.zoneId > 0) return st.zoneId === z.id;
+        const s = zoneSurveys.find((item) => item.id === st.surveyId);
+        return getStockpileZones(st, s, zones).some((sz) => sz.id === z.id);
+      });
 
-  if (stockpileRows.length > 0) {
-    stockpileRows.push({
-      'Código Acopio': 'TOTAL',
-      'Acopio / Pila': `${stockpileRows.length} acopios`,
-      'Zona Perteneciente': '-',
-      'Vuelo': '-',
-      'Fecha Medición': '-',
-      'Material Clasificado': 'Consolidado',
-      'Cota Base Datum (m)': '-',
-      'Densidad (t/m³)': '-',
-      'Relleno (+m³)': stFillSum,
-      'Desmonte (-m³)': stCutSum,
-      'Volumen Neto (m³)': stNetSum,
-      'Masa Estimada (t)': Math.round(stTonSum * 10) / 10,
-      'Superficie (m²)': stAreaSum,
-      'Observaciones': 'Total acumulado de la tabla',
+      const zoneRows: Array<Record<string, string | number>> =
+        zoneStockpiles.length > 0
+          ? zoneStockpiles.map((st) => {
+              const s = zoneSurveys.find((item) => item.id === st.surveyId);
+              return {
+                'Código Acopio': st.code,
+                'Acopio / Pila': st.name,
+                'Vuelo': s ? s.flightCode : 'N/D',
+                'Fecha Medición': s ? formatDateEu(s.surveyDate) : 'N/D',
+                'Material Clasificado': st.material,
+                'Cota Base Datum (m)': st.baseElevationM,
+                'Densidad (t/m³)': st.densityTonM3,
+                'Relleno (+m³)': st.fillVolumeM3,
+                'Desmonte (-m³)': st.cutVolumeM3,
+                'Volumen Neto (m³)': st.netVolumeM3,
+                'Masa Estimada (t)': st.tonnageEst,
+                'Superficie (m²)':
+                  st.areaM2 ??
+                  Math.round(
+                    Math.max(Math.abs(st.fillVolumeM3 || 0), Math.abs(st.cutVolumeM3 || 0)) / 6.2
+                  ),
+                'Observaciones': st.notes || '',
+              };
+            })
+          : zoneSurveys.length > 0
+            ? zoneSurveys.map((s) => ({
+                'Código Acopio': z.code,
+                'Acopio / Pila': z.name,
+                'Vuelo': s.flightCode,
+                'Fecha Medición': formatDateEu(s.surveyDate),
+                'Material Clasificado': 'Árido clasificado',
+                'Cota Base Datum (m)': 115.0,
+                'Densidad (t/m³)': 1.68,
+                'Relleno (+m³)': s.fillVolumeM3,
+                'Desmonte (-m³)': s.cutVolumeM3,
+                'Volumen Neto (m³)': s.netVolumeM3,
+                'Masa Estimada (t)': s.tonnageEst,
+                'Superficie (m²)': Math.round(
+                  Math.max(Math.abs(s.fillVolumeM3), Math.abs(s.cutVolumeM3)) / 6.2
+                ),
+                'Observaciones': 'Zona',
+              }))
+            : [
+                {
+                  'Código Acopio': z.code,
+                  'Acopio / Pila': z.name,
+                  'Vuelo': 'Sin registrar',
+                  'Fecha Medición': 'N/D',
+                  'Material Clasificado': 'Árido clasificado',
+                  'Cota Base Datum (m)': 115.0,
+                  'Densidad (t/m³)': 1.68,
+                  'Relleno (+m³)': 0,
+                  'Desmonte (-m³)': 0,
+                  'Volumen Neto (m³)': 0,
+                  'Masa Estimada (t)': 0,
+                  'Superficie (m²)': 0,
+                  'Observaciones': 'Zona sin acopios',
+                },
+              ];
+
+      const sheetTitle = buildUniqueZoneSheetName(
+        z,
+        zoneSurveys.length > 0 ? zoneSurveys : surveys,
+        usedSheetNamesLower
+      );
+      appendStockpilesSheet(sheetTitle, zoneRows, false);
     });
-  }
+  } else {
+    const stockpileRows: Array<Record<string, string | number>> =
+      scopedStockpiles.length > 0
+        ? scopedStockpiles.map((st) => {
+            const s = surveys.find((item) => item.id === st.surveyId);
+            const sZones = getStockpileZones(st, s, zones);
+            const zonesLabel =
+              sZones.length > 0
+                ? sZones.map((z) => `${z.name} (${z.code})`).join(', ')
+                : 'Zona General';
+            return {
+              'Código Acopio': st.code,
+              'Acopio / Pila': st.name,
+              ...(!isSingleZone ? { 'Zona Perteneciente': zonesLabel } : {}),
+              'Vuelo': s ? s.flightCode : 'N/D',
+              'Fecha Medición': s ? formatDateEu(s.surveyDate) : 'N/D',
+              'Material Clasificado': st.material,
+              'Cota Base Datum (m)': st.baseElevationM,
+              'Densidad (t/m³)': st.densityTonM3,
+              'Relleno (+m³)': st.fillVolumeM3,
+              'Desmonte (-m³)': st.cutVolumeM3,
+              'Volumen Neto (m³)': st.netVolumeM3,
+              'Masa Estimada (t)': st.tonnageEst,
+              'Superficie (m²)':
+                st.areaM2 ??
+                Math.round(Math.max(Math.abs(st.fillVolumeM3 || 0), Math.abs(st.cutVolumeM3 || 0)) / 6.2),
+              'Observaciones': st.notes || '',
+            };
+          })
+        : zones.map((z) => {
+            const zoneSurveys = surveys.filter((s) => surveyHasZone(s, z.id));
+            const latestSurvey =
+              zoneSurveys.length > 0
+                ? [...zoneSurveys].sort(
+                    (a, b) => new Date(b.surveyDate).getTime() - new Date(a.surveyDate).getTime()
+                  )[0]
+                : null;
 
-  const wsZones = XLSX.utils.json_to_sheet(stockpileRows);
-  const zoneHeaders = Object.keys(stockpileRows[0] || {});
-  wsZones['!cols'] = [
-    { wch: 16 },
-    { wch: 32 },
-    { wch: 28 },
-    { wch: 18 },
-    { wch: 16 },
-    { wch: 24 },
-    { wch: 18 },
-    { wch: 16 },
-    { wch: 16 },
-    { wch: 16 },
-    { wch: 18 },
-    { wch: 18 },
-    { wch: 16 },
-    { wch: 32 },
-  ];
-  applyTableSheetStyling(wsZones, zoneHeaders, { hasTotalsRow: stockpileRows.length > 1 });
-  XLSX.utils.book_append_sheet(wb, wsZones, 'Volumenes y Acopios');
+            const fillM3 = latestSurvey ? latestSurvey.fillVolumeM3 : 0;
+            const cutM3 = latestSurvey ? latestSurvey.cutVolumeM3 : 0;
+            const netM3 = latestSurvey ? latestSurvey.netVolumeM3 : 0;
+            const tonEst = latestSurvey ? latestSurvey.tonnageEst : 0;
+
+            return {
+              'Código Acopio': z.code,
+              'Acopio / Pila': z.name,
+              ...(!isSingleZone ? { 'Zona Perteneciente': z.name } : {}),
+              'Vuelo': latestSurvey ? latestSurvey.flightCode : 'Sin registrar',
+              'Fecha Medición': latestSurvey ? formatDateEu(latestSurvey.surveyDate) : 'N/D',
+              'Material Clasificado': 'Árido clasificado',
+              'Cota Base Datum (m)': 115.0,
+              'Densidad (t/m³)': 1.68,
+              'Relleno (+m³)': fillM3,
+              'Desmonte (-m³)': cutM3,
+              'Volumen Neto (m³)': netM3,
+              'Masa Estimada (t)': tonEst,
+              'Superficie (m²)': Math.round(Math.max(Math.abs(fillM3), Math.abs(cutM3)) / 6.2),
+              'Observaciones': isSingleZone ? 'Explotación' : 'Zona',
+            };
+          });
+
+    appendStockpilesSheet('Volumenes y Acopios', stockpileRows, !isSingleZone);
+  }
 
   // 3. Detalle Vuelos y Levantamientos Sheet
   const surveysRows: Array<Record<string, string | number>> = surveys.map((s) => {
@@ -419,9 +579,9 @@ export function exportQuarryToExcel(
 
     Object.assign(row, {
       'Fecha Levantamiento': formatDateEu(s.surveyDate),
-      'Zona': zLabel || 'Zona General',
+      ...(!isSingleZone ? { 'Zona': zLabel || 'Zona General' } : {}),
       'Nº Acopios': hasFlightSts ? flightSts.length : 1,
-      'Acopios': hasFlightSts ? flightSts.map((st) => st.name).join(', ') : zLabel || 'Acopio',
+      'Acopios': hasFlightSts ? flightSts.map((st) => st.name).join(', ') : (isSingleZone ? (quarry?.name || 'Acopio') : (zLabel || 'Acopio')),
       'Material': flightMaterial,
       'Cota Base (m)': flightBaseElev,
       'Relleno (+ m³)': rowFill,
@@ -430,7 +590,7 @@ export function exportQuarryToExcel(
       'Masa Estimada (t)': rowTon,
       'Densidad Usada (t/m³)': flightDensity,
       'Dron / Sensor': s.droneModel || 'DJI Matrice 4E RTK',
-      'Topógrafo / Operador': s.operator || 'INGEODRON',
+      'Topógrafo / Operador': s.operator || 'INGEDRON',
       'Observaciones': s.notes || '',
     });
     return row;
@@ -446,7 +606,7 @@ export function exportQuarryToExcel(
     };
     Object.assign(totalRow, {
       'Fecha Levantamiento': '-',
-      'Zona': '-',
+      ...(!isSingleZone ? { 'Zona': '-' } : {}),
       'Nº Acopios': surveysRows.reduce((acc, r) => acc + Number(r['Nº Acopios'] || 0), 0),
       'Acopios': 'Consolidado vuelos',
       'Material': '-',
@@ -468,7 +628,7 @@ export function exportQuarryToExcel(
   wsSurveys['!cols'] = [
     { wch: 18 },
     { wch: 18 },
-    { wch: 28 },
+    ...(!isSingleZone ? [{ wch: 28 }] : []),
     { wch: 12 },
     { wch: 36 },
     { wch: 22 },

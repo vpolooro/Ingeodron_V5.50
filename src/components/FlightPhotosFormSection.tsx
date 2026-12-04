@@ -18,6 +18,7 @@ interface FlightPhotosFormSectionProps {
   onChangeZoneFile: (zoneId: number, file: File | null) => void;
   onRemoveZonePhoto: (zoneId: number) => void;
   onError: (title: string, message: string) => void;
+  singleZoneQuarry?: boolean;
 }
 
 export const FlightPhotosFormSection: React.FC<FlightPhotosFormSectionProps> = ({
@@ -35,8 +36,10 @@ export const FlightPhotosFormSection: React.FC<FlightPhotosFormSectionProps> = (
   onChangeZoneFile,
   onRemoveZonePhoto,
   onError,
+  singleZoneQuarry = false,
 }) => {
   const isSingleZoneFlight = selectedZoneIds.length === 1;
+  const showSingleZoneLabel = isSingleZoneFlight && !singleZoneQuarry;
   const singleZoneId = isSingleZoneFlight ? selectedZoneIds[0] : undefined;
   const singleZone = singleZoneId !== undefined ? zones.find((z) => z.id === singleZoneId) : undefined;
   const singleZoneFlightPhoto = singleZoneId !== undefined ? zonePhotos[singleZoneId] : undefined;
@@ -144,10 +147,10 @@ export const FlightPhotosFormSection: React.FC<FlightPhotosFormSectionProps> = (
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] font-bold text-sky-300 uppercase flex items-center gap-1.5">
           <Camera className="w-3.5 h-3.5 shrink-0" />
-          {isSingleZoneFlight ? 'Fotografía del Vuelo y Zona' : 'Fotografía del Vuelo'}
+          {showSingleZoneLabel ? 'Fotografía del Vuelo y Zona' : 'Fotografía del Vuelo'}
         </span>
         <span className="text-[10px] text-gray-400">
-          {isSingleZoneFlight
+          {showSingleZoneLabel
             ? 'Con 1 sola zona, se usa la misma foto para vuelo y zona'
             : 'Guardada en la carpeta del vuelo (JPG, PNG o WebP)'}
         </span>
@@ -169,7 +172,7 @@ export const FlightPhotosFormSection: React.FC<FlightPhotosFormSectionProps> = (
           )}
           <div className="min-w-0">
             <p className="text-xs font-semibold text-white truncate">
-              {isSingleZoneFlight
+              {showSingleZoneLabel
                 ? `Foto del Vuelo y ${singleZone?.name || 'Zona'}`
                 : 'Foto General del Vuelo'}
             </p>

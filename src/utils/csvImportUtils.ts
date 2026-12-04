@@ -262,7 +262,7 @@ export function previewFlightsCsvImport(
     const droneModel =
       pickField(record, ['dron_modelo', 'dron', 'drone_model', 'sensor']) || 'DJI Matrice 4E RTK';
     const operator =
-      pickField(record, ['operador', 'topografo', 'operator']) || 'INGEODRON';
+      pickField(record, ['operador', 'topografo', 'operator']) || 'INGEDRON';
 
     if (!flightCode) {
       return {
@@ -704,7 +704,7 @@ export function downloadFlightsCsvTemplate(options?: {
     'Levantamiento Mensual Acopios',
     today,
     'DJI Matrice 4E RTK',
-    'INGEODRON',
+    'INGEDRON',
   ].join(';');
 
   const sample2 = [
@@ -714,7 +714,7 @@ export function downloadFlightsCsvTemplate(options?: {
     'Control Frente Norte',
     today,
     'DJI Matrice 4E RTK',
-    'INGEODRON',
+    'INGEDRON',
   ].join(';');
 
   const safeCode = clientCode.replace(/[^A-Za-z0-9_-]/g, '');

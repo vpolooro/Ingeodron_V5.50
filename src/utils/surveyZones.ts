@@ -1,4 +1,26 @@
-import type { Stockpile, Survey, Zone } from '../types.ts';
+import type { Quarry, Stockpile, Survey, Zone } from '../types.ts';
+
+export type QuarryZoneMode = 'single' | 'multiple';
+
+export function getQuarryZoneMode(
+  quarry: Pick<Quarry, 'id' | 'zoneMode'> | null | undefined,
+  zones?: Pick<Zone, 'quarryId'>[]
+): QuarryZoneMode {
+  if (quarry?.zoneMode === 'single') return 'single';
+  if (quarry?.zoneMode === 'multiple') return 'multiple';
+  if (quarry && zones) {
+    const count = zones.filter((z) => z.quarryId === quarry.id).length;
+    return count <= 1 ? 'single' : 'multiple';
+  }
+  return 'multiple';
+}
+
+export function isQuarrySingleZone(
+  quarry: Pick<Quarry, 'id' | 'zoneMode'> | null | undefined,
+  zones?: Pick<Zone, 'quarryId'>[]
+): boolean {
+  return getQuarryZoneMode(quarry, zones) === 'single';
+}
 
 export function normalizeSurveyZoneIds(
   zoneIds?: unknown,

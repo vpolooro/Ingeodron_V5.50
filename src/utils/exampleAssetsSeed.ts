@@ -976,7 +976,7 @@ export function ensureExampleAssetsSeeded(params: EnsureSeedParams): void {
       [
         'Vuelo de referencia: VUE-106-NOV-PEND (20/11/2026)',
         'Sistema de Coordenadas: ETRS89 UTM Huso 30N (EPSG:25830)',
-        'Sensor: DJI Matrice 350 RTK / Zenmuse P1',
+        'Sensor: DJI Matrice 4E RTK',
         'Volumen Acopio Sector Norte (ACO-106-A): 50.400,0 m3',
         'Desmonte registrado: 280,0 m3 | Volumen Neto: 50.120,0 m3',
         'Tonelaje estimado (1,68 t/m3): 84.672,0 t',

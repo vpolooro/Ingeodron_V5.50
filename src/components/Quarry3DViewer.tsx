@@ -4046,7 +4046,7 @@ export const Quarry3DViewer: React.FC<Quarry3DViewerProps> = ({
                                   >
                                     {materialPresets.map((m, idx) => (
                                       <option key={m.id || `${m.name}-${idx}`} value={m.name}>
-                                        {m.name}
+                                        {m.label}
                                       </option>
                                     ))}
                                     <option value="__custom__">Personalizado…</option>

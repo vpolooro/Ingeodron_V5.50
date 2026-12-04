@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import {
   Users,
   UserPlus,
@@ -59,7 +59,15 @@ import {
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { CopyStockpilesModal } from './CopyStockpilesModal.tsx';
 import { MaterialDensitySelector } from './MaterialDensitySelector.tsx';
-import { removeClientMaterialDensityCatalog } from '../utils/materialDensities.ts';
+import {
+  MATERIALS_UPDATED_EVENT,
+  MaterialDensityEntry,
+  formatMaterialDisplayName,
+  getClientMaterialDensityCatalog,
+  getMaterialOptionLabel,
+  removeClientMaterialDensityCatalog,
+  sortMaterialsAlphabetically,
+} from '../utils/materialDensities.ts';
 import { InlineCostCell } from './InlineCostCell.tsx';
 import { MultiZonePicker } from './MultiZonePicker.tsx';
 import { FlightPhotosFormSection } from './FlightPhotosFormSection.tsx';
@@ -77,9 +85,11 @@ import {
 import {
   formatStockpileZonesLabel,
   formatSurveyZonesLabel,
+  getQuarryZoneMode,
   getStockpileZones,
   getSurveyZoneIds,
   getSurveyZones,
+  isQuarrySingleZone,
   surveyHasZone,
   surveyIntersectsZones,
 } from '../utils/surveyZones.ts';
@@ -200,6 +210,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
     quarryName: '',
     quarryLocation: 'España',
     quarryCrs: DEFAULT_QUARRY_CRS,
+    quarryZoneMode: 'multiple' as 'single' | 'multiple',
     zonesList: 'Planta de Machaqueo, Frente Principal',
     userPassword: '',
   });
@@ -242,6 +253,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
     code: '',
     location: '',
     crs: DEFAULT_QUARRY_CRS,
+    zoneMode: 'multiple' as 'single' | 'multiple',
     status: 'active' as 'active' | 'in_restoration' | 'inactive',
   });
 
@@ -269,8 +281,8 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
     flightCode: '',
     surveyDate: new Date().toISOString().slice(0, 10),
     notes: '',
-    droneModel: 'DJI Matrice 350 RTK / Zenmuse P1',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: 'DJI Matrice 4E RTK',
+    operator: 'INGEDRON',
     fillVolumeM3: 35000,
     cutVolumeM3: 150,
     webUrl: '',
@@ -688,6 +700,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       quarryName: '',
       quarryLocation: 'España',
       quarryCrs: DEFAULT_QUARRY_CRS,
+      quarryZoneMode: 'multiple',
       zonesList: 'Planta de Machaqueo, Frente Principal',
       userPassword: '',
     });
@@ -713,6 +726,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       quarryName: '',
       quarryLocation: '',
       quarryCrs: DEFAULT_QUARRY_CRS,
+      quarryZoneMode: 'multiple',
       zonesList: '',
       userPassword: '',
     });
@@ -836,15 +850,18 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
               code: `CAN-${Math.floor(100 + Math.random() * 900)}`,
               location: clientForm.quarryLocation.trim() || 'España',
               crs: clientForm.quarryCrs.trim() || DEFAULT_QUARRY_CRS,
+              zoneMode: clientForm.quarryZoneMode,
               status: 'active',
             });
-            const rawZones = clientForm.zonesList.split(',').map((s) => s.trim()).filter(Boolean);
-            for (const zName of rawZones) {
-              localDataStore.createZone({
-                quarryId: createdQuarry.id,
-                name: zName,
-                code: `ZON-${Math.floor(10 + Math.random() * 90)}`,
-              });
+            if (clientForm.quarryZoneMode !== 'single') {
+              const rawZones = clientForm.zonesList.split(',').map((s) => s.trim()).filter(Boolean);
+              for (const zName of rawZones) {
+                localDataStore.createZone({
+                  quarryId: createdQuarry.id,
+                  name: zName,
+                  code: `ZON-${Math.floor(10 + Math.random() * 90)}`,
+                });
+              }
             }
           }
           if (clientForm.userPassword.trim()) {
@@ -1273,6 +1290,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       code: '',
       location: '',
       crs: DEFAULT_QUARRY_CRS,
+      zoneMode: 'multiple',
       status: 'active',
     });
     setShowQuarryModal(true);
@@ -1286,6 +1304,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       code: item.code,
       location: item.location,
       crs: item.crs ?? DEFAULT_QUARRY_CRS,
+      zoneMode: getQuarryZoneMode(item, zones),
       status: item.status,
     });
     setShowQuarryModal(true);
@@ -1306,10 +1325,14 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
           code: quarryForm.code.trim() || `CAN-${Math.floor(100 + Math.random() * 900)}`,
           location: quarryForm.location.trim() || 'España',
           crs: quarryForm.crs.trim(),
+          zoneMode: quarryForm.zoneMode,
           status: quarryForm.status,
         });
         const ownerName = clients.find((c) => c.id === Number(quarryForm.clientId))?.name;
-        onNotify('Explotación Creada', `${quarryForm.name} asignada exclusivamente a ${ownerName || 'cliente'}.`);
+        onNotify(
+          'Explotación Creada',
+          `${quarryForm.name} (${quarryForm.zoneMode === 'single' ? 'zona única' : 'varias zonas'}) asignada a ${ownerName || 'cliente'}.`
+        );
       } else {
         const qId = parseInt(quarryForm.id, 10);
         localDataStore.updateQuarry(qId, {
@@ -1318,9 +1341,13 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
           code: quarryForm.code.trim(),
           location: quarryForm.location.trim(),
           crs: quarryForm.crs.trim(),
+          zoneMode: quarryForm.zoneMode,
           status: quarryForm.status,
         });
-        onNotify('Explotación Actualizada', `Cambios guardados en ${quarryForm.name}.`);
+        onNotify(
+          'Explotación Actualizada',
+          `Cambios guardados en ${quarryForm.name} (${quarryForm.zoneMode === 'single' ? 'zona única' : 'varias zonas'}).`
+        );
       }
 
       setShowQuarryModal(false);
@@ -1546,11 +1573,21 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
 
   // --- FLIGHT (SURVEY) HANDLERS ---
   const openCreateFlight = (defaultZoneId?: number) => {
-    if (headerScopedZones.length === 0) {
+    let availableZones = headerScopedZones;
+    if (
+      availableZones.length === 0 &&
+      activeHeaderQuarry &&
+      isQuarrySingleZone(activeHeaderQuarry, zones)
+    ) {
+      localDataStore.updateQuarry(activeHeaderQuarry.id, { zoneMode: 'single' });
+      availableZones = localDataStore.getZones().filter((z) => z.quarryId === activeHeaderQuarry.id);
+      void onRefreshData();
+    }
+    if (availableZones.length === 0) {
       onNotify('Sin Zonas', 'Crea primero una zona o acopio para este cliente para registrar vuelos.');
       return;
     }
-    const initialZoneId = defaultZoneId || headerScopedZones[0].id;
+    const initialZoneId = defaultZoneId || availableZones[0].id;
     setFlightForm({
       id: 'new',
       zoneId: initialZoneId,
@@ -1558,8 +1595,8 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       flightCode: `VUE-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`,
       surveyDate: new Date().toISOString().slice(0, 10),
       notes: 'Levantamiento fotogramétrico ordinario',
-      droneModel: 'DJI Matrice 350 RTK / Zenmuse P1',
-      operator: 'Topógrafo Colegiado INGEODRON',
+      droneModel: 'DJI Matrice 4E RTK',
+      operator: 'INGEDRON',
       fillVolumeM3: 0,
       cutVolumeM3: 0,
       webUrl: '',
@@ -1583,8 +1620,8 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       flightCode: s.flightCode,
       surveyDate: s.surveyDate,
       notes: s.notes || '',
-      droneModel: s.droneModel || 'DJI Matrice 350 RTK / Zenmuse P1',
-      operator: s.operator || 'Topógrafo Colegiado INGEODRON',
+      droneModel: s.droneModel || 'DJI Matrice 4E RTK',
+      operator: s.operator || 'INGEDRON',
       fillVolumeM3: s.fillVolumeM3,
       cutVolumeM3: s.cutVolumeM3,
       webUrl: s.webUrl || '',
@@ -1933,9 +1970,24 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       const targetSurveyId = Number(stockpileForm.surveyId);
       const targetSurvey = surveys.find((s) => s.id === targetSurveyId);
       const validFlightZones = targetSurvey ? getSurveyZones(targetSurvey, zones) : [];
+      const targetQuarryId = validFlightZones[0]?.quarryId;
+      const targetQuarry =
+        targetQuarryId !== undefined
+          ? quarries.find((item) => item.id === targetQuarryId)
+          : undefined;
+      const sameQuarryZones =
+        targetQuarryId !== undefined
+          ? zones.filter(
+              (z) =>
+                z.quarryId === targetQuarryId &&
+                (!targetQuarry ||
+                  quarries.find((item) => item.id === z.quarryId)?.clientId ===
+                    targetQuarry.clientId)
+            )
+          : validFlightZones;
       const candidateZoneId = Number(stockpileForm.zoneId) || 0;
       const resolvedZoneId =
-        candidateZoneId > 0 && validFlightZones.some((z) => z.id === candidateZoneId)
+        candidateZoneId > 0 && sameQuarryZones.some((z) => z.id === candidateZoneId)
           ? candidateZoneId
           : validFlightZones.length === 1
             ? validFlightZones[0].id
@@ -2046,6 +2098,92 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
       }
     } catch (err: any) {
       onNotify('Error de Coste', err.message || 'No se pudo actualizar el coste por tonelada.');
+    }
+  };
+
+  const handleQuickMoveStockpileZone = async (st: Stockpile, targetZoneId: number) => {
+    if (!isAdmin || !targetZoneId) return;
+    const linkedSurvey = surveys.find((s) => s.id === st.surveyId);
+    const currentZoneId =
+      st.zoneId && st.zoneId > 0
+        ? st.zoneId
+        : linkedSurvey
+          ? getSurveyZones(linkedSurvey, zones)[0]?.id
+          : undefined;
+    if (currentZoneId === targetZoneId) return;
+    try {
+      const result = localDataStore.moveStockpileToZone(st.id, targetZoneId);
+      await onRefreshData();
+      onNotify(
+        'Zona del Acopio Actualizada',
+        `"${st.name}" asignado a la zona "${result.targetZone.name}" (${result.targetZone.code}).${
+          result.linkedFlightToZone
+            ? ` El vuelo ${result.targetSurvey.flightCode} quedó vinculado también a esta zona.`
+            : ''
+        }`
+      );
+    } catch (err: any) {
+      onNotify(
+        'No se pudo cambiar la zona',
+        err.message || 'Solo se puede mover un acopio dentro de la misma cantera y cliente.'
+      );
+    }
+  };
+
+  const [materialsCatalogVersion, setMaterialsCatalogVersion] = useState(0);
+
+  useEffect(() => {
+    const bump = () => setMaterialsCatalogVersion((v) => v + 1);
+    window.addEventListener(MATERIALS_UPDATED_EVENT, bump);
+    window.addEventListener('storage', bump);
+    return () => {
+      window.removeEventListener(MATERIALS_UPDATED_EVENT, bump);
+      window.removeEventListener('storage', bump);
+    };
+  }, []);
+
+  const handleQuickUpdateStockpileMaterial = async (
+    st: Stockpile,
+    selectedEntryId: string,
+    clientCatalog: MaterialDensityEntry[]
+  ) => {
+    if (!isAdmin || !selectedEntryId || selectedEntryId === '__current__') return;
+
+    if (selectedEntryId === '__unassigned__') {
+      if ((st.material || '').trim().toLowerCase() === 'sin asignar') return;
+      try {
+        localDataStore.updateStockpile(st.id, {
+          material: 'Sin asignar',
+          densityTonM3: 1.0,
+        });
+        await onRefreshData();
+        onNotify(
+          'Material Actualizado',
+          `"${st.name}" marcado como "Sin asignar" (1,00 t/m³).`
+        );
+      } catch (err: any) {
+        onNotify('Error de Material', err.message || 'No se pudo actualizar el material del acopio.');
+      }
+      return;
+    }
+
+    const entry = clientCatalog.find((item) => item.id === selectedEntryId);
+    if (!entry) return;
+    const nextMaterialName = formatMaterialDisplayName(entry);
+    const nextDensity = entry.defaultDensity;
+    try {
+      localDataStore.updateStockpile(st.id, {
+        material: nextMaterialName,
+        densityTonM3: nextDensity,
+        ...(entry.costPerTonEur !== undefined ? { costPerTonEur: entry.costPerTonEur } : {}),
+      });
+      await onRefreshData();
+      onNotify(
+        'Material Actualizado',
+        `"${st.name}" asignado a "${nextMaterialName}" (${formatEsNumber(nextDensity, 2)} t/m³).`
+      );
+    } catch (err: any) {
+      onNotify('Error de Material', err.message || 'No se pudo actualizar el material del acopio.');
     }
   };
 
@@ -2243,7 +2381,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                 <span>Nueva Explotación</span>
               </button>
             )}
-            {subTab === 'zones' && (
+            {subTab === 'zones' && !(activeHeaderQuarry && isQuarrySingleZone(activeHeaderQuarry, zones)) && (
               <button
                 type="button"
                 onClick={() => openCreateZone()}
@@ -2739,6 +2877,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                   sortedQuarries.map((item) => {
                     const client = clients.find((c) => c.id === item.clientId);
                     const qZones = zones.filter((z) => z.quarryId === item.id);
+                    const qIsSingleZone = isQuarrySingleZone(item, zones);
                     const effectiveCrs = item.crs?.trim() || DEFAULT_QUARRY_CRS;
                     return (
                       <tr key={item.id} className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition">
@@ -2750,7 +2889,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                         <td className="px-2 py-2.5 md:p-2.5 lg:p-3 font-semibold text-white">
                           <div className="truncate max-w-[140px] sm:max-w-none">{item.name}</div>
                           <div className="md:hidden text-[10px] font-mono text-cyan-400 mt-0.5">
-                            {item.code} · {qZones.length} zona{qZones.length === 1 ? '' : 's'}
+                            {item.code} · {qIsSingleZone ? 'Zona única' : `${qZones.length} zona${qZones.length === 1 ? '' : 's'}`}
                           </div>
                           <div className="lg:hidden text-[10px] text-emerald-300/90 mt-0.5 truncate max-w-[200px]" title={effectiveCrs}>
                             {effectiveCrs}
@@ -2770,9 +2909,18 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                           </span>
                         </td>
                         <td className="hidden sm:table-cell px-2 py-2.5 md:p-2.5 lg:p-3 text-center">
-                          <span className="px-2 py-0.5 rounded bg-blue-500/10 text-blue-400 text-xs font-mono">
-                            {qZones.length}
-                          </span>
+                          {qIsSingleZone ? (
+                            <span
+                              className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[11px] font-semibold whitespace-nowrap"
+                              title="Explotación configurada en modo Zona única (sin división por zonas)"
+                            >
+                              Zona única
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded bg-blue-500/10 text-blue-400 text-xs font-mono">
+                              {qZones.length}
+                            </span>
+                          )}
                         </td>
                         <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right">
                           <div className="inline-flex items-center gap-1 md:gap-1.5">
@@ -2811,6 +2959,30 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
 
         {/* SUBTAB 4: ZONES */}
         {subTab === 'zones' && (
+          <div className="space-y-3">
+            {activeHeaderQuarry && isQuarrySingleZone(activeHeaderQuarry, zones) && (
+              <div className="p-3.5 rounded-xl bg-emerald-950/35 border border-emerald-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div className="space-y-0.5">
+                  <div className="font-bold text-emerald-300">
+                    {activeHeaderQuarry.name} está configurada en modo Zona única (sin división por zonas)
+                  </div>
+                  <p className="text-gray-300 text-[11px]">
+                    Los vuelos, acopios e informes PDF/Excel se muestran directamente a nivel de explotación sin separación ni columnas de zona.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    localDataStore.updateQuarry(activeHeaderQuarry.id, { zoneMode: 'multiple' });
+                    onNotify('Modo Varias Zonas Activado', `${activeHeaderQuarry.name} ahora permite gestionar múltiples zonas.`);
+                    await onRefreshData();
+                  }}
+                  className="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white font-semibold rounded-lg text-xs whitespace-nowrap shrink-0 cursor-pointer transition"
+                >
+                  Cambiar a Varias Zonas
+                </button>
+              </div>
+            )}
           <div className="overflow-x-auto -mx-1 px-1">
             <table className="w-full md:min-w-[680px] text-left text-xs md:text-sm border-collapse">
               <thead>
@@ -2939,6 +3111,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                 )}
               </tbody>
             </table>
+          </div>
           </div>
         )}
 
@@ -3540,6 +3713,32 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                                   .filter((name): name is string => Boolean(name))
                               )
                             ).join(', ');
+                            const firstLinkedQuarry =
+                              linkedZones[0]?.quarryId !== undefined
+                                ? quarries.find((item) => item.id === linkedZones[0].quarryId)
+                                : undefined;
+                            const rowClientId =
+                              firstLinkedQuarry?.clientId ??
+                              (activeHeaderClient?.id || null);
+                            // Reference materialsCatalogVersion so catalog refreshes when edited in Tab 7
+                            const rowMaterialCatalog =
+                              materialsCatalogVersion >= 0
+                                ? sortMaterialsAlphabetically(getClientMaterialDensityCatalog(rowClientId))
+                                : [];
+                            const normalizedRowMat = (st.material || '').trim().toLowerCase();
+                            const matchedRowMaterialEntry = rowMaterialCatalog.find(
+                              (item) =>
+                                item.name.toLowerCase() === normalizedRowMat ||
+                                (item.displayName &&
+                                  item.displayName.trim().toLowerCase() === normalizedRowMat) ||
+                                formatMaterialDisplayName(item).toLowerCase() === normalizedRowMat
+                            );
+                            const rowMaterialSelectValue =
+                              normalizedRowMat === 'sin asignar'
+                                ? '__unassigned__'
+                                : matchedRowMaterialEntry
+                                  ? matchedRowMaterialEntry.id
+                                  : '__current__';
                             return (
                               <tr key={st.id} className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition">
                                 <td className="hidden md:table-cell p-2.5 md:p-3">
@@ -3556,9 +3755,34 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                                     <span className="text-cyan-300 bg-cyan-500/10 border border-cyan-500/20 px-1.5 py-0.5 rounded">
                                       {linkedZonesText || 'Sin zona'}
                                     </span>
-                                    <span className="text-blue-300 bg-blue-500/10 border border-blue-500/20 px-1.5 py-0.5 rounded">
-                                      {st.material} · {formatEsNumber(st.densityTonM3 || 1.68, 2)} t/m³
-                                    </span>
+                                    {isAdmin ? (
+                                      <select
+                                        value={rowMaterialSelectValue}
+                                        onChange={(e) =>
+                                          void handleQuickUpdateStockpileMaterial(
+                                            st,
+                                            e.target.value,
+                                            rowMaterialCatalog
+                                          )
+                                        }
+                                        aria-label={`Cambiar material de ${st.name}`}
+                                        className="max-w-[180px] bg-[#0b0f17] border border-blue-500/35 rounded px-1.5 py-0.5 text-[10px] font-medium text-blue-300 cursor-pointer focus:outline-none focus:ring-1 focus:ring-blue-400"
+                                      >
+                                        <option value="__unassigned__">Sin asignar</option>
+                                        {rowMaterialSelectValue === '__current__' && (
+                                          <option value="__current__">{st.material}</option>
+                                        )}
+                                        {rowMaterialCatalog.map((item) => (
+                                          <option key={item.id} value={item.id}>
+                                            {getMaterialOptionLabel(item)}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    ) : (
+                                      <span className="text-blue-300 bg-blue-500/10 border border-blue-500/20 px-1.5 py-0.5 rounded">
+                                        {st.material} · {formatEsNumber(st.densityTonM3 || 1.68, 2)} t/m³
+                                      </span>
+                                    )}
                                   </div>
                                 </td>
                                 <td className="hidden md:table-cell p-2.5 md:p-3">
@@ -3570,24 +3794,107 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                                   </div>
                                 </td>
                                 <td className="hidden md:table-cell p-2.5 md:p-3">
-                                  <div className="text-cyan-300 font-medium">{linkedZonesText || 'Sin zona'}</div>
-                                  <div className="text-xs text-gray-400">
-                                    {linkedZones.map((z) => z.code).filter(Boolean).join(' · ')}
-                                    {linkedQuarries ? ` · ${linkedQuarries}` : ''}
-                                  </div>
+                                  {(() => {
+                                    const currentZoneId =
+                                      st.zoneId && st.zoneId > 0
+                                        ? st.zoneId
+                                        : linkedZones[0]?.id || 0;
+                                    const currentQuarryId = linkedZones[0]?.quarryId;
+                                    const currentQuarry =
+                                      currentQuarryId !== undefined
+                                        ? quarries.find((item) => item.id === currentQuarryId)
+                                        : undefined;
+                                    const sameQuarryZones =
+                                      currentQuarryId !== undefined
+                                        ? zones.filter(
+                                            (z) =>
+                                              z.quarryId === currentQuarryId &&
+                                              (!currentQuarry ||
+                                                quarries.find((item) => item.id === z.quarryId)
+                                                  ?.clientId === currentQuarry.clientId)
+                                          )
+                                        : [];
+                                    return isAdmin && sameQuarryZones.length > 1 ? (
+                                      <div className="space-y-1">
+                                        <select
+                                          value={currentZoneId}
+                                          onChange={(e) => {
+                                            const nextZId = parseInt(e.target.value, 10);
+                                            if (nextZId > 0) {
+                                              void handleQuickMoveStockpileZone(st, nextZId);
+                                            }
+                                          }}
+                                          aria-label={`Cambiar zona de ${st.name}`}
+                                          title="Cambiar acopio a otra zona dentro de la misma cantera y cliente"
+                                          className="w-full max-w-[230px] bg-[#0b0f17] border border-cyan-500/35 hover:border-cyan-400/70 rounded-md px-2 py-1 text-xs font-medium text-cyan-300 cursor-pointer focus:outline-none focus:ring-1 focus:ring-cyan-400"
+                                        >
+                                          {currentZoneId === 0 && (
+                                            <option value={0}>Seleccionar zona...</option>
+                                          )}
+                                          {sameQuarryZones.map((z) => (
+                                            <option key={z.id} value={z.id}>
+                                              {z.name} ({z.code})
+                                            </option>
+                                          ))}
+                                        </select>
+                                        <div className="text-[11px] text-gray-400 truncate max-w-[230px]">
+                                          {linkedQuarries || 'Misma cantera'}
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      <>
+                                        <div className="text-cyan-300 font-medium">{linkedZonesText || 'Sin zona'}</div>
+                                        <div className="text-xs text-gray-400">
+                                          {linkedZones.map((z) => z.code).filter(Boolean).join(' · ')}
+                                          {linkedQuarries ? ` · ${linkedQuarries}` : ''}
+                                        </div>
+                                      </>
+                                    );
+                                  })()}
                                 </td>
                                 <td className="hidden md:table-cell p-2.5 md:p-3">
-                                  <button
-                                    type="button"
-                                    onClick={() => openEditStockpile(st)}
-                                    className="text-left text-blue-400 hover:text-blue-300 inline-flex items-center gap-1.5 group cursor-pointer"
-                                    title="Cambiar material (catálogo o personalizado) y densidad"
-                                  >
-                                    <span>{st.material}</span>
-                                    <span className="p-1 bg-gray-800/80 group-hover:bg-gray-700 text-blue-400 rounded border border-gray-700 transition shrink-0">
-                                      <Sliders className="w-3 h-3" />
-                                    </span>
-                                  </button>
+                                  {isAdmin ? (
+                                    <div className="inline-flex items-center gap-1.5 max-w-[250px] w-full">
+                                      <select
+                                        value={rowMaterialSelectValue}
+                                        onChange={(e) =>
+                                          void handleQuickUpdateStockpileMaterial(
+                                            st,
+                                            e.target.value,
+                                            rowMaterialCatalog
+                                          )
+                                        }
+                                        aria-label={`Cambiar material de ${st.name}`}
+                                        title="Cambiar material del acopio (actualiza también la densidad y coste de referencia)"
+                                        className={`w-full min-w-[165px] max-w-[215px] bg-[#0b0f17] border border-blue-500/35 hover:border-blue-400/70 rounded-md px-2 py-1 text-xs font-medium cursor-pointer focus:outline-none focus:ring-1 focus:ring-blue-400 ${
+                                          rowMaterialSelectValue === '__unassigned__'
+                                            ? 'text-gray-400 italic'
+                                            : 'text-blue-300'
+                                        }`}
+                                      >
+                                        <option value="__unassigned__">Sin asignar</option>
+                                        {rowMaterialSelectValue === '__current__' && (
+                                          <option value="__current__">{st.material}</option>
+                                        )}
+                                        {rowMaterialCatalog.map((item) => (
+                                          <option key={item.id} value={item.id}>
+                                            {getMaterialOptionLabel(item)}
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <button
+                                        type="button"
+                                        onClick={() => openEditStockpile(st)}
+                                        className="p-1 bg-gray-800/80 hover:bg-gray-700 text-blue-400 rounded border border-gray-700 transition shrink-0 cursor-pointer"
+                                        title="Editar material personalizado y densidad avanzada"
+                                        aria-label={`Editar material avanzado de ${st.name}`}
+                                      >
+                                        <Sliders className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <span className="text-blue-400">{st.material}</span>
+                                  )}
                                 </td>
                                 <td className="hidden md:table-cell p-2.5 md:p-3 text-right whitespace-nowrap">
                                   <div className="font-mono text-[13px] font-semibold text-amber-400">
@@ -4104,15 +4411,46 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                           ))}
                         </datalist>
                       </div>
-                      <div className="sm:col-span-2">
-                        <label className="block text-gray-400 mb-1">Zonas iniciales (separadas por comas):</label>
-                        <input
-                          type="text"
-                          value={clientForm.zonesList}
-                          onChange={(e) => setClientForm({ ...clientForm, zonesList: e.target.value })}
-                          className="w-full bg-[#111827] border border-gray-700 rounded-lg p-2 text-white"
-                        />
+                      <div className="sm:col-span-2 space-y-1.5">
+                        <label className="block text-gray-400">Estructura de Zonas de la Explotación:</label>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setClientForm({ ...clientForm, quarryZoneMode: 'multiple' })}
+                            className={`px-2.5 py-2 rounded-lg border text-left transition cursor-pointer ${
+                              clientForm.quarryZoneMode === 'multiple'
+                                ? 'bg-cyan-600/20 border-cyan-500 text-white'
+                                : 'bg-[#111827] border-gray-700 text-gray-300 hover:border-gray-500'
+                            }`}
+                          >
+                            <div className="font-semibold text-[11px]">Varias zonas</div>
+                            <div className="text-[10px] text-gray-400">Dividida en sectores/zonas</div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setClientForm({ ...clientForm, quarryZoneMode: 'single' })}
+                            className={`px-2.5 py-2 rounded-lg border text-left transition cursor-pointer ${
+                              clientForm.quarryZoneMode === 'single'
+                                ? 'bg-emerald-600/20 border-emerald-500 text-white'
+                                : 'bg-[#111827] border-gray-700 text-gray-300 hover:border-gray-500'
+                            }`}
+                          >
+                            <div className="font-semibold text-[11px]">Zona única (sin zonas)</div>
+                            <div className="text-[10px] text-gray-400">Explotación directa sin zonas</div>
+                          </button>
+                        </div>
                       </div>
+                      {clientForm.quarryZoneMode !== 'single' && (
+                        <div className="sm:col-span-2">
+                          <label className="block text-gray-400 mb-1">Zonas iniciales (separadas por comas):</label>
+                          <input
+                            type="text"
+                            value={clientForm.zonesList}
+                            onChange={(e) => setClientForm({ ...clientForm, zonesList: e.target.value })}
+                            className="w-full bg-[#111827] border border-gray-700 rounded-lg p-2 text-white"
+                          />
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -4604,6 +4942,51 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                 </p>
               </div>
 
+              <div>
+                <label className="block text-gray-300 font-medium mb-1.5">
+                  Estructura de Zonas:
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setQuarryForm({ ...quarryForm, zoneMode: 'multiple' })}
+                    className={`p-2.5 rounded-lg border text-left transition cursor-pointer ${
+                      quarryForm.zoneMode === 'multiple'
+                        ? 'bg-cyan-600/20 border-cyan-500 text-white'
+                        : 'bg-[#0b0f17] border-gray-700 text-gray-300 hover:border-gray-500'
+                    }`}
+                  >
+                    <div className="font-semibold text-xs">Varias zonas</div>
+                    <div className="text-[10px] text-gray-400 mt-0.5 leading-snug">
+                      Gestión y desglose por zonas independientes.
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQuarryForm({ ...quarryForm, zoneMode: 'single' })}
+                    className={`p-2.5 rounded-lg border text-left transition cursor-pointer ${
+                      quarryForm.zoneMode === 'single'
+                        ? 'bg-emerald-600/20 border-emerald-500 text-white'
+                        : 'bg-[#0b0f17] border-gray-700 text-gray-300 hover:border-gray-500'
+                    }`}
+                  >
+                    <div className="font-semibold text-xs">Zona única (sin zonas)</div>
+                    <div className="text-[10px] text-gray-400 mt-0.5 leading-snug">
+                      Sin división por zonas en tablas ni informes.
+                    </div>
+                  </button>
+                </div>
+                {quarryForm.id !== 'new' &&
+                  quarryForm.zoneMode === 'single' &&
+                  zones.filter((z) => z.quarryId === parseInt(quarryForm.id, 10)).length > 1 && (
+                    <p className="mt-1.5 text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1.5">
+                      Al guardar en modo Zona única, todos los vuelos y acopios de sus{' '}
+                      {zones.filter((z) => z.quarryId === parseInt(quarryForm.id, 10)).length} zonas se
+                      consolidarán automáticamente en la explotación sin perder ningún dato.
+                    </p>
+                  )}
+              </div>
+
               <div className="pt-3 flex justify-end gap-2">
                 <button
                   type="button"
@@ -4763,19 +5146,21 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
             </div>
 
             <form onSubmit={handleSaveFlight} className="space-y-3 text-xs">
-              <MultiZonePicker
-                zones={headerScopedZones}
-                quarries={quarries}
-                selectedZoneIds={flightForm.zoneIds}
-                onChange={(nextZoneIds) =>
-                  setFlightForm({
-                    ...flightForm,
-                    zoneIds: nextZoneIds,
-                    zoneId: nextZoneIds[0] ?? flightForm.zoneId,
-                  })
-                }
-                label="Zonas Vinculadas al Vuelo:"
-              />
+              {!(activeHeaderQuarry && isQuarrySingleZone(activeHeaderQuarry, zones)) && (
+                <MultiZonePicker
+                  zones={headerScopedZones}
+                  quarries={quarries}
+                  selectedZoneIds={flightForm.zoneIds}
+                  onChange={(nextZoneIds) =>
+                    setFlightForm({
+                      ...flightForm,
+                      zoneIds: nextZoneIds,
+                      zoneId: nextZoneIds[0] ?? flightForm.zoneId,
+                    })
+                  }
+                  label="Zonas Vinculadas al Vuelo:"
+                />
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -4848,6 +5233,7 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
               <FlightPhotosFormSection
                 selectedZoneIds={flightForm.zoneIds}
                 zones={zones}
+                singleZoneQuarry={Boolean(activeHeaderQuarry && isQuarrySingleZone(activeHeaderQuarry, zones))}
                 generalPhotoUrl={flightExistingPhotoUrl}
                 generalPhotoFileName={flightExistingPhotoFileName}
                 pendingGeneralFile={pendingFlightGeneralFile}
@@ -4932,39 +5318,6 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
             </div>
 
             <form onSubmit={handleSaveStockpile} className="space-y-3 text-xs">
-              <div>
-                <label className="block text-gray-300 font-medium mb-1">Vuelo / Levantamiento Único:</label>
-                <select
-                  required
-                  value={stockpileForm.surveyId}
-                  onChange={(e) => {
-                    const nextSurveyId = parseInt(e.target.value, 10);
-                    const nextSurvey = surveys.find((s) => s.id === nextSurveyId);
-                    const nextZones = nextSurvey ? getSurveyZones(nextSurvey, zones) : [];
-                    setStockpileForm({
-                      ...stockpileForm,
-                      surveyId: nextSurveyId,
-                      zoneId: nextZones.some((z) => z.id === stockpileForm.zoneId)
-                        ? stockpileForm.zoneId
-                        : nextZones[0]?.id || 0,
-                    });
-                  }}
-                  className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white cursor-pointer"
-                >
-                  {(quarryScopedSurveys.length > 0 ? quarryScopedSurveys : headerScopedSurveys).map((s) => {
-                    const zLabel = formatSurveyZonesLabel(s, zones);
-                    return (
-                      <option key={s.id} value={s.id}>
-                        {s.flightCode} ({formatDateEu(s.surveyDate)}){zLabel ? ` — ${zLabel}` : ''}
-                      </option>
-                    );
-                  })}
-                </select>
-                <p className="text-[10px] text-gray-400 mt-1">
-                  Cada vuelo puede contener uno o varios acopios. El total del vuelo se recalcula automáticamente.
-                </p>
-              </div>
-
               {(() => {
                 const selectedSurveyForModal = surveys.find(
                   (s) => s.id === stockpileForm.surveyId
@@ -4972,44 +5325,193 @@ export const ClientsUsersAdminPanel: React.FC<ClientsUsersAdminPanelProps> = ({
                 const modalFlightZones = selectedSurveyForModal
                   ? getSurveyZones(selectedSurveyForModal, zones)
                   : [];
+                const editingStockpile =
+                  stockpileForm.id !== 'new'
+                    ? stockpiles.find((st) => st.id === parseInt(stockpileForm.id, 10))
+                    : undefined;
+                const originSurvey = editingStockpile
+                  ? surveys.find((s) => s.id === editingStockpile.surveyId)
+                  : selectedSurveyForModal;
+                const originZones = originSurvey ? getSurveyZones(originSurvey, zones) : [];
+                const modalQuarryId = originZones[0]?.quarryId ?? modalFlightZones[0]?.quarryId;
+                const modalQuarry =
+                  modalQuarryId !== undefined
+                    ? quarries.find((item) => item.id === modalQuarryId)
+                    : undefined;
+                const modalClient = modalQuarry
+                  ? clients.find((c) => c.id === modalQuarry.clientId)
+                  : undefined;
+
+                const sameQuarryZones =
+                  modalQuarryId !== undefined
+                    ? zones.filter(
+                        (z) =>
+                          z.quarryId === modalQuarryId &&
+                          (!modalQuarry ||
+                            quarries.find((item) => item.id === z.quarryId)?.clientId ===
+                              modalQuarry.clientId)
+                      )
+                    : modalFlightZones;
+                const sameQuarryZoneIdSet = new Set(sameQuarryZones.map((z) => z.id));
+
+                const baseSelectableSurveys =
+                  quarryScopedSurveys.length > 0 ? quarryScopedSurveys : headerScopedSurveys;
+                const modalSelectableSurveys =
+                  stockpileForm.id !== 'new' && sameQuarryZoneIdSet.size > 0
+                    ? surveys.filter((s) => surveyIntersectsZones(s, sameQuarryZoneIdSet))
+                    : baseSelectableSurveys;
+
+                const flightZoneIdSet = new Set(modalFlightZones.map((z) => z.id));
+                const otherQuarryZones = sameQuarryZones.filter((z) => !flightZoneIdSet.has(z.id));
                 const effectiveZoneValue =
-                  modalFlightZones.length === 1
-                    ? modalFlightZones[0].id
-                    : modalFlightZones.some((z) => z.id === stockpileForm.zoneId)
-                      ? stockpileForm.zoneId
+                  sameQuarryZones.some((z) => z.id === stockpileForm.zoneId)
+                    ? stockpileForm.zoneId
+                    : modalFlightZones.length === 1
+                      ? modalFlightZones[0].id
                       : 0;
+                const selectedZoneObj = sameQuarryZones.find((z) => z.id === effectiveZoneValue);
+                const isMovingToOtherQuarryZone =
+                  effectiveZoneValue > 0 && !flightZoneIdSet.has(effectiveZoneValue);
+
+                const currentFlightSiblingCount = selectedSurveyForModal
+                  ? stockpiles.filter((st) => st.surveyId === selectedSurveyForModal.id).length
+                  : 0;
+                const canReassignFlight =
+                  stockpileForm.id === 'new' || currentFlightSiblingCount > 1;
+                const targetZoneLatestSurvey =
+                  isMovingToOtherQuarryZone && canReassignFlight
+                    ? modalSelectableSurveys
+                        .filter(
+                          (s) =>
+                            s.id !== stockpileForm.surveyId &&
+                            surveyHasZone(s, effectiveZoneValue)
+                        )
+                        .sort((a, b) => b.surveyDate.localeCompare(a.surveyDate))[0]
+                    : undefined;
+
                 return (
-                  <div>
-                    <label className="block text-gray-300 font-medium mb-1">
-                      Zona Asignada (según vuelo):
-                    </label>
-                    <select
-                      disabled={modalFlightZones.length === 0}
-                      value={effectiveZoneValue}
-                      onChange={(e) =>
-                        setStockpileForm({
-                          ...stockpileForm,
-                          zoneId: parseInt(e.target.value, 10) || 0,
-                        })
-                      }
-                      className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white cursor-pointer disabled:opacity-60"
-                    >
-                      {modalFlightZones.length === 0 ? (
-                        <option value={0}>Sin zonas asociadas a este vuelo</option>
-                      ) : (
-                        <>
-                          {modalFlightZones.length > 1 && effectiveZoneValue === 0 && (
-                            <option value={0}>Todas las zonas del vuelo</option>
-                          )}
-                          {modalFlightZones.map((z) => (
-                            <option key={z.id} value={z.id}>
-                              {z.name} ({z.code})
+                  <>
+                    <div>
+                      <label className="block text-gray-300 font-medium mb-1">
+                        Vuelo / Levantamiento Único:
+                      </label>
+                      <select
+                        required
+                        value={stockpileForm.surveyId}
+                        onChange={(e) => {
+                          const nextSurveyId = parseInt(e.target.value, 10);
+                          const nextSurvey = surveys.find((s) => s.id === nextSurveyId);
+                          const nextZones = nextSurvey ? getSurveyZones(nextSurvey, zones) : [];
+                          setStockpileForm({
+                            ...stockpileForm,
+                            surveyId: nextSurveyId,
+                            zoneId: nextZones.some((z) => z.id === stockpileForm.zoneId)
+                              ? stockpileForm.zoneId
+                              : nextZones[0]?.id || 0,
+                          });
+                        }}
+                        className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white cursor-pointer"
+                      >
+                        {modalSelectableSurveys.map((s) => {
+                          const zLabel = formatSurveyZonesLabel(s, zones);
+                          return (
+                            <option key={s.id} value={s.id}>
+                              {s.flightCode} ({formatDateEu(s.surveyDate)})
+                              {zLabel ? ` — ${zLabel}` : ''}
                             </option>
-                          ))}
-                        </>
+                          );
+                        })}
+                      </select>
+                      <p className="text-[10px] text-gray-400 mt-1">
+                        Cada vuelo puede contener uno o varios acopios. El total del vuelo se recalcula automáticamente.
+                      </p>
+                    </div>
+
+                    {!(modalQuarry && isQuarrySingleZone(modalQuarry, zones)) && (
+                    <div>
+                      <label className="block text-gray-300 font-medium mb-1">
+                        Zona Asignada (misma cantera y cliente):
+                      </label>
+                      <select
+                        disabled={sameQuarryZones.length === 0}
+                        value={effectiveZoneValue}
+                        onChange={(e) =>
+                          setStockpileForm({
+                            ...stockpileForm,
+                            zoneId: parseInt(e.target.value, 10) || 0,
+                          })
+                        }
+                        className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white cursor-pointer disabled:opacity-60"
+                      >
+                        {sameQuarryZones.length === 0 ? (
+                          <option value={0}>Sin zonas asociadas a esta cantera</option>
+                        ) : otherQuarryZones.length > 0 ? (
+                          <>
+                            {modalFlightZones.length > 1 && effectiveZoneValue === 0 && (
+                              <option value={0}>Todas las zonas del vuelo</option>
+                            )}
+                            <optgroup label="Zonas actuales del vuelo">
+                              {modalFlightZones.map((z) => (
+                                <option key={z.id} value={z.id}>
+                                  {z.name} ({z.code})
+                                </option>
+                              ))}
+                            </optgroup>
+                            <optgroup label="Otras zonas de la misma cantera">
+                              {otherQuarryZones.map((z) => (
+                                <option key={z.id} value={z.id}>
+                                  {z.name} ({z.code})
+                                </option>
+                              ))}
+                            </optgroup>
+                          </>
+                        ) : (
+                          <>
+                            {modalFlightZones.length > 1 && effectiveZoneValue === 0 && (
+                              <option value={0}>Todas las zonas del vuelo</option>
+                            )}
+                            {sameQuarryZones.map((z) => (
+                              <option key={z.id} value={z.id}>
+                                {z.name} ({z.code})
+                              </option>
+                            ))}
+                          </>
+                        )}
+                      </select>
+                      {modalQuarry && (
+                        <p className="text-[10px] text-gray-400 mt-1">
+                          Ámbito permitido: <span className="text-gray-300">{modalQuarry.name}</span>
+                          {modalClient ? ` · ${modalClient.name}` : ''}
+                        </p>
                       )}
-                    </select>
-                  </div>
+                      {isMovingToOtherQuarryZone && selectedZoneObj && (
+                        <div className="mt-2 p-2 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-[11px] text-cyan-200 space-y-1.5">
+                          <p>
+                            Al guardar, el acopio pasará a <strong>{selectedZoneObj.name}</strong> y el vuelo{' '}
+                            <span className="font-mono">{selectedSurveyForModal?.flightCode}</span> quedará
+                            vinculado también a esta zona.
+                          </p>
+                          {targetZoneLatestSurvey && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setStockpileForm({
+                                  ...stockpileForm,
+                                  surveyId: targetZoneLatestSurvey.id,
+                                  zoneId: selectedZoneObj.id,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-100 font-medium cursor-pointer transition"
+                            >
+                              O mover al vuelo {targetZoneLatestSurvey.flightCode} (
+                              {formatDateEu(targetZoneLatestSurvey.surveyDate)})
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    )}
+                  </>
                 );
               })()}
 

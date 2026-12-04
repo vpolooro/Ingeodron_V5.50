@@ -6,6 +6,10 @@ interface InlineCostCellProps {
   stockpileName: string;
   onCommit: (nextCostPerTonEur: number | undefined) => void;
   compact?: boolean;
+  textSizeClass?: string;
+  align?: 'left' | 'center' | 'right';
+  inputWidthClass?: string;
+  hideUnit?: boolean;
 }
 
 function normalizeValidCost(value?: number): number | undefined {
@@ -36,12 +40,24 @@ export const InlineCostCell: React.FC<InlineCostCellProps> = ({
   stockpileName,
   onCommit,
   compact = false,
+  textSizeClass,
+  align = 'right',
+  inputWidthClass,
+  hideUnit = false,
 }) => {
   const safeVal = normalizeValidCost(value);
   const displayFormatted = safeVal !== undefined ? formatEsNumber(safeVal, 2) : '';
   const [draft, setDraft] = useState<string>(displayFormatted);
   const [isFocused, setIsFocused] = useState<boolean>(false);
   const skipBlurCommitRef = useRef<boolean>(false);
+
+  const wrapperJustifyClass =
+    align === 'center' ? 'justify-center' : align === 'left' ? 'justify-start' : 'justify-end';
+  const inputAlignClass =
+    align === 'center' ? 'text-center' : align === 'left' ? 'text-left' : 'text-right';
+  const resolvedInputSizeClass = textSizeClass ?? (compact ? 'text-[11px]' : 'text-sm');
+  const resolvedUnitSizeClass = textSizeClass ?? (compact ? 'text-[10px]' : 'text-xs');
+  const resolvedWidthClass = inputWidthClass ?? (compact ? 'w-[60px]' : 'w-[76px]');
 
   useEffect(() => {
     if (!isFocused) {
@@ -73,7 +89,7 @@ export const InlineCostCell: React.FC<InlineCostCellProps> = ({
 
   return (
     <div
-      className="inline-flex items-center justify-end gap-1"
+      className={`inline-flex items-center ${wrapperJustifyClass} gap-1`}
       onClick={(e) => e.stopPropagation()}
     >
       <input
@@ -114,19 +130,15 @@ export const InlineCostCell: React.FC<InlineCostCellProps> = ({
         }}
         className={
           compact
-            ? 'w-[60px] bg-[#0b0f17] border border-amber-400/35 hover:border-amber-300/80 focus:border-amber-300 focus:ring-1 focus:ring-amber-300/30 rounded px-1.5 py-0.5 text-right font-mono text-amber-200 font-semibold text-[11px] outline-none transition placeholder:text-gray-500'
-            : 'w-[76px] bg-[#0b0f17] border border-amber-400/30 hover:border-amber-300/80 focus:border-amber-300 focus:ring-1 focus:ring-amber-300/30 rounded-md px-1.5 py-1 text-right font-mono text-amber-200 font-semibold text-sm outline-none transition placeholder:text-gray-500'
+            ? `inline-metric-input ${resolvedWidthClass} bg-[#0b0f17] border border-amber-400/35 hover:border-amber-300/80 focus:border-amber-300 focus:ring-1 focus:ring-amber-300/30 rounded px-1 py-0.5 ${inputAlignClass} font-mono text-amber-200 font-semibold ${resolvedInputSizeClass} outline-none transition placeholder:text-gray-500`
+            : `inline-metric-input ${resolvedWidthClass} bg-[#0b0f17] border border-amber-400/30 hover:border-amber-300/80 focus:border-amber-300 focus:ring-1 focus:ring-amber-300/30 rounded-md px-1.5 py-1 ${inputAlignClass} font-mono text-amber-200 font-semibold ${resolvedInputSizeClass} outline-none transition placeholder:text-gray-500`
         }
       />
-      <span
-        className={
-          compact
-            ? 'text-[10px] font-mono text-amber-300/80'
-            : 'text-xs font-mono text-amber-300/80'
-        }
-      >
-        €/t
-      </span>
+      {!hideUnit && (
+        <span className={`${resolvedUnitSizeClass} font-mono text-amber-300/80`}>
+          €/t
+        </span>
+      )}
     </div>
   );
 };

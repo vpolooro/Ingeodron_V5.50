@@ -131,7 +131,7 @@ export function buildZoneComparativeStockpiles(
     existing.fillM3 += st.fillVolumeM3 || 0;
     existing.cutM3 += st.cutVolumeM3 || 0;
     existing.tons = Math.round((existing.tons + (st.tonnageEst || 0)) * 10) / 10;
-    if (typeof st.costPerTonEur === 'number' && Number.isFinite(st.costPerTonEur) && st.costPerTonEur >= 0) {
+    if (typeof st.costPerTonEur === 'number' && Number.isFinite(st.costPerTonEur) && st.costPerTonEur > 0) {
       const stCost = Math.round(Math.abs(st.tonnageEst || 0) * st.costPerTonEur * 100) / 100;
       existing.totalCostEur = Math.round(((existing.totalCostEur ?? 0) + stCost) * 100) / 100;
     }

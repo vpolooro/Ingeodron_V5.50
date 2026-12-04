@@ -18,6 +18,7 @@ import {
   MATERIALS_UPDATED_EVENT,
   MaterialDensityEntry,
   copyClientMaterialDensityCatalog,
+  deleteClientMaterialDensityEntries,
   deleteClientMaterialDensityEntry,
   formatDefaultMaterialDisplayName,
   formatMaterialDisplayName,
@@ -31,6 +32,8 @@ import { formatEsNumber } from '../utils/numberFormat.ts';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { FlightDxfManager } from './FlightDxfManager.tsx';
 import { ClientBackupRestorePanel } from './ClientBackupRestorePanel.tsx';
+import { SortableTh } from './SortableTh.tsx';
+import { SortState, sortRowsBy, toggleSortState } from '../utils/tableSortUtils.ts';
 import type { AppUser, Client, FlightDxfOverlay, Quarry, Stockpile, Survey, Zone } from '../types.ts';
 
 interface AdminParametersPanelProps {
@@ -139,6 +142,8 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [tableSort, setTableSort] = useState<SortState<string> | null>(null);
+  const [selectedMaterialIds, setSelectedMaterialIds] = useState<string[]>([]);
 
   const [showModal, setShowModal] = useState(false);
   const [formState, setFormState] = useState<MaterialFormState>(EMPTY_FORM);
@@ -159,6 +164,7 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
   useEffect(() => {
     setMaterials(getClientMaterialDensityCatalog(selectedClientId));
     setCategoryFilter('all');
+    setSelectedMaterialIds([]);
   }, [selectedClientId]);
 
   useEffect(() => {
@@ -170,6 +176,14 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
       window.removeEventListener('storage', sync);
     };
   }, [selectedClientId]);
+
+  useEffect(() => {
+    const validIds = new Set(materials.map((m) => m.id));
+    setSelectedMaterialIds((prev) => {
+      const next = prev.filter((id) => validIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [materials]);
 
   const syncServerMaterials = async (clientId: number, nextList: MaterialDensityEntry[]) => {
     if (!clientId || clientId <= 0) return;
@@ -203,6 +217,61 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
       );
     });
   }, [materials, searchQuery, categoryFilter]);
+
+  const sortedMaterials = useMemo(() => {
+    return sortRowsBy(filteredMaterials, tableSort, (item, key) => {
+      switch (key) {
+        case 'category':
+          return item.category;
+        case 'name':
+          return item.name;
+        case 'displayName':
+          return formatMaterialDisplayName(item);
+        case 'defaultDensity':
+          return item.defaultDensity;
+        case 'costPerTonEur':
+          return item.costPerTonEur;
+        case 'note':
+          return item.note;
+        default:
+          return '';
+      }
+    });
+  }, [filteredMaterials, tableSort]);
+
+  const handleTableSort = (key: string) => {
+    setTableSort((prev) => toggleSortState(prev, key));
+  };
+
+  const selectedIdSet = useMemo(() => new Set(selectedMaterialIds), [selectedMaterialIds]);
+  const visibleSelectedCount = useMemo(
+    () => sortedMaterials.filter((item) => selectedIdSet.has(item.id)).length,
+    [sortedMaterials, selectedIdSet]
+  );
+  const allVisibleSelected =
+    sortedMaterials.length > 0 && visibleSelectedCount === sortedMaterials.length;
+  const someVisibleSelected = visibleSelectedCount > 0 && !allVisibleSelected;
+
+  const handleToggleSelectMaterial = (id: string) => {
+    setSelectedMaterialIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleToggleSelectAllVisible = () => {
+    const visibleIds = sortedMaterials.map((item) => item.id);
+    if (visibleIds.length === 0) return;
+    if (allVisibleSelected) {
+      const visibleSet = new Set(visibleIds);
+      setSelectedMaterialIds((prev) => prev.filter((id) => !visibleSet.has(id)));
+    } else {
+      setSelectedMaterialIds((prev) => {
+        const merged = new Set(prev);
+        visibleIds.forEach((id) => merged.add(id));
+        return Array.from(merged);
+      });
+    }
+  };
 
   const avgDensity = useMemo(() => {
     if (materials.length === 0) return 0;
@@ -327,10 +396,42 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
         setConfirmState((prev) => ({ ...prev, open: false }));
         const updatedList = deleteClientMaterialDensityEntry(selectedClientId, entry.id);
         setMaterials(updatedList);
+        setSelectedMaterialIds((prev) => prev.filter((id) => id !== entry.id));
         await syncServerMaterials(selectedClientId, updatedList);
         onNotify(
           'Material Eliminado',
           `"${entry.name}" eliminado del catálogo de ${clientLabel}.`,
+          'success'
+        );
+      },
+    });
+  };
+
+  const handleRequestBulkDelete = () => {
+    if (!selectedClientId || selectedMaterialIds.length === 0) return;
+    const count = selectedMaterialIds.length;
+    const idsToDelete = [...selectedMaterialIds];
+    const clientLabel = selectedClient ? selectedClient.name : `Cliente #${selectedClientId}`;
+    setConfirmState({
+      open: true,
+      title:
+        count === 1
+          ? `Eliminar 1 Material de ${clientLabel}`
+          : `Eliminar ${count} Materiales de ${clientLabel}`,
+      message:
+        count === 1
+          ? `¿Eliminar el material seleccionado de la lista de "${clientLabel}"? Los acopios ya existentes mantendrán su valor actual y no afectará a otros clientes.`
+          : `¿Eliminar los ${count} materiales seleccionados de la lista de "${clientLabel}"? Los acopios ya existentes mantendrán su valor actual y no afectará a otros clientes.`,
+      confirmLabel: count === 1 ? 'Eliminar 1 material' : `Eliminar ${count} materiales`,
+      onConfirm: async () => {
+        setConfirmState((prev) => ({ ...prev, open: false }));
+        const updatedList = deleteClientMaterialDensityEntries(selectedClientId, idsToDelete);
+        setMaterials(updatedList);
+        setSelectedMaterialIds([]);
+        await syncServerMaterials(selectedClientId, updatedList);
+        onNotify(
+          count === 1 ? 'Material Eliminado' : 'Materiales Eliminados',
+          `${count} ${count === 1 ? 'material eliminado' : 'materiales eliminados'} del catálogo de ${clientLabel}.`,
           'success'
         );
       },
@@ -349,6 +450,7 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
         setConfirmState((prev) => ({ ...prev, open: false }));
         const restored = resetClientMaterialDensityCatalog(selectedClientId);
         setMaterials(restored);
+        setSelectedMaterialIds([]);
         await syncServerMaterials(selectedClientId, restored);
         setCategoryFilter('all');
         setSearchQuery('');
@@ -375,6 +477,7 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
         setConfirmState((prev) => ({ ...prev, open: false }));
         const copied = copyClientMaterialDensityCatalog(copySourceClientId, selectedClientId);
         setMaterials(copied);
+        setSelectedMaterialIds([]);
         await syncServerMaterials(selectedClientId, copied);
         setCategoryFilter('all');
         setSearchQuery('');
@@ -661,12 +764,76 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
           </div>
         ) : (
           <>
+            {/* Barra de selección múltiple y borrado en lote */}
+            {selectedMaterialIds.length > 0 && (
+              <div className="px-3.5 sm:px-4 py-2.5 bg-red-950/35 border-b border-red-500/35 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 text-red-200 font-semibold">
+                  <span>
+                    {selectedMaterialIds.length}{' '}
+                    {selectedMaterialIds.length === 1
+                      ? 'material seleccionado'
+                      : 'materiales seleccionados'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMaterialIds([])}
+                    className="px-2.5 py-1.5 bg-[#0b0f17] hover:bg-gray-800 text-gray-300 border border-gray-700 rounded-lg text-xs font-medium transition cursor-pointer"
+                  >
+                    Deseleccionar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRequestBulkDelete}
+                    className="px-3 py-1.5 bg-red-600 hover:bg-red-500 text-white rounded-lg text-xs font-bold shadow inline-flex items-center gap-1.5 transition cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Eliminar seleccionados ({selectedMaterialIds.length})</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Mobile Cards */}
             <div className="md:hidden divide-y divide-gray-800">
-              {filteredMaterials.map((item) => (
-                <div key={item.id} className="p-3.5 space-y-2 text-xs">
+              <div className="px-3.5 py-2.5 bg-[#0b0f17]/80 flex items-center justify-between gap-2 text-xs">
+                <label className="inline-flex items-center gap-2 text-gray-300 font-medium cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    ref={(el) => {
+                      if (el) el.indeterminate = someVisibleSelected;
+                    }}
+                    onChange={handleToggleSelectAllVisible}
+                    className="w-4 h-4 rounded border-gray-600 bg-[#0b0f17] accent-red-500 cursor-pointer"
+                  />
+                  <span>Seleccionar todos ({sortedMaterials.length})</span>
+                </label>
+                {selectedMaterialIds.length > 0 && (
+                  <span className="text-[11px] font-semibold text-red-300">
+                    {selectedMaterialIds.length} sel.
+                  </span>
+                )}
+              </div>
+              {sortedMaterials.map((item) => {
+                const isSelected = selectedIdSet.has(item.id);
+                return (
+                <div
+                  key={item.id}
+                  className={`p-3.5 space-y-2 text-xs transition ${
+                    isSelected ? 'bg-red-950/20' : ''
+                  }`}
+                >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-start gap-2 min-w-0">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => handleToggleSelectMaterial(item.id)}
+                        aria-label={`Seleccionar ${item.name}`}
+                        className="mt-1 w-4 h-4 rounded border-gray-600 bg-[#0b0f17] accent-red-500 cursor-pointer shrink-0"
+                      />
                       <span
                         className="w-3 h-3 rounded-full mt-1 shrink-0 border border-white/20"
                         style={{ backgroundColor: item.color || '#eab308' }}
@@ -720,7 +887,8 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
 
                   {item.note && <p className="text-[11px] text-gray-400">{item.note}</p>}
                 </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Desktop Table */}
@@ -728,18 +896,87 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
                   <tr className="bg-[#253657] border-y border-slate-500/70 border-b-2 border-b-blue-400/70 text-xs uppercase font-bold tracking-wider text-white">
-                    <th className="p-3 font-semibold">Categoría</th>
-                    <th className="p-3 font-semibold">Material / Granulometría</th>
-                    <th className="p-3 font-semibold">Nombre en Desplegable Cliente</th>
-                    <th className="p-3 font-semibold text-right">Densidad Aparente (t/m³)</th>
-                    <th className="p-3 font-semibold text-right">Coste Ref.</th>
-                    <th className="p-3 font-semibold">Observación / Nota Técnica</th>
+                    <th className="p-3 w-10 text-center">
+                      <input
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        ref={(el) => {
+                          if (el) el.indeterminate = someVisibleSelected;
+                        }}
+                        onChange={handleToggleSelectAllVisible}
+                        aria-label="Seleccionar todos los materiales visibles"
+                        title="Seleccionar o deseleccionar todos los materiales visibles"
+                        className="w-4 h-4 rounded border-gray-500 bg-[#0b0f17] accent-red-500 cursor-pointer align-middle"
+                      />
+                    </th>
+                    <SortableTh
+                      label="Categoría"
+                      sortKey="category"
+                      sortState={tableSort}
+                      onSort={handleTableSort}
+                      className="p-3 font-semibold"
+                    />
+                    <SortableTh
+                      label="Material / Granulometría"
+                      sortKey="name"
+                      sortState={tableSort}
+                      onSort={handleTableSort}
+                      className="p-3 font-semibold"
+                    />
+                    <SortableTh
+                      label="Nombre en Desplegable Cliente"
+                      sortKey="displayName"
+                      sortState={tableSort}
+                      onSort={handleTableSort}
+                      className="p-3 font-semibold"
+                    />
+                    <SortableTh
+                      label="Densidad Aparente (t/m³)"
+                      sortKey="defaultDensity"
+                      sortState={tableSort}
+                      onSort={handleTableSort}
+                      align="right"
+                      className="p-3 font-semibold"
+                    />
+                    <SortableTh
+                      label="Coste Ref."
+                      sortKey="costPerTonEur"
+                      sortState={tableSort}
+                      onSort={handleTableSort}
+                      align="right"
+                      className="p-3 font-semibold"
+                    />
+                    <SortableTh
+                      label="Observación / Nota Técnica"
+                      sortKey="note"
+                      sortState={tableSort}
+                      onSort={handleTableSort}
+                      className="p-3 font-semibold"
+                    />
                     <th className="p-3 font-semibold text-right">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-800/80">
-                  {filteredMaterials.map((item) => (
-                    <tr key={item.id} className="odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a] transition">
+                  {sortedMaterials.map((item) => {
+                    const isSelected = selectedIdSet.has(item.id);
+                    return (
+                    <tr
+                      key={item.id}
+                      className={`transition ${
+                        isSelected
+                          ? 'bg-red-950/30 hover:bg-red-950/40'
+                          : 'odd:bg-[#0a0f1a]/80 even:bg-[#1a2436] hover:bg-[#22304a]'
+                      }`}
+                    >
+                      <td className="p-3 text-center">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => handleToggleSelectMaterial(item.id)}
+                          aria-label={`Seleccionar ${item.name}`}
+                          className="w-4 h-4 rounded border-gray-600 bg-[#0b0f17] accent-red-500 cursor-pointer align-middle"
+                        />
+                      </td>
                       <td className="p-3 whitespace-nowrap">
                         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-blue-500/10 border border-blue-500/30 text-blue-300 text-xs font-medium">
                           <span
@@ -755,7 +992,7 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
                           {formatMaterialDisplayName(item)}
                         </div>
                         <div className="text-xs text-gray-400 mt-0.5">
-                          Opción: {(item.displayName && item.displayName.trim()) || item.name} ({formatEsNumber(item.defaultDensity, 2)} t/m³)
+                          Opción: {(item.displayName && item.displayName.trim()) || item.name}
                         </div>
                       </td>
                       <td className="p-3 text-right font-mono font-bold text-amber-300 whitespace-nowrap">
@@ -794,7 +1031,8 @@ export const AdminParametersPanel: React.FC<AdminParametersPanelProps> = ({
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

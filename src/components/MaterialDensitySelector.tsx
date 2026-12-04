@@ -4,7 +4,8 @@ import {
   MaterialDensityEntry,
   formatMaterialDisplayName,
   getClientMaterialDensityCatalog,
-  getMaterialCategories,
+  getMaterialOptionLabel,
+  sortMaterialsAlphabetically,
 } from '../utils/materialDensities.ts';
 import { formatEsNumber } from '../utils/numberFormat.ts';
 
@@ -79,7 +80,7 @@ export const MaterialDensitySelector: React.FC<MaterialDensitySelectorProps> = (
     }
   }, [catalog, materialName]);
 
-  const categories = getMaterialCategories(catalog);
+  const sortedCatalog = sortMaterialsAlphabetically(catalog);
   const selectedEntry: MaterialDensityEntry | undefined = catalog.find(
     (item) => item.id === selectedId
   );
@@ -118,18 +119,11 @@ export const MaterialDensitySelector: React.FC<MaterialDensitySelectorProps> = (
           onChange={(e) => handleChooseMaterial(e.target.value)}
           className="w-full bg-[#111827] border border-gray-700 focus:border-amber-400 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none cursor-pointer"
         >
-          <option value="">Seleccionar material y granulometría...</option>
-          {categories.map((category) => (
-            <optgroup key={category} label={category}>
-              {catalog
-                .filter((item) => item.category === category)
-                .map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {(item.displayName && item.displayName.trim()) || item.name} ({formatEsNumber(item.defaultDensity, 2)} t/m³)
-                    {item.costPerTonEur !== undefined ? ` · ${formatEsNumber(item.costPerTonEur, 2)} €/t` : ''}
-                  </option>
-                ))}
-            </optgroup>
+          <option value="">Seleccionar material...</option>
+          {sortedCatalog.map((item) => (
+            <option key={item.id} value={item.id}>
+              {getMaterialOptionLabel(item)}
+            </option>
           ))}
           <option value={CUSTOM_MATERIAL_VALUE}>Personalizado (especificar material y densidad)...</option>
         </select>

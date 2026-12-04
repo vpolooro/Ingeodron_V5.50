@@ -24,14 +24,18 @@ import {
   MaterialDensityEntry,
   formatMaterialDisplayName,
   getClientMaterialDensityCatalog,
+  getMaterialOptionLabel,
+  sortMaterialsAlphabetically,
 } from '../utils/materialDensities.ts';
 import { localDataStore } from '../utils/localDataStore.ts';
-import { formatDateEu } from '../utils/dateUtils.ts';
+import { formatDateEu, parseDateTimestamp } from '../utils/dateUtils.ts';
 import { formatEsNumber } from '../utils/numberFormat.ts';
 import {
   formatSurveyZonesLabel,
   getSurveyZoneIds,
   getSurveyZones,
+  isQuarrySingleZone,
+  stockpileMatchesZoneIds,
   surveyIntersectsZones,
 } from '../utils/surveyZones.ts';
 
@@ -53,6 +57,11 @@ interface PdfMeasurementsImportModalProps {
   onSuccess: (title: string, message: string) => Promise<void> | void;
 }
 
+interface PriorFlightMaterialMatch {
+  stockpile: Stockpile;
+  survey: Survey;
+}
+
 interface EditablePdfRow {
   selected: boolean;
   index: number;
@@ -67,6 +76,8 @@ interface EditablePdfRow {
   area2dM2: number;
   baseElevationM?: number;
   existingStockpile: Stockpile | null;
+  materialSource: 'existing' | 'previous_flight' | 'default' | 'manual';
+  inheritedFromFlight: { flightCode: string; surveyDate: string } | null;
 }
 
 function normalizeMatch(raw?: string): string {
@@ -75,6 +86,12 @@ function normalizeMatch(raw?: string): string {
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '');
+}
+
+function isAssignedMaterial(material?: string | null): boolean {
+  const trimmed = String(material || '').trim();
+  if (!trimmed) return false;
+  return trimmed.toLowerCase() !== UNASSIGNED_MATERIAL_LABEL.toLowerCase();
 }
 
 async function parsePdfInBrowser(
@@ -122,7 +139,7 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
 }) => {
   const [selectedClientId, setSelectedClientId] = useState<number>(defaultClientId || clients[0]?.id || 0);
   const [catalog, setCatalog] = useState<MaterialDensityEntry[]>(() =>
-    getClientMaterialDensityCatalog(defaultClientId || clients[0]?.id || 0)
+    sortMaterialsAlphabetically(getClientMaterialDensityCatalog(defaultClientId || clients[0]?.id || 0))
   );
   const [selectedSurveyId, setSelectedSurveyId] = useState<number>(defaultSurveyId || 0);
   const [selectedZoneId, setSelectedZoneId] = useState<number>(defaultZoneId || 0);
@@ -142,7 +159,8 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
   const wasOpenRef = useRef<boolean>(false);
 
   useEffect(() => {
-    const sync = () => setCatalog(getClientMaterialDensityCatalog(selectedClientId));
+    const sync = () =>
+      setCatalog(sortMaterialsAlphabetically(getClientMaterialDensityCatalog(selectedClientId)));
     sync();
     window.addEventListener(MATERIALS_UPDATED_EVENT, sync);
     window.addEventListener('storage', sync);
@@ -231,6 +249,17 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
     [flightZones, extraQuarryZones]
   );
 
+  const selectedFlightQuarry = useMemo(() => {
+    const qId = flightZones[0]?.quarryId ?? availableTargetZones[0]?.quarryId;
+    return qId ? quarries.find((q) => q.id === qId) || null : null;
+  }, [flightZones, availableTargetZones, quarries]);
+
+  const isSingleZoneFlightQuarry = useMemo(() => {
+    if (!selectedFlightQuarry) return false;
+    const qZones = zones.filter((z) => z.quarryId === selectedFlightQuarry.id);
+    return isQuarrySingleZone(selectedFlightQuarry, qZones);
+  }, [selectedFlightQuarry, zones]);
+
   useEffect(() => {
     if (availableTargetZones.length === 0) {
       if (selectedZoneId !== 0) setSelectedZoneId(0);
@@ -257,7 +286,84 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
     return flightZones.length <= 1;
   };
 
-  // Re-evaluate existing stockpile matches whenever target surveyId or zoneId changes
+  // Map normalized stockpile code -> most recent prior flight's stockpile with assigned material in the same zone
+  const priorZoneMaterialByCode = useMemo(() => {
+    const map = new Map<string, PriorFlightMaterialMatch>();
+    if (!selectedSurvey || !selectedZoneId) return map;
+
+    const targetDateTs = parseDateTimestamp(selectedSurvey.surveyDate);
+    const hasTargetDate = Number.isFinite(targetDateTs);
+    const targetZoneIdSet = new Set<number>([selectedZoneId]);
+
+    const priorSurveys = scopedSurveys
+      .filter((s) => {
+        if (s.id === selectedSurvey.id) return false;
+        const sTs = parseDateTimestamp(s.surveyDate);
+        if (hasTargetDate && Number.isFinite(sTs)) {
+          if (sTs < targetDateTs) return true;
+          if (sTs === targetDateTs && s.id < selectedSurvey.id) return true;
+          return false;
+        }
+        return s.id < selectedSurvey.id;
+      })
+      .sort((a, b) => {
+        const aTs = parseDateTimestamp(a.surveyDate);
+        const bTs = parseDateTimestamp(b.surveyDate);
+        const aValid = Number.isFinite(aTs);
+        const bValid = Number.isFinite(bTs);
+        if (aValid && bValid && bTs !== aTs) return bTs - aTs; // Most recent previous flight first
+        if (aValid !== bValid) return aValid ? -1 : 1;
+        return b.id - a.id;
+      });
+
+    if (priorSurveys.length === 0) return map;
+
+    const priorSurveyRank = new Map<number, number>();
+    const priorSurveyById = new Map<number, Survey>();
+    priorSurveys.forEach((s, idx) => {
+      priorSurveyRank.set(s.id, idx);
+      priorSurveyById.set(s.id, s);
+    });
+
+    const candidates = stockpiles
+      .filter((st) => {
+        const parent = priorSurveyById.get(st.surveyId);
+        if (!parent) return false;
+        if (!stockpileMatchesZoneIds(st, parent, targetZoneIdSet)) return false;
+        return isAssignedMaterial(st.material);
+      })
+      .sort((a, b) => {
+        const rankA = priorSurveyRank.get(a.surveyId) ?? Number.MAX_SAFE_INTEGER;
+        const rankB = priorSurveyRank.get(b.surveyId) ?? Number.MAX_SAFE_INTEGER;
+        if (rankA !== rankB) return rankA - rankB;
+        return b.id - a.id;
+      });
+
+    for (const st of candidates) {
+      const normCode = normalizeMatch(st.code);
+      if (!normCode || map.has(normCode)) continue;
+      const parent = priorSurveyById.get(st.surveyId);
+      if (!parent) continue;
+      map.set(normCode, { stockpile: st, survey: parent });
+    }
+
+    return map;
+  }, [selectedSurvey, selectedZoneId, scopedSurveys, stockpiles]);
+
+  const resolveInheritedDensity = (priorStockpile: Stockpile, fallbackDensity: number): number => {
+    if (Number.isFinite(priorStockpile.densityTonM3) && priorStockpile.densityTonM3 > 0) {
+      return priorStockpile.densityTonM3;
+    }
+    const matLower = priorStockpile.material.trim().toLowerCase();
+    const catMatch = catalog.find(
+      (m) =>
+        formatMaterialDisplayName(m).toLowerCase() === matLower ||
+        m.name.toLowerCase() === matLower
+    );
+    return catMatch?.defaultDensity ?? fallbackDensity;
+  };
+
+  // Re-evaluate existing stockpile matches & prior-flight material defaults whenever target surveyId or zoneId changes
   useEffect(() => {
     if (rows.length === 0 || !selectedSurveyId) return;
     const flightStockpiles = stockpiles.filter(
@@ -276,35 +382,72 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
               normalizeMatch(st.code) === normalizeMatch(r.code) ||
               normalizeMatch(st.name) === normalizeMatch(r.name)
           ) || null;
+
+        if (matched) {
+          return {
+            ...r,
+            existingStockpile: matched,
+            code: matched.code,
+            material: matched.material,
+            densityTonM3: matched.densityTonM3,
+            stockpileType: matched.stockpileType,
+            materialSource: 'existing',
+            inheritedFromFlight: null,
+          };
+        }
+
+        if (r.materialSource === 'manual') {
+          return {
+            ...r,
+            existingStockpile: null,
+            inheritedFromFlight: null,
+          };
+        }
+
+        const priorMatch = priorZoneMaterialByCode.get(normalizeMatch(r.code)) || null;
+        if (priorMatch) {
+          return {
+            ...r,
+            existingStockpile: null,
+            material: priorMatch.stockpile.material,
+            densityTonM3: resolveInheritedDensity(priorMatch.stockpile, fallbackDensity),
+            stockpileType: priorMatch.stockpile.stockpileType || defaultType,
+            materialSource: 'previous_flight',
+            inheritedFromFlight: {
+              flightCode: priorMatch.survey.flightCode,
+              surveyDate: priorMatch.survey.surveyDate,
+            },
+          };
+        }
+
         return {
           ...r,
-          existingStockpile: matched,
-          code: matched ? matched.code : r.code,
-          material: matched
-            ? matched.material
-            : r.existingStockpile
+          existingStockpile: null,
+          material:
+            r.materialSource === 'existing' || r.materialSource === 'previous_flight'
               ? fallbackMatName
               : r.material,
-          densityTonM3: matched
-            ? matched.densityTonM3
-            : r.existingStockpile
+          densityTonM3:
+            r.materialSource === 'existing' || r.materialSource === 'previous_flight'
               ? fallbackDensity
               : r.densityTonM3,
-          stockpileType: matched
-            ? matched.stockpileType
-            : r.existingStockpile
+          stockpileType:
+            r.materialSource === 'existing' || r.materialSource === 'previous_flight'
               ? defaultType
               : r.stockpileType,
+          materialSource: 'default',
+          inheritedFromFlight: null,
         };
       })
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedSurveyId, selectedZoneId]);
+  }, [selectedSurveyId, selectedZoneId, priorZoneMaterialByCode]);
 
   const summary = useMemo(() => {
     const active = rows.filter((r) => r.selected);
     let createCount = 0;
     let updateCount = 0;
+    let inheritedCount = 0;
     let fill = 0;
     let cut = 0;
     let net = 0;
@@ -314,6 +457,7 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
     for (const r of active) {
       if (r.existingStockpile) updateCount++;
       else createCount++;
+      if (r.materialSource === 'previous_flight') inheritedCount++;
       fill += r.fillVolumeM3;
       cut += r.cutVolumeM3;
       net += r.netVolumeM3;
@@ -326,6 +470,7 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
       selectedCount: active.length,
       createCount,
       updateCount,
+      inheritedCount,
       fill,
       cut,
       net,
@@ -426,20 +571,47 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
               normalizeMatch(st.name) === normalizeMatch(item.name)
           ) || null;
 
+        const priorMatch = !matched
+          ? priorZoneMaterialByCode.get(normalizeMatch(item.suggestedCode)) || null
+          : null;
+
         return {
           selected: true,
           index: item.index,
           code: matched ? matched.code : item.suggestedCode,
           name: item.name,
-          stockpileType: matched ? matched.stockpileType : defaultType,
-          material: matched ? matched.material : fallbackMatName,
-          densityTonM3: matched ? matched.densityTonM3 : fallbackDensity,
+          stockpileType: matched
+            ? matched.stockpileType
+            : priorMatch
+              ? priorMatch.stockpile.stockpileType || defaultType
+              : defaultType,
+          material: matched
+            ? matched.material
+            : priorMatch
+              ? priorMatch.stockpile.material
+              : fallbackMatName,
+          densityTonM3: matched
+            ? matched.densityTonM3
+            : priorMatch
+              ? resolveInheritedDensity(priorMatch.stockpile, fallbackDensity)
+              : fallbackDensity,
           fillVolumeM3: item.fillVolumeM3,
           cutVolumeM3: item.cutVolumeM3,
           netVolumeM3: item.netVolumeM3,
           area2dM2: item.area2dM2,
           baseElevationM: item.baseElevationM,
           existingStockpile: matched,
+          materialSource: matched
+            ? 'existing'
+            : priorMatch
+              ? 'previous_flight'
+              : 'default',
+          inheritedFromFlight: priorMatch
+            ? {
+                flightCode: priorMatch.survey.flightCode,
+                surveyDate: priorMatch.survey.surveyDate,
+              }
+            : null,
         };
       });
 
@@ -463,7 +635,88 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
         material: matLabel,
         densityTonM3: dens,
         stockpileType: defaultType,
+        materialSource: 'default',
+        inheritedFromFlight: null,
       }))
+    );
+  };
+
+  const handleRowCodeChange = (idx: number, nextCode: string) => {
+    const flightStockpiles = selectedSurveyId
+      ? stockpiles.filter(
+          (st) => st.surveyId === selectedSurveyId && isStockpileInSelectedZone(st)
+        )
+      : [];
+    const fallbackMatName = defaultMaterialEntry
+      ? formatMaterialDisplayName(defaultMaterialEntry)
+      : UNASSIGNED_MATERIAL_LABEL;
+    const fallbackDensity = defaultMaterialEntry?.defaultDensity ?? UNASSIGNED_DEFAULT_DENSITY;
+
+    setRows((prev) =>
+      prev.map((it, i) => {
+        if (i !== idx) return it;
+        const matched =
+          flightStockpiles.find(
+            (st) =>
+              normalizeMatch(st.code) === normalizeMatch(nextCode) ||
+              normalizeMatch(st.name) === normalizeMatch(it.name)
+          ) || null;
+        if (it.materialSource === 'manual') {
+          return {
+            ...it,
+            code: nextCode,
+            existingStockpile: matched,
+            inheritedFromFlight: null,
+          };
+        }
+        if (matched) {
+          return {
+            ...it,
+            code: nextCode,
+            existingStockpile: matched,
+            material: matched.material,
+            densityTonM3: matched.densityTonM3,
+            stockpileType: matched.stockpileType,
+            materialSource: 'existing',
+            inheritedFromFlight: null,
+          };
+        }
+        const priorMatch = priorZoneMaterialByCode.get(normalizeMatch(nextCode)) || null;
+        if (priorMatch) {
+          return {
+            ...it,
+            code: nextCode,
+            existingStockpile: null,
+            material: priorMatch.stockpile.material,
+            densityTonM3: resolveInheritedDensity(priorMatch.stockpile, fallbackDensity),
+            stockpileType: priorMatch.stockpile.stockpileType || defaultType,
+            materialSource: 'previous_flight',
+            inheritedFromFlight: {
+              flightCode: priorMatch.survey.flightCode,
+              surveyDate: priorMatch.survey.surveyDate,
+            },
+          };
+        }
+        return {
+          ...it,
+          code: nextCode,
+          existingStockpile: null,
+          material:
+            it.materialSource === 'existing' || it.materialSource === 'previous_flight'
+              ? fallbackMatName
+              : it.material,
+          densityTonM3:
+            it.materialSource === 'existing' || it.materialSource === 'previous_flight'
+              ? fallbackDensity
+              : it.densityTonM3,
+          stockpileType:
+            it.materialSource === 'existing' || it.materialSource === 'previous_flight'
+              ? defaultType
+              : it.stockpileType,
+          materialSource: 'default',
+          inheritedFromFlight: null,
+        };
+      })
     );
   };
 
@@ -476,6 +729,8 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
                 ...r,
                 material: UNASSIGNED_MATERIAL_LABEL,
                 densityTonM3: UNASSIGNED_DEFAULT_DENSITY,
+                materialSource: 'manual',
+                inheritedFromFlight: null,
               }
             : r
         )
@@ -491,6 +746,8 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
               ...r,
               material: formatMaterialDisplayName(found),
               densityTonM3: found.defaultDensity,
+              materialSource: 'manual',
+              inheritedFromFlight: null,
             }
           : r
       )
@@ -555,7 +812,7 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
       const targetZone = selectedZoneId ? zones.find((z) => z.id === selectedZoneId) : null;
       await onSuccess(
         'Importación de Acopios Completada',
-        `Vuelo ${targetFlight?.flightCode || ''}${targetZone ? ` · Zona ${targetZone.name}` : ''}: ${created} acopio(s) creados y ${updated} actualizado(s).`
+        `Vuelo ${targetFlight?.flightCode || ''}${!isSingleZoneFlightQuarry && targetZone ? ` · Zona ${targetZone.name}` : ''}: ${created} acopio(s) creados y ${updated} actualizado(s).`
       );
       onClose();
     } catch (err: unknown) {
@@ -607,7 +864,7 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
         {/* Body */}
         <div className="p-4 sm:p-5 overflow-y-auto space-y-4 text-xs flex-1">
           {/* Step 1: Target Client / Flight / Zone + Default Material */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 bg-[#0b0f17] border border-gray-800 rounded-xl p-3.5">
+          <div className={`grid grid-cols-1 sm:grid-cols-2 ${isSingleZoneFlightQuarry ? 'lg:grid-cols-4' : 'lg:grid-cols-5'} gap-3 bg-[#0b0f17] border border-gray-800 rounded-xl p-3.5`}>
             <div>
               <label className="block text-[11px] font-semibold text-gray-300 mb-1 flex items-center gap-1">
                 <Building2 className="w-3.5 h-3.5 text-cyan-400" /> Cliente
@@ -649,10 +906,15 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
                   <option value={0}>Sin vuelos disponibles para este cliente</option>
                 ) : (
                   scopedSurveys.map((s) => {
-                    const zonesLabel = formatSurveyZonesLabel(s, zones);
+                    const sZones = getSurveyZones(s, zones);
+                    const sQuarry = sZones[0] ? quarries.find((q) => q.id === sZones[0].quarryId) : null;
+                    const sSingleZone = sQuarry
+                      ? isQuarrySingleZone(sQuarry, zones.filter((z) => z.quarryId === sQuarry.id))
+                      : false;
+                    const zonesLabel = sSingleZone ? '' : formatSurveyZonesLabel(s, zones);
                     return (
                       <option key={s.id} value={s.id}>
-                        {s.flightCode} ({formatDateEu(s.surveyDate)}){zonesLabel ? ` • ${zonesLabel}` : ''}
+                        {s.flightCode} ({formatDateEu(s.surveyDate)}){zonesLabel ? ` • ${zonesLabel}` : sSingleZone && sQuarry ? ` • ${sQuarry.name}` : ''}
                       </option>
                     );
                   })
@@ -660,6 +922,7 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
               </select>
             </div>
 
+            {!isSingleZoneFlightQuarry && (
             <div>
               <label className="block text-[11px] font-semibold text-gray-300 mb-1 flex items-center gap-1">
                 <MapPin className="w-3.5 h-3.5 text-emerald-400" /> Zona Destino
@@ -698,6 +961,7 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
                 )}
               </select>
             </div>
+            )}
 
             <div>
               <label className="block text-[11px] font-semibold text-gray-300 mb-1 flex items-center gap-1">
@@ -712,7 +976,7 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
                   <option value={UNASSIGNED_MATERIAL_ID}>{UNASSIGNED_MATERIAL_LABEL}</option>
                   {catalog.map((m) => (
                     <option key={m.id} value={m.id}>
-                      {formatMaterialDisplayName(m)} ({m.defaultDensity.toFixed(2)} t/m³)
+                      {getMaterialOptionLabel(m)}
                     </option>
                   ))}
                 </select>
@@ -826,6 +1090,11 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
                   <div className="text-[10px] text-emerald-400">
                     {summary.createCount} nuevos · {summary.updateCount} actualizar
                   </div>
+                  {summary.inheritedCount > 0 && (
+                    <div className="text-[10px] text-sky-400 mt-0.5">
+                      {summary.inheritedCount} mat. de vuelo anterior
+                    </div>
+                  )}
                 </div>
                 <div className="bg-[#0b0f17] border border-gray-800 rounded-xl p-2.5">
                   <div className="text-[10px] uppercase text-gray-400 font-semibold">Relleno Total</div>
@@ -930,11 +1199,7 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
                               <input
                                 type="text"
                                 value={row.code}
-                                onChange={(e) =>
-                                  setRows((prev) =>
-                                    prev.map((it, i) => (i === idx ? { ...it, code: e.target.value } : it))
-                                  )
-                                }
+                                onChange={(e) => handleRowCodeChange(idx, e.target.value)}
                                 className="w-20 bg-[#111827] border border-gray-700 rounded px-1.5 py-1 text-cyan-300 font-mono text-[13px]"
                               />
                             </td>
@@ -960,26 +1225,45 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
                                 const selectVal = isUnassigned
                                   ? UNASSIGNED_MATERIAL_ID
                                   : matchedCat?.id || '__custom__';
+                                const inheritedTitle =
+                                  row.materialSource === 'previous_flight' && row.inheritedFromFlight
+                                    ? `Material asignado por defecto desde el vuelo anterior ${row.inheritedFromFlight.flightCode} (${formatDateEu(row.inheritedFromFlight.surveyDate)})${isSingleZoneFlightQuarry ? '' : ' en esta misma zona'}`
+                                    : undefined;
                                 return (
-                                  <select
-                                    value={selectVal}
-                                    onChange={(e) => handleRowMaterialChange(idx, e.target.value)}
-                                    className={`w-40 bg-[#111827] border border-gray-700 rounded px-1.5 py-1 text-[13px] cursor-pointer ${
-                                      isUnassigned ? 'text-gray-400 italic' : 'text-white'
-                                    }`}
-                                  >
-                                    <option value={UNASSIGNED_MATERIAL_ID}>
-                                      {UNASSIGNED_MATERIAL_LABEL}
-                                    </option>
-                                    {!isUnassigned && !matchedCat && (
-                                      <option value="__custom__">{row.material}</option>
-                                    )}
-                                    {catalog.map((m) => (
-                                      <option key={m.id} value={m.id}>
-                                        {formatMaterialDisplayName(m)}
+                                  <div>
+                                    <select
+                                      value={selectVal}
+                                      onChange={(e) => handleRowMaterialChange(idx, e.target.value)}
+                                      title={inheritedTitle}
+                                      className={`w-40 bg-[#111827] border rounded px-1.5 py-1 text-[13px] cursor-pointer ${
+                                        row.materialSource === 'previous_flight'
+                                          ? 'border-sky-500/60 text-white'
+                                          : isUnassigned
+                                            ? 'border-gray-700 text-gray-400 italic'
+                                            : 'border-gray-700 text-white'
+                                      }`}
+                                    >
+                                      <option value={UNASSIGNED_MATERIAL_ID}>
+                                        {UNASSIGNED_MATERIAL_LABEL}
                                       </option>
-                                    ))}
-                                  </select>
+                                      {!isUnassigned && !matchedCat && (
+                                        <option value="__custom__">{row.material}</option>
+                                      )}
+                                      {catalog.map((m) => (
+                                        <option key={m.id} value={m.id}>
+                                          {getMaterialOptionLabel(m)}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    {row.materialSource === 'previous_flight' && row.inheritedFromFlight && (
+                                      <div
+                                        className="text-[10px] text-sky-400 mt-0.5 truncate max-w-[160px]"
+                                        title={inheritedTitle}
+                                      >
+                                        De {row.inheritedFromFlight.flightCode} ({formatDateEu(row.inheritedFromFlight.surveyDate)})
+                                      </div>
+                                    )}
+                                  </div>
                                 );
                               })()}
                             </td>
@@ -1032,7 +1316,9 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
           <div className="text-[11px] text-gray-400 flex items-center gap-1.5">
             <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
             <span>
-              Si un acopio ya existe en el vuelo (por código o nombre), se actualizarán solo sus mediciones conservando material, observaciones y fotos.
+              {isSingleZoneFlightQuarry
+                ? 'Si un acopio ya existe en el vuelo se actualizan sus mediciones; si es nuevo y coincide en código con un vuelo anterior de la explotación, hereda automáticamente su material y densidad por defecto.'
+                : 'Si un acopio ya existe en el vuelo se actualizan sus mediciones; si es nuevo y coincide en código con un vuelo anterior de la misma zona, hereda automáticamente su material y densidad por defecto.'}
             </span>
           </div>
           <div className="flex items-center gap-2 ml-auto">
@@ -1058,7 +1344,7 @@ export const PdfMeasurementsImportModal: React.FC<PdfMeasurementsImportModalProp
               <CheckCircle2 className="w-4 h-4" />
               {isImporting
                 ? 'Importando...'
-                : `Importar ${summary.selectedCount} Acopio${summary.selectedCount === 1 ? '' : 's'} a la Zona`}
+                : `Importar ${summary.selectedCount} Acopio${summary.selectedCount === 1 ? '' : 's'} ${isSingleZoneFlightQuarry ? 'al Vuelo' : 'a la Zona'}`}
             </button>
           </div>
         </div>

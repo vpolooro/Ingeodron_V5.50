@@ -1,7 +1,7 @@
 {
   "name": "igeodron-portal",
   "private": true,
-  "version": "6.50.0",
+  "version": "7.0.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",

@@ -133,9 +133,9 @@ export const FlightWebViewer: React.FC<FlightWebViewerProps> = ({
 
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
             {surveys.length > 0 && (
-              <label className="flex sm:inline-flex items-center gap-1.5 text-xs text-gray-300 w-full sm:w-auto">
+              <label className="hidden md:inline-flex items-center gap-1.5 text-xs text-gray-300 w-auto">
                 <Plane className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span className="hidden sm:inline font-medium whitespace-nowrap">Vuelo:</span>
+                <span className="font-medium whitespace-nowrap">Vuelo:</span>
                 <select
                   value={currentFlight?.id ?? ''}
                   onChange={(e) => {

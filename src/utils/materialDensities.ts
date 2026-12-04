@@ -238,6 +238,24 @@ export function formatMaterialDisplayName(entry: MaterialDensityEntry): string {
   return formatDefaultMaterialDisplayName(entry.category, entry.name);
 }
 
+export function getMaterialOptionLabel(entry: MaterialDensityEntry): string {
+  if (entry.displayName && entry.displayName.trim()) {
+    return entry.displayName.trim();
+  }
+  return entry.name.trim();
+}
+
+export function sortMaterialsAlphabetically(
+  entries: readonly MaterialDensityEntry[]
+): MaterialDensityEntry[] {
+  return [...entries].sort((a, b) =>
+    getMaterialOptionLabel(a).localeCompare(getMaterialOptionLabel(b), 'es', {
+      sensitivity: 'base',
+      numeric: true,
+    })
+  );
+}
+
 function sanitizeDensityNumber(val: unknown, fallback: number): number {
   const num = Number(val);
   if (!Number.isFinite(num) || num <= 0) return fallback;
@@ -428,6 +446,17 @@ export function deleteClientMaterialDensityEntry(
 ): MaterialDensityEntry[] {
   const current = getClientMaterialDensityCatalog(clientId);
   const next = current.filter((item) => item.id !== id);
+  return saveClientMaterialDensityCatalog(clientId, next);
+}
+
+export function deleteClientMaterialDensityEntries(
+  clientId: number,
+  ids: readonly string[]
+): MaterialDensityEntry[] {
+  const idSet = new Set(ids);
+  if (idSet.size === 0) return getClientMaterialDensityCatalog(clientId);
+  const current = getClientMaterialDensityCatalog(clientId);
+  const next = current.filter((item) => !idSet.has(item.id));
   return saveClientMaterialDensityCatalog(clientId, next);
 }
 

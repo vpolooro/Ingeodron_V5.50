@@ -7,13 +7,14 @@ import { getAuthToken } from './stockpilePhotoUtils.ts';
 import {
   getSurveyZoneIds,
   getSurveyZones,
+  isQuarrySingleZone,
   stockpileMatchesZoneIds,
   surveyHasZone,
   surveyIntersectsZones,
 } from './surveyZones.ts';
 import { buildZoneComparativeStockpiles } from './stockpileComparison.ts';
 
-export type PdfReportType = 'standard' | 'photographic';
+export type PdfReportType = 'simple' | 'standard' | 'photographic';
 
 interface GeneratePdfReportOptions {
   client?: Client | null;
@@ -31,6 +32,9 @@ interface GeneratePdfReportOptions {
   surveyA?: Survey | null;
   surveyB?: Survey | null;
   reportType?: PdfReportType;
+  singleZoneMode?: boolean;
+  includeDensity?: boolean;
+  includeCosts?: boolean;
 }
 
 interface PdfThumbnailAsset {
@@ -43,7 +47,7 @@ function hasStockpileMaterialCost(st: Stockpile): boolean {
   return (
     typeof st.costPerTonEur === 'number' &&
     Number.isFinite(st.costPerTonEur) &&
-    st.costPerTonEur >= 0
+    st.costPerTonEur > 0
   );
 }
 
@@ -198,9 +202,11 @@ function drawFlightAndZonesSubtitle(
     pageHeight: number;
     flights: PdfHeaderFlightItem[];
     zones: PdfHeaderZoneItem[];
+    scopeBadgeLabel?: string;
+    hideZones?: boolean;
   }
 ): number {
-  const { margin, contentWidth, pageHeight, flights, zones } = opts;
+  const { margin, contentWidth, pageHeight, flights, zones, scopeBadgeLabel, hideZones = false } = opts;
   let curY = opts.startY;
 
   // Deduplicate flights preserving order (date + flight name only, no codes)
@@ -237,8 +243,11 @@ function drawFlightAndZonesSubtitle(
       } más)`
     : uniqueFlightNames.join(' · ');
 
-  const effectiveZones: PdfHeaderZoneItem[] =
-    zones.length > 0 ? zones : [{ name: 'Sin zona asignada' }];
+  const effectiveZones: PdfHeaderZoneItem[] = hideZones
+    ? []
+    : zones.length > 0
+      ? zones
+      : [{ name: 'Sin zona asignada' }];
 
   const boxPadX = 3.5;
   const boxPadTop = 2.4;
@@ -246,7 +255,12 @@ function drawFlightAndZonesSubtitle(
   const innerWidth = contentWidth - boxPadX * 2;
 
   const badgeH = 3.9;
-  const zoneBadgeW = effectiveZones.length === 1 ? 10.5 : 12.2;
+  const zoneBadgeText = scopeBadgeLabel || (effectiveZones.length === 1 ? 'ZONA' : 'ZONAS');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(5.9);
+  const zoneBadgeW = hideZones
+    ? 0
+    : Math.max(effectiveZones.length === 1 ? 10.5 : 12.2, doc.getTextWidth(zoneBadgeText) + 3.4);
   const badgeGap = 1.6;
   const minCenterGap = 4.5;
 
@@ -286,13 +300,16 @@ function drawFlightAndZonesSubtitle(
   const rightSingleLineChipsW =
     measuredChips.reduce((sum, c) => sum + c.chipW, 0) +
     Math.max(0, measuredChips.length - 1) * chipGapX;
-  const rightNaturalW = zoneBadgeW + badgeGap + rightSingleLineChipsW;
+  const rightNaturalW = hideZones ? 0 : zoneBadgeW + badgeGap + rightSingleLineChipsW;
 
   // Decide horizontal space split inside innerWidth so Left (Flight) and Right (Zones) fit side-by-side cleanly
   let leftMaxW: number;
   let rightMaxW: number;
 
-  if (leftNaturalW + minCenterGap + rightNaturalW <= innerWidth) {
+  if (hideZones) {
+    leftMaxW = innerWidth;
+    rightMaxW = 0;
+  } else if (leftNaturalW + minCenterGap + rightNaturalW <= innerWidth) {
     leftMaxW = leftNaturalW;
     rightMaxW = rightNaturalW;
   } else if (effectiveZones.length === 1) {
@@ -435,52 +452,53 @@ function drawFlightAndZonesSubtitle(
     doc.text(flightDateLines, leftTextStartX, contentStartY + 3.5 + dateStartOffsetY);
   }
 
-  // ---- DRAW RIGHT: ZONA / ZONAS (Right-aligned, smaller compact chips) ----
-  const rightEdgeX = margin + contentWidth - boxPadX;
-  const zoneBadgeText = effectiveZones.length === 1 ? 'ZONA' : 'ZONAS';
-  let rowDrawY = contentStartY + Math.max(0, (blockBodyH - rightTotalH) / 2);
+  // ---- DRAW RIGHT: ZONA / ZONAS or EXPLOTACIÓN (Right-aligned, smaller compact chips) ----
+  if (!hideZones && positionedChips.length > 0) {
+    const rightEdgeX = margin + contentWidth - boxPadX;
+    let rowDrawY = contentStartY + Math.max(0, (blockBodyH - rightTotalH) / 2);
 
-  for (let row = 0; row < rightRowCount; row++) {
-    const rowChips = positionedChips.filter((c) => c.row === row);
-    const rowH = rightRowHeights[row] || chipH;
-    const chipsW =
-      rowChips.reduce((sum, c) => sum + c.w, 0) + Math.max(0, rowChips.length - 1) * chipGapX;
-    const totalRowW = (row === 0 ? zoneBadgeW + badgeGap : 0) + chipsW;
-    let drawX = rightEdgeX - totalRowW;
+    for (let row = 0; row < rightRowCount; row++) {
+      const rowChips = positionedChips.filter((c) => c.row === row);
+      const rowH = rightRowHeights[row] || chipH;
+      const chipsW =
+        rowChips.reduce((sum, c) => sum + c.w, 0) + Math.max(0, rowChips.length - 1) * chipGapX;
+      const totalRowW = (row === 0 ? zoneBadgeW + badgeGap : 0) + chipsW;
+      let drawX = rightEdgeX - totalRowW;
 
-    if (row === 0) {
-      const badgeDrawY = rowDrawY + (rowH - badgeH) / 2;
-      doc.setFillColor(224, 242, 254); // Sky-100
-      doc.setDrawColor(125, 211, 252); // Sky-300
-      doc.setLineWidth(0.22);
-      doc.roundedRect(drawX, badgeDrawY, zoneBadgeW, badgeH, 0.9, 0.9, 'FD');
+      if (row === 0) {
+        const badgeDrawY = rowDrawY + (rowH - badgeH) / 2;
+        doc.setFillColor(224, 242, 254); // Sky-100
+        doc.setDrawColor(125, 211, 252); // Sky-300
+        doc.setLineWidth(0.22);
+        doc.roundedRect(drawX, badgeDrawY, zoneBadgeW, badgeH, 0.9, 0.9, 'FD');
 
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(5.9);
-      doc.setTextColor(3, 105, 161); // Sky-700
-      doc.text(zoneBadgeText, drawX + zoneBadgeW / 2, badgeDrawY + 2.75, { align: 'center' });
-      drawX += zoneBadgeW + badgeGap;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(5.9);
+        doc.setTextColor(3, 105, 161); // Sky-700
+        doc.text(zoneBadgeText, drawX + zoneBadgeW / 2, badgeDrawY + 2.75, { align: 'center' });
+        drawX += zoneBadgeW + badgeGap;
+      }
+
+      rowChips.forEach((chip) => {
+        const chipDrawY = rowDrawY + (rowH - chip.h) / 2;
+        doc.setFillColor(chip.accent.tint[0], chip.accent.tint[1], chip.accent.tint[2]);
+        doc.setDrawColor(chip.accent.border[0], chip.accent.border[1], chip.accent.border[2]);
+        doc.setLineWidth(0.2);
+        doc.roundedRect(drawX, chipDrawY, chip.w, chip.h, 0.9, 0.9, 'FD');
+
+        doc.setFillColor(chip.accent.primary[0], chip.accent.primary[1], chip.accent.primary[2]);
+        doc.circle(drawX + 2.0, chipDrawY + chipH / 2, 0.68, 'F');
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(chipFontSize);
+        doc.setTextColor(15, 23, 42); // Slate-900
+        doc.text(chip.lines, drawX + 3.5, chipDrawY + 2.75);
+
+        drawX += chip.w + chipGapX;
+      });
+
+      rowDrawY += rowH + chipGapY;
     }
-
-    rowChips.forEach((chip) => {
-      const chipDrawY = rowDrawY + (rowH - chip.h) / 2;
-      doc.setFillColor(chip.accent.tint[0], chip.accent.tint[1], chip.accent.tint[2]);
-      doc.setDrawColor(chip.accent.border[0], chip.accent.border[1], chip.accent.border[2]);
-      doc.setLineWidth(0.2);
-      doc.roundedRect(drawX, chipDrawY, chip.w, chip.h, 0.9, 0.9, 'FD');
-
-      doc.setFillColor(chip.accent.primary[0], chip.accent.primary[1], chip.accent.primary[2]);
-      doc.circle(drawX + 2.0, chipDrawY + chipH / 2, 0.68, 'F');
-
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(chipFontSize);
-      doc.setTextColor(15, 23, 42); // Slate-900
-      doc.text(chip.lines, drawX + 3.5, chipDrawY + 2.75);
-
-      drawX += chip.w + chipGapX;
-    });
-
-    rowDrawY += rowH + chipGapY;
   }
 
   return curY + boxH + 4.5;
@@ -1212,7 +1230,10 @@ export async function generateZonePdfReport({
   screenshotDataUrl,
   surveyA,
   surveyB,
-  reportType = 'standard',
+  reportType = 'simple',
+  singleZoneMode,
+  includeDensity = true,
+  includeCosts = true,
 }: GeneratePdfReportOptions): Promise<PdfReportResult> {
   const targetZones = zones && zones.length > 0 ? zones : zone ? [zone] : [];
   if (targetZones.length === 0) {
@@ -1220,6 +1241,8 @@ export async function generateZonePdfReport({
   }
 
   const isMultiZone = targetZones.length > 1;
+  const isSingleZoneQuarry =
+    !isMultiZone && (Boolean(singleZoneMode) || isQuarrySingleZone(quarry, targetZones));
   const primaryZone = targetZones[0];
   const zoneIdSet = new Set<number>(targetZones.map((z) => z.id));
 
@@ -1255,6 +1278,7 @@ export async function generateZonePdfReport({
     if (!survey) return false;
     return stockpileMatchesZoneIds(st, survey, zoneIdSet);
   });
+  const isSimple = reportType === 'simple';
   const isPhotographic = reportType === 'photographic';
 
   const thumbMap = new Map<string, PdfThumbnailAsset>();
@@ -1322,15 +1346,19 @@ export async function generateZonePdfReport({
     return s?.flightCode?.trim() || 'Sin vuelo';
   };
 
+  const formatFlightEntryWithDatePrefix = (s?: Survey | null): string => {
+    if (!s) return 'Sin vuelo seleccionado';
+    const name = getFlightDisplayName(s);
+    const dateStr = s.surveyDate ? formatDateEu(s.surveyDate) : '';
+    if (!dateStr) return name;
+    if (name.startsWith(`${dateStr} `)) return name;
+    return `${dateStr} ${name}`;
+  };
+
   const activeFlightLabel =
     uniqueFlightEntries.length === 0
       ? 'Sin vuelo seleccionado'
-      : uniqueFlightEntries.length === 1
-      ? getFlightDisplayName(uniqueFlightEntries[0])
-      : `${uniqueFlightEntries.length} vuelos (${uniqueFlightEntries
-          .slice(0, 3)
-          .map((entry) => getFlightDisplayName(entry))
-          .join('; ')}${uniqueFlightEntries.length > 3 ? '…' : ''})`;
+      : uniqueFlightEntries.map(formatFlightEntryWithDatePrefix).join('\n');
 
   const uniqueDroneModels = Array.from(
     new Set(
@@ -1342,7 +1370,18 @@ export async function generateZonePdfReport({
   const droneModelLabel =
     uniqueDroneModels.length > 0 ? uniqueDroneModels.join(', ') : 'N/D';
 
-  const scopeCode = isMultiZone ? quarry?.code || 'VUELO' : primaryZone.code || 'ZN';
+  const uniqueOperators = Array.from(
+    new Set(
+      (filteredSurveys.length > 0 ? filteredSurveys : currentSurvey ? [currentSurvey] : [])
+        .map((s) => s.operator?.trim())
+        .filter((v): v is string => Boolean(v))
+    )
+  );
+  const droneOperatorLabel =
+    uniqueOperators.length > 0 ? uniqueOperators.join(', ') : 'INGEDRON';
+
+  const scopeCode =
+    isMultiZone || isSingleZoneQuarry ? quarry?.code || 'EXP' : primaryZone.code || 'ZN';
   const reportCode = `ING-CUB-${scopeCode}-${new Date().getFullYear()}${String(
     new Date().getMonth() + 1
   ).padStart(2, '0')}`;
@@ -1388,7 +1427,7 @@ export async function generateZonePdfReport({
       Math.abs(net) > 0 && tons > 0
         ? Math.round((tons / Math.abs(net)) * 100) / 100
         : defaultDens;
-    const hasMaterialCost = zStockpiles.some(hasStockpileMaterialCost);
+    const hasMaterialCost = includeCosts && zStockpiles.some(hasStockpileMaterialCost);
     const totalCostEur = hasMaterialCost
       ? Math.round(
           zStockpiles.reduce((acc, st) => acc + (getStockpileTotalCostEur(st) ?? 0), 0) * 100
@@ -1410,29 +1449,7 @@ export async function generateZonePdfReport({
     };
   });
 
-  // Sum unique filtered stockpiles/surveys so multi-zone flights are never double-counted in consolidated totals
-  const consolidatedFill =
-    filteredStockpiles.length > 0
-      ? filteredStockpiles.reduce((acc, st) => acc + (st.fillVolumeM3 || 0), 0)
-      : filteredSurveys.reduce((acc, s) => acc + (s.fillVolumeM3 || 0), 0);
-  const consolidatedCut =
-    filteredStockpiles.length > 0
-      ? filteredStockpiles.reduce((acc, st) => acc + (st.cutVolumeM3 || 0), 0)
-      : filteredSurveys.reduce((acc, s) => acc + (s.cutVolumeM3 || 0), 0);
-  const consolidatedNet =
-    filteredStockpiles.length > 0
-      ? filteredStockpiles.reduce((acc, st) => acc + (st.netVolumeM3 || 0), 0)
-      : filteredSurveys.reduce((acc, s) => acc + (s.netVolumeM3 || 0), 0);
-  const consolidatedTons =
-    filteredStockpiles.length > 0
-      ? Math.round(filteredStockpiles.reduce((acc, st) => acc + (st.tonnageEst || 0), 0) * 10) / 10
-      : Math.round(filteredSurveys.reduce((acc, s) => acc + (s.tonnageEst || 0), 0) * 10) / 10;
-  const hasAnyMaterialCost = filteredStockpiles.some(hasStockpileMaterialCost);
-  const consolidatedTotalCostEur = hasAnyMaterialCost
-    ? Math.round(
-        filteredStockpiles.reduce((acc, st) => acc + (getStockpileTotalCostEur(st) ?? 0), 0) * 100
-      ) / 100
-    : null;
+  const hasAnyMaterialCost = includeCosts && filteredStockpiles.some(hasStockpileMaterialCost);
 
   // ==========================================
   // 1. HEADER (INGEODRON App Colibrí Logo & Brand Colors)
@@ -1476,7 +1493,12 @@ export async function generateZonePdfReport({
   doc.setFontSize(9);
   doc.setTextColor(96, 165, 250); // Blue-400
   doc.setFont('helvetica', 'bold');
-  doc.text(`DOC: ${reportCode}${isPhotographic ? '-FOTO' : ''}`, pageWidth - margin, 11.8, { align: 'right' });
+  doc.text(
+    `DOC: ${reportCode}${isPhotographic ? '-FOTO' : isSimple ? '-SIMPLE' : ''}`,
+    pageWidth - margin,
+    11.8,
+    { align: 'right' }
+  );
   doc.setFontSize(8.5);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(148, 163, 184);
@@ -1489,10 +1511,32 @@ export async function generateZonePdfReport({
   // ==========================================
   // 2. DOCUMENT TITLE & FLIGHT / ZONES SUBTITLE
   // ==========================================
+  const mainReportTitle = 'INFORME TÉCNICO DE CUBICACIÓN';
+  const reportTypeSuffix = `(${
+    isPhotographic ? 'FOTOGRÁFICO' : isSimple ? 'SIMPLE' : 'ESTÁNDAR'
+  })`;
+
+  let titleFontSize = 18.5;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(titleFontSize);
+  const rawTitleW = doc.getTextWidth(mainReportTitle);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(titleFontSize);
+  const rawSuffixW = doc.getTextWidth(` ${reportTypeSuffix}`);
+  if (rawTitleW + rawSuffixW > contentWidth) {
+    titleFontSize =
+      Math.floor(((titleFontSize * contentWidth) / (rawTitleW + rawSuffixW)) * 10) / 10;
+  }
+
   doc.setTextColor(15, 23, 42); // Slate-900
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(18.5);
-  doc.text('INFORME TÉCNICO DE CUBICACIÓN', margin, curY);
+  doc.setFontSize(titleFontSize);
+  doc.text(mainReportTitle, margin, curY);
+  const drawnTitleW = doc.getTextWidth(mainReportTitle);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(titleFontSize);
+  doc.text(` ${reportTypeSuffix}`, margin + drawnTitleW, curY);
 
   curY += 3.2;
 
@@ -1511,9 +1555,12 @@ export async function generateZonePdfReport({
       date: s.surveyDate,
       name: getFlightDisplayName(s),
     })),
-    zones: targetZones.map((z) => ({
-      name: z.name,
-    })),
+    zones: isSingleZoneQuarry
+      ? [{ name: quarry?.name || primaryZone.name }]
+      : targetZones.map((z) => ({
+          name: z.name,
+        })),
+    scopeBadgeLabel: isSingleZoneQuarry ? 'EXPLOTACIÓN' : undefined,
   });
 
   // ==========================================
@@ -1545,8 +1592,17 @@ export async function generateZonePdfReport({
     doc.setFontSize(9.0);
     const preparedRows = items.map((item) => {
       doc.setFont('helvetica', item.boldValue === false ? 'normal' : 'bold');
-      const wrapped = doc.splitTextToSize(item.value || 'N/D', valueMaxWidth) as string[];
-      const lines = wrapped.length > 0 ? wrapped : ['N/D'];
+      const rawParagraphs = (item.value || 'N/D').split('\n');
+      const lines: string[] = [];
+      rawParagraphs.forEach((paragraph) => {
+        const cleaned = paragraph.trimEnd();
+        const wrapped = doc.splitTextToSize(cleaned || 'N/D', valueMaxWidth) as string[];
+        if (wrapped.length > 0) {
+          lines.push(...wrapped);
+        } else {
+          lines.push('N/D');
+        }
+      });
       return {
         ...item,
         lines,
@@ -1584,7 +1640,9 @@ export async function generateZonePdfReport({
       doc.setFont('helvetica', row.boldValue === false ? 'normal' : 'bold');
       const color = row.valueColor || [30, 41, 59];
       doc.setTextColor(color[0], color[1], color[2]);
-      doc.text(row.lines, valueX, rowY);
+      row.lines.forEach((lineText, lineIdx) => {
+        doc.text(lineText, valueX, rowY + lineIdx * lineHeight);
+      });
 
       rowY += row.rowHeight + 1.1;
     });
@@ -1615,17 +1673,12 @@ export async function generateZonePdfReport({
       },
       {
         label: 'Explotación / Cantera',
-        value: `${quarry?.name || 'Sin explotación asignada'} (${quarry?.code || 'N/D'})`,
+        value: `${quarry?.name || 'Sin explotación asignada'}`,
         boldValue: true,
       },
       {
         label: 'Ubicación Geográfica',
         value: `${quarry?.location || 'N/D'}`,
-        boldValue: false,
-      },
-      {
-        label: 'Sistema de Referencia (CRS)',
-        value: effectiveCrs,
         boldValue: false,
       },
       {
@@ -1649,7 +1702,11 @@ export async function generateZonePdfReport({
   const section2Thumb = section2PhotoUrl ? thumbMap.get(section2PhotoUrl) || null : null;
 
   drawMetadataPointsBlock(
-    isMultiZone ? '2. VUELOS Y ZONAS SEGÚN FILTRO' : '2. DATOS DE VUELO Y ZONA',
+    isMultiZone
+      ? '2. VUELOS Y ZONAS SEGÚN FILTRO'
+      : isSingleZoneQuarry
+        ? '2. DATOS DE VUELO'
+        : '2. DATOS DE VUELO Y ZONA',
     [
       {
         label: uniqueFlightCodes.length > 1 ? 'Vuelos' : 'Vuelo',
@@ -1663,22 +1720,46 @@ export async function generateZonePdfReport({
         valueColor: [15, 23, 42],
         boldValue: true,
       },
+      isSingleZoneQuarry
+        ? {
+            label: 'Acopios Medidos',
+            value: `${filteredStockpiles.length} ${
+              filteredStockpiles.length === 1 ? 'acopio' : 'acopios'
+            }`,
+            valueColor: [3, 105, 161],
+            boldValue: true,
+          }
+        : {
+            label: isMultiZone ? 'Zonas de Vuelo' : 'Zona de Vuelo',
+            value: isMultiZone
+              ? zoneSectionsData
+                  .map(
+                    (zd) =>
+                      `${zd.zone.name} (${zd.stockpiles.length} ${
+                        zd.stockpiles.length === 1 ? 'acopio' : 'acopios'
+                      })`
+                  )
+                  .join('\n')
+              : `${primaryZone.name} (${filteredStockpiles.length} ${
+                  filteredStockpiles.length === 1 ? 'acopio' : 'acopios'
+                })`,
+            valueColor: [3, 105, 161], // Sky-700 to distinguish Zones from Flight
+            boldValue: true,
+          },
       {
         label: 'Modelo de Dron / Sensor',
         value: droneModelLabel,
         boldValue: false,
       },
       {
-        label: isMultiZone ? 'Zonas de Vuelo' : 'Zona de Vuelo',
-        value: isMultiZone
-          ? `${targetZones.length} zonas (${targetZones
-              .map((z) => z.name)
-              .join(' · ')}) — ${filteredStockpiles.length} acopios`
-          : `${primaryZone.name} (${filteredStockpiles.length} ${
-              filteredStockpiles.length === 1 ? 'acopio' : 'acopios'
-            })`,
-        valueColor: [3, 105, 161], // Sky-700 to distinguish Zones from Flight
-        boldValue: true,
+        label: 'Operador de Dron',
+        value: droneOperatorLabel,
+        boldValue: false,
+      },
+      {
+        label: 'Sistema de Referencia (CRS)',
+        value: effectiveCrs,
+        boldValue: false,
       },
     ],
     section2Thumb
@@ -1744,8 +1825,14 @@ export async function generateZonePdfReport({
       totalCostEur: zTotalCostEur,
     } = zData;
     const zoneAccent = getZonePdfAccent(zoneOrderIdx);
-    const zoneCodeBadge = z.code ? `Z${zoneOrderIdx + 1} · ${z.code}` : `Z${zoneOrderIdx + 1}`;
-    const zoneHeadingTitle = `${sectionIdx}. ZONA: ${z.name}`;
+    const zoneCodeBadge = isSingleZoneQuarry
+      ? quarry?.code || z.code || 'EXP'
+      : z.code
+        ? `Z${zoneOrderIdx + 1} · ${z.code}`
+        : `Z${zoneOrderIdx + 1}`;
+    const zoneHeadingTitle = isSingleZoneQuarry
+      ? `${sectionIdx}. DESGLOSE DE ACOPIOS — ${quarry?.name || z.name}`
+      : `${sectionIdx}. ZONA: ${z.name}`;
 
     const zoneHeaderPhotoUrl =
       isPhotographic && isMultiZone
@@ -1769,7 +1856,7 @@ export async function generateZonePdfReport({
         : '';
     const zoneHeaderThumb = zoneHeaderPhotoUrl ? thumbMap.get(zoneHeaderPhotoUrl) || null : null;
 
-    if (curY + (zoneHeaderThumb ? 48 : 38) > pageHeight - 15) {
+    if (isMultiZone || curY + (zoneHeaderThumb ? 48 : 38) > pageHeight - 15) {
       doc.addPage();
       curY = 18;
     }
@@ -1911,7 +1998,7 @@ export async function generateZonePdfReport({
           st.code,
           st.name,
           st.material || 'Áridos',
-          `${formatEsNumber(st.densityTonM3 || dens, 2)}`,
+          ...(includeDensity ? [`${formatEsNumber(st.densityTonM3 || dens, 2)}`] : []),
           `+${formatEsNumber(st.fillVolumeM3)}`,
           `-${formatEsNumber(st.cutVolumeM3)}`,
           `${formatEsNumber(st.netVolumeM3)}`,
@@ -1935,7 +2022,7 @@ export async function generateZonePdfReport({
         'Código',
         'Acopio',
         'Material',
-        'Densidad\n(t/m³)',
+        ...(includeDensity ? ['Densidad\n(t/m³)'] : []),
         'Relleno\n(+ m³)',
         'Desmonte\n(- m³)',
         'Vol. Neto\n(m³)',
@@ -1953,7 +2040,7 @@ export async function generateZonePdfReport({
         '',
         '',
         '',
-        '',
+        ...(includeDensity ? [''] : []),
         `+${formatEsNumber(fill)}`,
         `-${formatEsNumber(cut)}`,
         `${formatEsNumber(net)}`,
@@ -1969,59 +2056,67 @@ export async function generateZonePdfReport({
 
       const photoColIdx = isPhotographic ? zoneHeadCols.length - 1 : -1;
 
-      const zoneColumnStyles: Record<number, Record<string, unknown>> = isPhotographic
-        ? zHasMaterialCost
-          ? {
-              0: { cellWidth: 11, halign: 'center', fontStyle: 'bold' },
-              1: { cellWidth: 21.5, fontStyle: 'bold' },
-              2: { cellWidth: 17 },
-              3: { cellWidth: 13.5, halign: 'right' },
-              4: { cellWidth: 14.5, halign: 'right', textColor: [16, 149, 93] },
-              5: { cellWidth: 15, halign: 'right', textColor: [220, 38, 38] },
-              6: { cellWidth: 14.5, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
-              7: { cellWidth: 14.5, halign: 'right', fontStyle: 'bold' },
-              8: { cellWidth: 15, halign: 'right', textColor: [109, 40, 217] },
-              9: { cellWidth: 12.5, halign: 'right', textColor: [180, 83, 9] },
-              10: { cellWidth: 15.5, halign: 'right', fontStyle: 'bold', textColor: [5, 150, 105] },
-              11: { cellWidth: 17.5, halign: 'center', valign: 'middle', textColor: [148, 163, 184] },
-            }
-          : {
-              0: { cellWidth: 13, halign: 'center', fontStyle: 'bold' },
-              1: { cellWidth: 26, fontStyle: 'bold' },
-              2: { cellWidth: 21 },
-              3: { cellWidth: 15, halign: 'right' },
-              4: { cellWidth: 17, halign: 'right', textColor: [16, 149, 93] },
-              5: { cellWidth: 17.5, halign: 'right', textColor: [220, 38, 38] },
-              6: { cellWidth: 17, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
-              7: { cellWidth: 17, halign: 'right', fontStyle: 'bold' },
-              8: { cellWidth: 16, halign: 'right', textColor: [109, 40, 217] },
-              9: { cellWidth: 22.5, halign: 'center', valign: 'middle', textColor: [148, 163, 184] },
-            }
-        : zHasMaterialCost
-          ? {
-              0: { cellWidth: 12, halign: 'center', fontStyle: 'bold' },
-              1: { cellWidth: 25, fontStyle: 'bold' },
-              2: { cellWidth: 19.5 },
-              3: { cellWidth: 14.5, halign: 'right' },
-              4: { cellWidth: 16, halign: 'right', textColor: [16, 149, 93] },
-              5: { cellWidth: 16.5, halign: 'right', textColor: [220, 38, 38] },
-              6: { cellWidth: 16, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
-              7: { cellWidth: 16, halign: 'right', fontStyle: 'bold' },
-              8: { cellWidth: 15.5, halign: 'right', textColor: [109, 40, 217] },
-              9: { cellWidth: 14, halign: 'right', textColor: [180, 83, 9] },
-              10: { cellWidth: 17, halign: 'right', fontStyle: 'bold', textColor: [5, 150, 105] },
-            }
-          : {
-              0: { cellWidth: 14, halign: 'center', fontStyle: 'bold' },
-              1: { cellWidth: 32, fontStyle: 'bold' },
-              2: { cellWidth: 25.5 },
-              3: { cellWidth: 16, halign: 'right' },
-              4: { cellWidth: 19, halign: 'right', textColor: [16, 149, 93] },
-              5: { cellWidth: 19, halign: 'right', textColor: [220, 38, 38] },
-              6: { cellWidth: 19, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
-              7: { cellWidth: 19, halign: 'right', fontStyle: 'bold' },
-              8: { cellWidth: 18.5, halign: 'right', textColor: [109, 40, 217] },
-            };
+      const buildZoneColumnStyles = (): Record<number, Record<string, unknown>> => {
+        const defs: Array<Record<string, unknown>> = isPhotographic
+          ? zHasMaterialCost
+            ? [
+                { cellWidth: 11, halign: 'center', fontStyle: 'bold' },
+                { cellWidth: includeDensity ? 21.5 : 26.5, fontStyle: 'bold' },
+                { cellWidth: includeDensity ? 17 : 20.5 },
+                ...(includeDensity ? [{ cellWidth: 13.5, halign: 'right' }] : []),
+                { cellWidth: includeDensity ? 14.5 : 16, halign: 'right', textColor: [16, 149, 93] },
+                { cellWidth: 15, halign: 'right', textColor: [220, 38, 38] },
+                { cellWidth: includeDensity ? 14.5 : 16, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
+                { cellWidth: includeDensity ? 14.5 : 15.5, halign: 'right', fontStyle: 'bold' },
+                { cellWidth: 15, halign: 'right', textColor: [109, 40, 217] },
+                { cellWidth: 12.5, halign: 'right', textColor: [180, 83, 9] },
+                { cellWidth: includeDensity ? 15.5 : 16.5, halign: 'right', fontStyle: 'bold', textColor: [5, 150, 105] },
+                { cellWidth: 17.5, halign: 'center', valign: 'middle', textColor: [148, 163, 184] },
+              ]
+            : [
+                { cellWidth: 13, halign: 'center', fontStyle: 'bold' },
+                { cellWidth: includeDensity ? 26 : 32, fontStyle: 'bold' },
+                { cellWidth: includeDensity ? 21 : 25 },
+                ...(includeDensity ? [{ cellWidth: 15, halign: 'right' }] : []),
+                { cellWidth: includeDensity ? 17 : 19, halign: 'right', textColor: [16, 149, 93] },
+                { cellWidth: 17.5, halign: 'right', textColor: [220, 38, 38] },
+                { cellWidth: includeDensity ? 17 : 18.5, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
+                { cellWidth: includeDensity ? 17 : 18.5, halign: 'right', fontStyle: 'bold' },
+                { cellWidth: 16, halign: 'right', textColor: [109, 40, 217] },
+                { cellWidth: 22.5, halign: 'center', valign: 'middle', textColor: [148, 163, 184] },
+              ]
+          : zHasMaterialCost
+            ? [
+                { cellWidth: 12, halign: 'center', fontStyle: 'bold' },
+                { cellWidth: includeDensity ? 25 : 30.5, fontStyle: 'bold' },
+                { cellWidth: includeDensity ? 19.5 : 23.5 },
+                ...(includeDensity ? [{ cellWidth: 14.5, halign: 'right' }] : []),
+                { cellWidth: includeDensity ? 16 : 17.5, halign: 'right', textColor: [16, 149, 93] },
+                { cellWidth: 16.5, halign: 'right', textColor: [220, 38, 38] },
+                { cellWidth: includeDensity ? 16 : 17.5, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
+                { cellWidth: includeDensity ? 16 : 17, halign: 'right', fontStyle: 'bold' },
+                { cellWidth: 15.5, halign: 'right', textColor: [109, 40, 217] },
+                { cellWidth: 14, halign: 'right', textColor: [180, 83, 9] },
+                { cellWidth: includeDensity ? 17 : 18, halign: 'right', fontStyle: 'bold', textColor: [5, 150, 105] },
+              ]
+            : [
+                { cellWidth: 14, halign: 'center', fontStyle: 'bold' },
+                { cellWidth: includeDensity ? 32 : 38.5, fontStyle: 'bold' },
+                { cellWidth: includeDensity ? 25.5 : 30 },
+                ...(includeDensity ? [{ cellWidth: 16, halign: 'right' }] : []),
+                { cellWidth: includeDensity ? 19 : 21, halign: 'right', textColor: [16, 149, 93] },
+                { cellWidth: 19, halign: 'right', textColor: [220, 38, 38] },
+                { cellWidth: includeDensity ? 19 : 20.5, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
+                { cellWidth: includeDensity ? 19 : 20.5, halign: 'right', fontStyle: 'bold' },
+                { cellWidth: 18.5, halign: 'right', textColor: [109, 40, 217] },
+              ];
+        const map: Record<number, Record<string, unknown>> = {};
+        defs.forEach((col, i) => {
+          map[i] = col;
+        });
+        return map;
+      };
+      const zoneColumnStyles = buildZoneColumnStyles();
 
       autoTable(doc, {
         startY: curY,
@@ -2111,7 +2206,7 @@ export async function generateZonePdfReport({
               getFlightDisplayName(s),
               formatDateEu(s.surveyDate),
               'Áridos',
-              `${formatEsNumber(dens, 2)}`,
+              ...(includeDensity ? [`${formatEsNumber(dens, 2)}`] : []),
               '-',
               `+${formatEsNumber(s.fillVolumeM3)}`,
               `-${formatEsNumber(s.cutVolumeM3)}`,
@@ -2124,7 +2219,7 @@ export async function generateZonePdfReport({
                 'Sin vuelo activo',
                 '—',
                 'Áridos',
-                `${formatEsNumber(dens, 2)}`,
+                ...(includeDensity ? [`${formatEsNumber(dens, 2)}`] : []),
                 '-',
                 '0',
                 '0',
@@ -2133,10 +2228,38 @@ export async function generateZonePdfReport({
               ],
             ];
 
+      const surveyFallbackColDefs: Array<Record<string, unknown>> = [
+        { cellWidth: includeDensity ? 15 : 18, halign: 'center', fontStyle: 'bold' },
+        { cellWidth: includeDensity ? 20 : 26.5, halign: 'center', fontStyle: 'bold' },
+        { cellWidth: 17, halign: 'center' },
+        { cellWidth: includeDensity ? 20 : 25 },
+        ...(includeDensity ? [{ cellWidth: 15.5, halign: 'right' }] : []),
+        { cellWidth: includeDensity ? 14.5 : 15.5, halign: 'center' },
+        { cellWidth: 20, halign: 'right', textColor: [16, 149, 93] },
+        { cellWidth: 20, halign: 'right', textColor: [220, 38, 38] },
+        { cellWidth: 20, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
+        { cellWidth: 20, halign: 'right', fontStyle: 'bold' },
+      ];
+      const surveyFallbackColStyles: Record<number, Record<string, unknown>> = {};
+      surveyFallbackColDefs.forEach((col, i) => {
+        surveyFallbackColStyles[i] = col;
+      });
+
       autoTable(doc, {
         startY: curY,
         head: [
-          ['Código', 'Vuelo', 'Fecha', 'Material', 'Densidad\n(t/m³)', 'Cota Ref.', 'Relleno\n(+ m³)', 'Desmonte\n(- m³)', 'Vol. Neto\n(m³)', 'Tonelaje\n(t)'],
+          [
+            'Código',
+            'Vuelo',
+            'Fecha',
+            'Material',
+            ...(includeDensity ? ['Densidad\n(t/m³)'] : []),
+            'Cota Ref.',
+            'Relleno\n(+ m³)',
+            'Desmonte\n(- m³)',
+            'Vol. Neto\n(m³)',
+            'Tonelaje\n(t)',
+          ],
         ],
         body: zoneSurveyRows,
         foot: [
@@ -2145,7 +2268,7 @@ export async function generateZonePdfReport({
             '',
             '',
             '',
-            '',
+            ...(includeDensity ? [''] : []),
             '',
             `+${formatEsNumber(fill)}`,
             `-${formatEsNumber(cut)}`,
@@ -2176,18 +2299,7 @@ export async function generateZonePdfReport({
           textColor: [51, 65, 85],
           cellPadding: { top: 1.9, bottom: 1.9, left: 1.0, right: 1.0 },
         },
-        columnStyles: {
-          0: { cellWidth: 15, halign: 'center', fontStyle: 'bold' },
-          1: { cellWidth: 20, halign: 'center', fontStyle: 'bold' },
-          2: { cellWidth: 17, halign: 'center' },
-          3: { cellWidth: 20 },
-          4: { cellWidth: 15.5, halign: 'right' },
-          5: { cellWidth: 14.5, halign: 'center' },
-          6: { cellWidth: 20, halign: 'right', textColor: [16, 149, 93] },
-          7: { cellWidth: 20, halign: 'right', textColor: [220, 38, 38] },
-          8: { cellWidth: 20, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
-          9: { cellWidth: 20, halign: 'right', fontStyle: 'bold' },
-        },
+        columnStyles: surveyFallbackColStyles,
         margin: { left: margin, right: margin },
       });
     }
@@ -2220,11 +2332,16 @@ export async function generateZonePdfReport({
         doc,
         zoneChartItems,
         curY,
-        truncateChartText(`${sectionIdx}B. GRÁFICA DE BARRAS — ZONA ${z.name} (RELLENO vs DESMONTE)`, 96),
+        truncateChartText(
+          isSingleZoneQuarry
+            ? `${sectionIdx}B. GRÁFICA DE BARRAS — ${quarry?.name || z.name} (RELLENO vs DESMONTE)`
+            : `${sectionIdx}B. GRÁFICA DE BARRAS — ZONA ${z.name} (RELLENO vs DESMONTE)`,
+          96
+        ),
         margin,
         contentWidth,
         pageHeight,
-        `Volúmenes comparativos en m³ · ${z.name}`
+        `Volúmenes comparativos en m³ · ${isSingleZoneQuarry ? quarry?.name || z.name : z.name}`
       );
     }
 
@@ -2242,7 +2359,9 @@ export async function generateZonePdfReport({
         doc.setTextColor(30, 41, 59);
         doc.text(
           truncateChartText(
-            `${sectionIdx}C. COMPARATIVA DE ACOPIOS ENTRE VUELOS — ZONA ${z.name} (${zSurveys.length} VUELOS)`,
+            isSingleZoneQuarry
+              ? `${sectionIdx}C. COMPARATIVA DE ACOPIOS ENTRE VUELOS (${zSurveys.length} VUELOS)`
+              : `${sectionIdx}C. COMPARATIVA DE ACOPIOS ENTRE VUELOS — ZONA ${z.name} (${zSurveys.length} VUELOS)`,
             86
           ),
           margin,
@@ -2339,7 +2458,7 @@ export async function generateZonePdfReport({
           });
 
           const footRow = [
-            `TOTAL ${z.name}`,
+            `TOTAL ${isSingleZoneQuarry ? quarry?.name || 'EXPLOTACIÓN' : z.name}`,
             ...sliceTotals.map((t) =>
               t.hasAny
                 ? `${formatEsNumber(t.sumNet)}\n${formatEsNumber(t.sumTons, 1)}${
@@ -2491,11 +2610,16 @@ export async function generateZonePdfReport({
           compChartItems,
           compChartSeriesMeta,
           curY,
-          truncateChartText(`${sectionIdx}D. GRÁFICA COMPARATIVA ENTRE VUELOS — ZONA ${z.name}`, 96),
+          truncateChartText(
+            isSingleZoneQuarry
+              ? `${sectionIdx}D. GRÁFICA COMPARATIVA ENTRE VUELOS — ${quarry?.name || z.name}`
+              : `${sectionIdx}D. GRÁFICA COMPARATIVA ENTRE VUELOS — ZONA ${z.name}`,
+            96
+          ),
           margin,
           contentWidth,
           pageHeight,
-          `Comparativa de Volumen Neto (m³) por acopio entre vuelos · ${z.name}`
+          `Comparativa de Volumen Neto (m³) por acopio entre vuelos · ${isSingleZoneQuarry ? quarry?.name || z.name : z.name}`
         );
       }
     }
@@ -2508,10 +2632,8 @@ export async function generateZonePdfReport({
   // 6. CONSOLIDATED SUMMARY ACROSS ACTIVE FLIGHT ZONES (if > 1 zone)
   // ==========================================
   if (isMultiZone) {
-    if (curY + 32 > pageHeight - 15) {
-      doc.addPage();
-      curY = 18;
-    }
+    doc.addPage();
+    curY = 18;
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10);
@@ -2521,7 +2643,7 @@ export async function generateZonePdfReport({
       margin,
       curY
     );
-    curY += 3;
+    curY += 4;
 
     const allUniqueDates = Array.from(
       new Set(filteredSurveys.map((s) => formatDateEu(s.surveyDate)).filter(Boolean))
@@ -2533,56 +2655,13 @@ export async function generateZonePdfReport({
         ? allUniqueDates[0]
         : `${allUniqueDates.length} fechas`;
 
-    const summaryBody = zoneSectionsData.map((row) => {
-      const rNames = Array.from(
-        new Set(row.surveys.map((s) => getFlightDisplayName(s)).filter(Boolean))
-      );
-      const rDates = Array.from(
-        new Set(row.surveys.map((s) => formatDateEu(s.surveyDate)).filter(Boolean))
-      );
-      const rowFlightCell =
-        row.surveys.length === 0
-          ? currentSurvey
-            ? getFlightDisplayName(currentSurvey)
-            : 'Sin vuelo'
-          : row.surveys.length === 1 && row.latest
-          ? getFlightDisplayName(row.latest)
-          : `${rNames.length} vuelos (${rNames.slice(0, 2).join(', ')}${rNames.length > 2 ? '…' : ''})`;
-      const rowDateCell =
-        row.surveys.length === 0
-          ? summaryDateFoot
-          : rDates.length === 1
-          ? rDates[0]
-          : `${rDates.length} fechas`;
-      const zoneMaterialSummary =
-        Array.from(new Set(row.stockpiles.map((st) => st.material).filter(Boolean)))
-          .slice(0, 2)
-          .join(', ') || 'Áridos';
-      const cells = [
-        row.zone.code,
-        row.zone.name,
-        zoneMaterialSummary,
-        `${formatEsNumber(row.dens, 2)}`,
-        rowFlightCell,
-        rowDateCell,
-        `+${formatEsNumber(row.fill)}`,
-        `-${formatEsNumber(row.cut)}`,
-        `${formatEsNumber(row.net)}`,
-        `${formatEsNumber(row.tons, 1)}`,
-      ];
-      if (hasAnyMaterialCost) {
-        cells.push(row.totalCostEur !== null ? `${formatEsNumber(row.totalCostEur, 2)}` : '—');
-      }
-      return cells;
-    });
-
     const summaryHead = [
       'Código',
       'Zona / Acopio',
       'Material',
-      'Densidad\n(t/m³)',
-      'Vuelo(s)',
-      'Fecha(s)',
+      ...(includeDensity ? ['Densidad\n(t/m³)'] : []),
+      'Vuelo',
+      'Fecha',
       'Relleno\n(+ m³)',
       'Desmonte\n(- m³)',
       'Vol. Neto\n(m³)',
@@ -2592,89 +2671,198 @@ export async function generateZonePdfReport({
       summaryHead.push('Coste\nTotal (€)');
     }
 
-    const summaryFoot = [
-      '',
-      '',
-      '',
-      '',
-      '',
-      '',
-      `+${formatEsNumber(consolidatedFill)}`,
-      `-${formatEsNumber(consolidatedCut)}`,
-      `${formatEsNumber(consolidatedNet)}`,
-      `${formatEsNumber(consolidatedTons, 1)}`,
-    ];
-    if (hasAnyMaterialCost) {
-      summaryFoot.push(`${formatEsNumber(consolidatedTotalCostEur ?? 0, 2)}`);
-    }
-
-    const summaryColumnStyles: Record<number, Record<string, unknown>> = hasAnyMaterialCost
-      ? {
-          0: { cellWidth: 12, halign: 'center', fontStyle: 'bold' },
-          1: { cellWidth: 23, fontStyle: 'bold' },
-          2: { cellWidth: 17 },
-          3: { cellWidth: 14.5, halign: 'right' },
-          4: { cellWidth: 19, halign: 'center' },
-          5: { cellWidth: 17, halign: 'center' },
-          6: { cellWidth: 15.5, halign: 'right', textColor: [16, 149, 93] },
-          7: { cellWidth: 16, halign: 'right', textColor: [220, 38, 38] },
-          8: { cellWidth: 15.5, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
-          9: { cellWidth: 15.5, halign: 'right', fontStyle: 'bold' },
-          10: { cellWidth: 17, halign: 'right', fontStyle: 'bold', textColor: [5, 150, 105] },
-        }
-      : {
-          0: { cellWidth: 13, halign: 'center', fontStyle: 'bold' },
-          1: { cellWidth: 25, fontStyle: 'bold' },
-          2: { cellWidth: 19 },
-          3: { cellWidth: 15, halign: 'right' },
-          4: { cellWidth: 22, halign: 'center' },
-          5: { cellWidth: 18, halign: 'center' },
-          6: { cellWidth: 17.5, halign: 'right', textColor: [16, 149, 93] },
-          7: { cellWidth: 17.5, halign: 'right', textColor: [220, 38, 38] },
-          8: { cellWidth: 17.5, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
-          9: { cellWidth: 17.5, halign: 'right', fontStyle: 'bold' },
-        };
-
-    autoTable(doc, {
-      startY: curY,
-      head: [summaryHead],
-      body: summaryBody,
-      foot: [summaryFoot],
-      theme: 'grid',
-      headStyles: {
-        fillColor: [11, 15, 23],
-        textColor: [255, 255, 255],
-        fontStyle: 'bold',
-        fontSize: hasAnyMaterialCost ? 7.8 : 8.3,
-        halign: 'center',
-        valign: 'middle',
-        cellPadding: hasAnyMaterialCost
-          ? { top: 1.9, bottom: 1.9, left: 0.7, right: 0.7 }
-          : { top: 2.0, bottom: 2.0, left: 0.9, right: 0.9 },
-      },
-      footStyles: {
-        fillColor: [224, 242, 254],
-        textColor: [15, 23, 42],
-        fontStyle: 'bold',
-        fontSize: hasAnyMaterialCost ? 7.8 : 8.3,
-        halign: 'center',
-        cellPadding: hasAnyMaterialCost
-          ? { top: 1.9, bottom: 1.9, left: 0.7, right: 0.7 }
-          : { top: 2.0, bottom: 2.0, left: 0.9, right: 0.9 },
-      },
-      bodyStyles: {
-        fontSize: hasAnyMaterialCost ? 7.8 : 8.3,
-        textColor: [51, 65, 85],
-        cellPadding: hasAnyMaterialCost
-          ? { top: 1.8, bottom: 1.8, left: 0.7, right: 0.7 }
-          : { top: 1.9, bottom: 1.9, left: 0.9, right: 0.9 },
-      },
-      columnStyles: summaryColumnStyles,
-      margin: { left: margin, right: margin },
+    const summaryColDefs: Array<Record<string, unknown>> = hasAnyMaterialCost
+      ? [
+          { cellWidth: includeDensity ? 12 : 13, halign: 'center', fontStyle: 'bold' },
+          { cellWidth: includeDensity ? 23 : 27.5, fontStyle: 'bold' },
+          { cellWidth: includeDensity ? 17 : 20.5 },
+          ...(includeDensity ? [{ cellWidth: 14.5, halign: 'right' }] : []),
+          { cellWidth: includeDensity ? 19 : 22, halign: 'center' },
+          { cellWidth: 17, halign: 'center' },
+          { cellWidth: includeDensity ? 15.5 : 16.5, halign: 'right', textColor: [16, 149, 93] },
+          { cellWidth: includeDensity ? 16 : 16.5, halign: 'right', textColor: [220, 38, 38] },
+          { cellWidth: includeDensity ? 15.5 : 16, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
+          { cellWidth: includeDensity ? 15.5 : 16, halign: 'right', fontStyle: 'bold' },
+          { cellWidth: 17, halign: 'right', fontStyle: 'bold', textColor: [5, 150, 105] },
+        ]
+      : [
+          { cellWidth: includeDensity ? 13 : 14, halign: 'center', fontStyle: 'bold' },
+          { cellWidth: includeDensity ? 25 : 30, fontStyle: 'bold' },
+          { cellWidth: includeDensity ? 19 : 23 },
+          ...(includeDensity ? [{ cellWidth: 15, halign: 'right' }] : []),
+          { cellWidth: includeDensity ? 22 : 25, halign: 'center' },
+          { cellWidth: 18, halign: 'center' },
+          { cellWidth: includeDensity ? 17.5 : 18, halign: 'right', textColor: [16, 149, 93] },
+          { cellWidth: includeDensity ? 17.5 : 18, halign: 'right', textColor: [220, 38, 38] },
+          { cellWidth: includeDensity ? 17.5 : 18, halign: 'right', fontStyle: 'bold', textColor: [2, 132, 199] },
+          { cellWidth: includeDensity ? 17.5 : 18, halign: 'right', fontStyle: 'bold' },
+        ];
+    const summaryColumnStyles: Record<number, Record<string, unknown>> = {};
+    summaryColDefs.forEach((col, i) => {
+      summaryColumnStyles[i] = col;
     });
 
-    // @ts-expect-error autoTable extends doc with lastAutoTable
-    curY = doc.lastAutoTable ? doc.lastAutoTable.finalY + 5 : curY + 40;
+    zoneSectionsData.forEach((row, zIdx) => {
+      if (curY + 26 > pageHeight - 15) {
+        doc.addPage();
+        curY = 18;
+      }
+
+      const zAccent = getZonePdfAccent(zIdx);
+      const subHeaderH = 6.8;
+      doc.setFillColor(248, 250, 252);
+      doc.setDrawColor(zAccent.border[0], zAccent.border[1], zAccent.border[2]);
+      doc.setLineWidth(0.25);
+      doc.roundedRect(margin, curY, contentWidth, subHeaderH, 1.2, 1.2, 'FD');
+      doc.setFillColor(zAccent.primary[0], zAccent.primary[1], zAccent.primary[2]);
+      doc.rect(margin, curY, 2.2, subHeaderH, 'F');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.setTextColor(15, 23, 42);
+      const zTitleText = `ZONA ${zIdx + 1}: ${row.zone.name}${row.zone.code ? ` (${row.zone.code})` : ''}`;
+      doc.text(truncateChartText(zTitleText, 78), margin + 4.2, curY + 4.5);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.5);
+      doc.setTextColor(71, 85, 105);
+      const zMetaRight = `${row.surveys.length} ${row.surveys.length === 1 ? 'vuelo' : 'vuelos'} · ${row.stockpiles.length} ${row.stockpiles.length === 1 ? 'acopio' : 'acopios'}`;
+      doc.text(zMetaRight, margin + contentWidth - 3, curY + 4.5, { align: 'right' });
+
+      curY += subHeaderH + 1.8;
+
+      const useZoneStockpiles = row.stockpiles.length > 0;
+      const zoneTableBody: string[][] =
+        row.surveys.length > 0
+          ? row.surveys.map((s) => {
+              const sStockpiles = row.stockpiles.filter((st) => st.surveyId === s.id);
+              const sFill = useZoneStockpiles
+                ? sStockpiles.reduce((acc, st) => acc + (st.fillVolumeM3 || 0), 0)
+                : s.fillVolumeM3 || 0;
+              const sCut = useZoneStockpiles
+                ? sStockpiles.reduce((acc, st) => acc + (st.cutVolumeM3 || 0), 0)
+                : s.cutVolumeM3 || 0;
+              const sNet = useZoneStockpiles
+                ? sStockpiles.reduce((acc, st) => acc + (st.netVolumeM3 || 0), 0)
+                : s.netVolumeM3 || 0;
+              const sDefaultDens = sStockpiles[0]?.densityTonM3 || row.dens || 1.68;
+              const sTons = useZoneStockpiles
+                ? Math.round(sStockpiles.reduce((acc, st) => acc + (st.tonnageEst || 0), 0) * 10) / 10
+                : Math.round((s.tonnageEst || Math.abs(sNet) * sDefaultDens) * 10) / 10;
+              const sDens =
+                Math.abs(sNet) > 0 && sTons > 0
+                  ? Math.round((sTons / Math.abs(sNet)) * 100) / 100
+                  : sDefaultDens;
+              const sMatSummary =
+                Array.from(new Set(sStockpiles.map((st) => st.material).filter(Boolean)))
+                  .slice(0, 2)
+                  .join(', ') || 'Áridos';
+              const sHasCost = includeCosts && sStockpiles.some(hasStockpileMaterialCost);
+              const sTotalCost = sHasCost
+                ? Math.round(
+                    sStockpiles.reduce((acc, st) => acc + (getStockpileTotalCostEur(st) ?? 0), 0) * 100
+                  ) / 100
+                : null;
+
+              const cells = [
+                row.zone.code,
+                row.zone.name,
+                sMatSummary,
+                ...(includeDensity ? [`${formatEsNumber(sDens, 2)}`] : []),
+                getFlightDisplayName(s),
+                formatDateEu(s.surveyDate) || '—',
+                `+${formatEsNumber(sFill)}`,
+                `-${formatEsNumber(sCut)}`,
+                `${formatEsNumber(sNet)}`,
+                `${formatEsNumber(sTons, 1)}`,
+              ];
+              if (hasAnyMaterialCost) {
+                cells.push(sTotalCost !== null ? `${formatEsNumber(sTotalCost, 2)}` : '—');
+              }
+              return cells;
+            })
+          : [
+              (() => {
+                const zoneMaterialSummary =
+                  Array.from(new Set(row.stockpiles.map((st) => st.material).filter(Boolean)))
+                    .slice(0, 2)
+                    .join(', ') || 'Áridos';
+                const cells = [
+                  row.zone.code,
+                  row.zone.name,
+                  zoneMaterialSummary,
+                  ...(includeDensity ? [`${formatEsNumber(row.dens, 2)}`] : []),
+                  currentSurvey ? getFlightDisplayName(currentSurvey) : 'Sin vuelo',
+                  summaryDateFoot,
+                  `+${formatEsNumber(row.fill)}`,
+                  `-${formatEsNumber(row.cut)}`,
+                  `${formatEsNumber(row.net)}`,
+                  `${formatEsNumber(row.tons, 1)}`,
+                ];
+                if (hasAnyMaterialCost) {
+                  cells.push(row.totalCostEur !== null ? `${formatEsNumber(row.totalCostEur, 2)}` : '—');
+                }
+                return cells;
+              })(),
+            ];
+
+      const zoneTableFoot = [
+        '',
+        `Total ${row.zone.name}`,
+        '',
+        ...(includeDensity ? [`${formatEsNumber(row.dens, 2)}`] : []),
+        `${row.surveys.length} vuelos`,
+        '',
+        `+${formatEsNumber(row.fill)}`,
+        `-${formatEsNumber(row.cut)}`,
+        `${formatEsNumber(row.net)}`,
+        `${formatEsNumber(row.tons, 1)}`,
+      ];
+      if (hasAnyMaterialCost) {
+        zoneTableFoot.push(row.totalCostEur !== null ? `${formatEsNumber(row.totalCostEur, 2)}` : '—');
+      }
+
+      autoTable(doc, {
+        startY: curY,
+        head: [summaryHead],
+        body: zoneTableBody,
+        ...(zoneTableBody.length > 1 ? { foot: [zoneTableFoot] } : {}),
+        theme: 'grid',
+        headStyles: {
+          fillColor: [11, 15, 23],
+          textColor: [255, 255, 255],
+          fontStyle: 'bold',
+          fontSize: hasAnyMaterialCost ? 7.8 : 8.3,
+          halign: 'center',
+          valign: 'middle',
+          cellPadding: hasAnyMaterialCost
+            ? { top: 1.9, bottom: 1.9, left: 0.7, right: 0.7 }
+            : { top: 2.0, bottom: 2.0, left: 0.9, right: 0.9 },
+        },
+        footStyles: {
+          fillColor: [224, 242, 254],
+          textColor: [15, 23, 42],
+          fontStyle: 'bold',
+          fontSize: hasAnyMaterialCost ? 7.8 : 8.3,
+          halign: 'center',
+          cellPadding: hasAnyMaterialCost
+            ? { top: 1.9, bottom: 1.9, left: 0.7, right: 0.7 }
+            : { top: 2.0, bottom: 2.0, left: 0.9, right: 0.9 },
+        },
+        bodyStyles: {
+          fontSize: hasAnyMaterialCost ? 7.8 : 8.3,
+          textColor: [51, 65, 85],
+          cellPadding: hasAnyMaterialCost
+            ? { top: 1.8, bottom: 1.8, left: 0.7, right: 0.7 }
+            : { top: 1.9, bottom: 1.9, left: 0.9, right: 0.9 },
+        },
+        columnStyles: summaryColumnStyles,
+        margin: { left: margin, right: margin },
+      });
+
+      // @ts-expect-error autoTable extends doc with lastAutoTable
+      curY = doc.lastAutoTable ? doc.lastAutoTable.finalY + 5 : curY + 28;
+    });
 
     // Multi-zone, multi-flight consolidated comparison table & grouped chart
     if (filteredSurveys.length >= 2) {
@@ -2951,8 +3139,9 @@ export async function generateZonePdfReport({
 
   // ==========================================
   // 8. FINAL SUMMARY ANNEX: INDIVIDUAL STOCKPILE SUMMARY CARDS GROUPED BY FLIGHT (DATE DESC) & ZONE
+  //    (Omitted in 'simple' report mode)
   // ==========================================
-  {
+  if (!isSimple) {
     const getSafeDateTs = (dateStr?: string | null): number => {
       const ts = parseDateTimestamp(dateStr);
       return Number.isFinite(ts) ? ts : -1;
@@ -3069,12 +3258,20 @@ export async function generateZonePdfReport({
         doc.setFontSize(9.6);
         doc.setTextColor(255, 255, 255);
         const rawTitle = isPhotographic
-          ? isContinuation
-            ? 'ANEJO FOTOGRÁFICO — RESUMEN POR VUELO, ZONA Y ACOPIO (CONT.)'
-            : 'ANEJO FOTOGRÁFICO — RESUMEN POR VUELO, ZONA Y ACOPIO'
-          : isContinuation
-            ? 'RESUMEN INDIVIDUAL POR VUELO, ZONA Y ACOPIO (CONT.)'
-            : 'RESUMEN INDIVIDUAL POR VUELO, ZONA Y ACOPIO';
+          ? isSingleZoneQuarry
+            ? isContinuation
+              ? 'ANEJO FOTOGRÁFICO — RESUMEN POR VUELO Y ACOPIO (CONT.)'
+              : 'ANEJO FOTOGRÁFICO — RESUMEN POR VUELO Y ACOPIO'
+            : isContinuation
+              ? 'ANEJO FOTOGRÁFICO — RESUMEN POR VUELO, ZONA Y ACOPIO (CONT.)'
+              : 'ANEJO FOTOGRÁFICO — RESUMEN POR VUELO, ZONA Y ACOPIO'
+          : isSingleZoneQuarry
+            ? isContinuation
+              ? 'RESUMEN INDIVIDUAL POR VUELO Y ACOPIO (CONT.)'
+              : 'RESUMEN INDIVIDUAL POR VUELO Y ACOPIO'
+            : isContinuation
+              ? 'RESUMEN INDIVIDUAL POR VUELO, ZONA Y ACOPIO (CONT.)'
+              : 'RESUMEN INDIVIDUAL POR VUELO, ZONA Y ACOPIO';
         const maxTitleW = Math.max(40, contentWidth - leftPad - rightPad - dateW - 5);
         const titleLines = doc.splitTextToSize(rawTitle, maxTitleW) as string[];
         doc.text(titleLines[0] || rawTitle, margin + leftPad, yPos + 7.2);
@@ -3098,9 +3295,11 @@ export async function generateZonePdfReport({
         doc.rect(margin, yPos, 2.2, bannerH, 'F');
 
         const dateLabel = surveyDate ? formatDateEu(surveyDate) : 'Sin fecha';
-        const countsText = `${zoneCount} ${zoneCount === 1 ? 'zona' : 'zonas'} · ${stockpileCount} ${
-          stockpileCount === 1 ? 'acopio' : 'acopios'
-        }`;
+        const countsText = isSingleZoneQuarry
+          ? `${stockpileCount} ${stockpileCount === 1 ? 'acopio' : 'acopios'}`
+          : `${zoneCount} ${zoneCount === 1 ? 'zona' : 'zonas'} · ${stockpileCount} ${
+              stockpileCount === 1 ? 'acopio' : 'acopios'
+            }`;
 
         if (hasPhoto && flightThumb) {
           const thumbW = 28;
@@ -3237,7 +3436,7 @@ export async function generateZonePdfReport({
       annexY = drawAnnexHeader(annexY, false);
 
       const getAnnexCardHeight = (st: Stockpile): number =>
-        hasStockpileMaterialCost(st)
+        includeCosts && hasStockpileMaterialCost(st)
           ? isPhotographic
             ? 73.5
             : 62
@@ -3276,7 +3475,11 @@ export async function generateZonePdfReport({
               ''
             : '';
         const firstZoneThumb = firstZonePhotoUrl ? thumbMap.get(firstZonePhotoUrl) || null : null;
-        const firstZoneBannerStep = showZoneBannerPhotos && firstZoneThumb ? 20.3 : 10.0;
+        const firstZoneBannerStep = isSingleZoneQuarry
+          ? 0
+          : showZoneBannerPhotos && firstZoneThumb
+            ? 20.3
+            : 10.0;
 
         // Ensure flight banner + first zone banner + first card fit together without orphan headers
         if (annexY + flightBannerStep + firstZoneBannerStep + firstCardH > pageHeight - 13) {
@@ -3300,7 +3503,11 @@ export async function generateZonePdfReport({
               ''
             : '';
           const zoneThumb = zonePhotoUrl ? thumbMap.get(zonePhotoUrl) || null : null;
-          const zoneBannerStep = showZoneBannerPhotos && zoneThumb ? 20.3 : 10.0;
+          const zoneBannerStep = isSingleZoneQuarry
+            ? 0
+            : showZoneBannerPhotos && zoneThumb
+              ? 20.3
+              : 10.0;
           const zFirstCard = zGroup.entries[0]?.stockpile;
           const zFirstCardH = zFirstCard ? getAnnexCardHeight(zFirstCard) : isPhotographic ? 62.5 : 51;
 
@@ -3311,34 +3518,38 @@ export async function generateZonePdfReport({
           }
 
           const matchedZoneIdx = targetZones.findIndex((tz) => tz.id === zGroup.zone.id);
-          annexY = drawZoneBanner(
-            annexY,
-            zGroup.zone,
-            matchedZoneIdx >= 0 ? matchedZoneIdx : 0,
-            fGroup.flightName,
-            fGroup.surveyDate,
-            zGroup.entries.length,
-            zoneThumb
-          );
+          if (!isSingleZoneQuarry) {
+            annexY = drawZoneBanner(
+              annexY,
+              zGroup.zone,
+              matchedZoneIdx >= 0 ? matchedZoneIdx : 0,
+              fGroup.flightName,
+              fGroup.surveyDate,
+              zGroup.entries.length,
+              zoneThumb
+            );
+          }
 
           zGroup.entries.forEach((entry) => {
             const { stockpile: st, zone: z, defaultDens, survey, thumb } = entry;
-            const hasCardCost = hasStockpileMaterialCost(st);
-            const stTotalCostEur = getStockpileTotalCostEur(st);
+            const hasCardCost = includeCosts && hasStockpileMaterialCost(st);
+            const stTotalCostEur = hasCardCost ? getStockpileTotalCostEur(st) : null;
             const cardH = getAnnexCardHeight(st);
 
             if (annexY + cardH > pageHeight - 13) {
               doc.addPage();
               annexY = drawAnnexHeader(18, true);
-              annexY = drawZoneBanner(
-                annexY,
-                z,
-                matchedZoneIdx >= 0 ? matchedZoneIdx : 0,
-                fGroup.flightName,
-                fGroup.surveyDate,
-                zGroup.entries.length,
-                zoneThumb
-              );
+              if (!isSingleZoneQuarry) {
+                annexY = drawZoneBanner(
+                  annexY,
+                  z,
+                  matchedZoneIdx >= 0 ? matchedZoneIdx : 0,
+                  fGroup.flightName,
+                  fGroup.surveyDate,
+                  zGroup.entries.length,
+                  zoneThumb
+                );
+              }
             }
 
             const areaVal =
@@ -3377,7 +3588,12 @@ export async function generateZonePdfReport({
             doc.setFontSize(8.0);
             doc.setTextColor(71, 85, 105);
             doc.text(
-              truncateChartText(`Zona: ${z.name}  |  Vuelo: ${flightLabel}`, 54),
+              truncateChartText(
+                isSingleZoneQuarry
+                  ? `Vuelo: ${flightLabel}`
+                  : `Zona: ${z.name}  |  Vuelo: ${flightLabel}`,
+                54
+              ),
               margin + contentWidth - 3.5,
               annexY + 6.8,
               { align: 'right' }
@@ -3456,8 +3672,10 @@ export async function generateZonePdfReport({
               drawMetricCell(
                 infoX,
                 bodyY,
-                'MATERIAL Y DENSIDAD',
-                `${st.material || 'Áridos'} · ${formatEsNumber(stDens, 2)} t/m³`
+                includeDensity ? 'MATERIAL Y DENSIDAD' : 'MATERIAL',
+                includeDensity
+                  ? `${st.material || 'Áridos'} · ${formatEsNumber(stDens, 2)} t/m³`
+                  : `${st.material || 'Áridos'}`
               );
               drawMetricCell(
                 infoX + colW + cellGap,
@@ -3563,12 +3781,14 @@ export async function generateZonePdfReport({
                 doc.text(truncateChartText(value, 42), cx + 2.2, cy + 7.8);
               };
 
-              // Row 1: Material & Density | Area | Net Volume
+              // Row 1: Material (& Density) | Area | Net Volume
               drawStdMetricCell(
                 infoX,
                 bodyY,
-                'MATERIAL Y DENSIDAD',
-                `${st.material || 'Áridos'} · ${formatEsNumber(stDens, 2)} t/m³`
+                includeDensity ? 'MATERIAL Y DENSIDAD' : 'MATERIAL',
+                includeDensity
+                  ? `${st.material || 'Áridos'} · ${formatEsNumber(stDens, 2)} t/m³`
+                  : `${st.material || 'Áridos'}`
               );
               drawStdMetricCell(
                 infoX + colW + cellGap,
@@ -3698,7 +3918,7 @@ export async function generateZonePdfReport({
       'Cálculo volumétrico efectuado conforme a la norma UNE-EN de Topografía y Minería.',
       'Vuelos ejecutados mediante levantamiento fotogramétrico con dron.',
       `Código Seguro de Verificación (CSV): ING-CLOUDSQL-${
-        isMultiZone ? `EXP-${quarry?.id || 0}` : primaryZone.id
+        isMultiZone || isSingleZoneQuarry ? `EXP-${quarry?.id || 0}` : primaryZone.id
       }-${Date.now().toString(36).toUpperCase()}`,
     ];
 
@@ -3805,7 +4025,9 @@ export async function generateZonePdfReport({
   ).replace(/[^a-zA-Z0-9_-]/g, '_');
   const safeScopeName = (isMultiZone
     ? `${quarry?.name || 'Explotacion'}_${targetZones.length}Zonas`
-    : primaryZone.name
+    : isSingleZoneQuarry
+      ? quarry?.name || 'Explotacion'
+      : primaryZone.name
   ).replace(/[^a-zA-Z0-9_-]/g, '_');
   const dateTag =
     includedDates.length > 1
@@ -3814,7 +4036,11 @@ export async function generateZonePdfReport({
       ? formatDateEu(includedDates[0]).replace(/\//g, '-')
       : 'SinFecha';
   const fileName = `${
-    isPhotographic ? 'Informe_Fotografico_Cubicacion' : 'Informe_Cubicacion'
+    isPhotographic
+      ? 'Informe_Fotografico_Cubicacion'
+      : isSimple
+        ? 'Informe_Simple_Cubicacion'
+        : 'Informe_Cubicacion'
   }_${safeFlightTag}_${safeScopeName}_${dateTag}.pdf`;
   doc.save(fileName);
   const blob = doc.output('blob');
@@ -3830,6 +4056,7 @@ export interface GenerateFlightsListPdfOptions {
   surveys: Survey[];
   stockpiles: Stockpile[];
   isAllQuarries?: boolean;
+  singleZoneMode?: boolean;
 }
 
 export async function generateFlightsListPdfReport(
@@ -3843,7 +4070,11 @@ export async function generateFlightsListPdfReport(
     surveys,
     stockpiles,
     isAllQuarries = false,
+    singleZoneMode,
   } = options;
+
+  const isSingleZoneList =
+    Boolean(singleZoneMode) || (!isAllQuarries && isQuarrySingleZone(quarry, zones));
 
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -3949,11 +4180,17 @@ export async function generateFlightsListPdfReport(
       date: f.surveyDate,
       name: f.notes?.trim() || f.flightCode,
     })),
-    zones: sortedHeaderZones.map((z) => ({
-      name: z.name,
-      quarryName:
-        isAllQuarries && quarries.length > 1 ? quarryById.get(z.quarryId)?.name : undefined,
-    })),
+    zones: isSingleZoneList
+      ? quarry
+        ? [{ name: quarry.name }]
+        : []
+      : sortedHeaderZones.map((z) => ({
+          name: z.name,
+          quarryName:
+            isAllQuarries && quarries.length > 1 ? quarryById.get(z.quarryId)?.name : undefined,
+        })),
+    scopeBadgeLabel: isSingleZoneList ? 'EXPLOTACIÓN' : undefined,
+    hideZones: isSingleZoneList && !quarry,
   });
 
   // ==========================================
@@ -4011,42 +4248,78 @@ export async function generateFlightsListPdfReport(
         ? `${flight.flightCode.trim()} — ${flight.notes.trim()}`
         : flight.notes?.trim() || flight.flightCode;
 
-    return [
-      formatDateEu(flight.surveyDate),
-      flightName,
-      formatZonesCell(flight),
-      `${flightStockpiles.length}`,
-      `+${formatEsNumber(flightFill)}\n-${formatEsNumber(flightCut)}`,
-      `${formatEsNumber(flightTons, 1)}`,
-    ];
+    return isSingleZoneList
+      ? [
+          formatDateEu(flight.surveyDate),
+          flightName,
+          `${flightStockpiles.length}`,
+          `+${formatEsNumber(flightFill)}\n-${formatEsNumber(flightCut)}`,
+          `${formatEsNumber(flightTons, 1)}`,
+        ]
+      : [
+          formatDateEu(flight.surveyDate),
+          flightName,
+          formatZonesCell(flight),
+          `${flightStockpiles.length}`,
+          `+${formatEsNumber(flightFill)}\n-${formatEsNumber(flightCut)}`,
+          `${formatEsNumber(flightTons, 1)}`,
+        ];
   });
 
-  const headRow = [
-    'Fecha Vuelo',
-    'Nombre del Vuelo',
-    'Zonas de Vuelo',
-    'Nº Acopios',
-    'Relleno (+) /\nDesmonte (-) (m³)',
-    'Toneladas\nTotales (t)',
-  ];
+  const headRow = isSingleZoneList
+    ? [
+        'Fecha Vuelo',
+        'Nombre del Vuelo',
+        'Nº Acopios',
+        'Relleno (+) /\nDesmonte (-) (m³)',
+        'Toneladas\nTotales (t)',
+      ]
+    : [
+        'Fecha Vuelo',
+        'Nombre del Vuelo',
+        'Zonas de Vuelo',
+        'Nº Acopios',
+        'Relleno (+) /\nDesmonte (-) (m³)',
+        'Toneladas\nTotales (t)',
+      ];
 
-  const footRow = [
-    'TOTAL',
-    `${sortedSurveys.length} ${sortedSurveys.length === 1 ? 'vuelo' : 'vuelos'}`,
-    `${distinctZoneIds.size} ${distinctZoneIds.size === 1 ? 'zona' : 'zonas'}`,
-    `${totalStockpilesCount}`,
-    `+${formatEsNumber(totalFill)}\n-${formatEsNumber(totalCut)}`,
-    `${formatEsNumber(totalTonnage, 1)}`,
-  ];
+  const footRow = isSingleZoneList
+    ? [
+        'TOTAL',
+        `${sortedSurveys.length} ${sortedSurveys.length === 1 ? 'vuelo' : 'vuelos'}`,
+        `${totalStockpilesCount}`,
+        `+${formatEsNumber(totalFill)}\n-${formatEsNumber(totalCut)}`,
+        `${formatEsNumber(totalTonnage, 1)}`,
+      ]
+    : [
+        'TOTAL',
+        `${sortedSurveys.length} ${sortedSurveys.length === 1 ? 'vuelo' : 'vuelos'}`,
+        `${distinctZoneIds.size} ${distinctZoneIds.size === 1 ? 'zona' : 'zonas'}`,
+        `${totalStockpilesCount}`,
+        `+${formatEsNumber(totalFill)}\n-${formatEsNumber(totalCut)}`,
+        `${formatEsNumber(totalTonnage, 1)}`,
+      ];
 
-  const columnStyles: Record<number, Record<string, unknown>> = {
-    0: { cellWidth: 24, halign: 'center', fontStyle: 'bold' },
-    1: { cellWidth: 48, halign: 'left', fontStyle: 'bold' },
-    2: { cellWidth: 40, halign: 'left', fontStyle: 'bold' },
-    3: { cellWidth: 18, halign: 'center', fontStyle: 'bold' },
-    4: { cellWidth: 29, halign: 'right', fontStyle: 'bold' },
-    5: { cellWidth: 23, halign: 'right', fontStyle: 'bold' },
-  };
+  const zonesColIdx = isSingleZoneList ? -1 : 2;
+  const fillCutColIdx = isSingleZoneList ? 3 : 4;
+  const tonsColIdx = isSingleZoneList ? 4 : 5;
+
+  const columnStyles: Record<number, Record<string, unknown>> = isSingleZoneList
+    ? {
+        0: { cellWidth: 26, halign: 'center', fontStyle: 'bold' },
+        1: { cellWidth: 80, halign: 'left', fontStyle: 'bold' },
+        2: { cellWidth: 20, halign: 'center', fontStyle: 'bold' },
+        3: { cellWidth: 31, halign: 'right', fontStyle: 'bold' },
+        4: { cellWidth: 25, halign: 'right', fontStyle: 'bold' },
+      }
+    : {
+        0: { cellWidth: 24, halign: 'center', fontStyle: 'bold' },
+        1: { cellWidth: 48, halign: 'left', fontStyle: 'bold' },
+        2: { cellWidth: 40, halign: 'left', fontStyle: 'bold' },
+        3: { cellWidth: 18, halign: 'center', fontStyle: 'bold' },
+        4: { cellWidth: 29, halign: 'right', fontStyle: 'bold' },
+        5: { cellWidth: 23, halign: 'right', fontStyle: 'bold' },
+      };
 
   const fillCutCellLines = new WeakMap<object, string[]>();
 
@@ -4086,11 +4359,15 @@ export async function generateFlightsListPdfReport(
     columnStyles,
     didParseCell: (hookData) => {
       if (hookData.section === 'body') {
-        if (hookData.column.index === 0 || hookData.column.index === 4 || hookData.column.index === 5) {
+        if (
+          hookData.column.index === 0 ||
+          hookData.column.index === fillCutColIdx ||
+          hookData.column.index === tonsColIdx
+        ) {
           hookData.cell.styles.textColor = [15, 23, 42];
         } else if (hookData.column.index === 1) {
           hookData.cell.styles.textColor = [146, 64, 14]; // Amber-800 for Flight
-        } else if (hookData.column.index === 2) {
+        } else if (zonesColIdx >= 0 && hookData.column.index === zonesColIdx) {
           hookData.cell.styles.textColor = [3, 105, 161]; // Sky-700 for Zones
         }
       }
@@ -4098,7 +4375,7 @@ export async function generateFlightsListPdfReport(
     willDrawCell: (hookData) => {
       if (
         (hookData.section === 'body' || hookData.section === 'foot') &&
-        hookData.column.index === 4
+        hookData.column.index === fillCutColIdx
       ) {
         const lines =
           Array.isArray(hookData.cell.text) && hookData.cell.text.length > 0
@@ -4111,7 +4388,7 @@ export async function generateFlightsListPdfReport(
     didDrawCell: (hookData) => {
       if (
         (hookData.section === 'body' || hookData.section === 'foot') &&
-        hookData.column.index === 4
+        hookData.column.index === fillCutColIdx
       ) {
         const lines = fillCutCellLines.get(hookData.cell);
         if (!lines || lines.length === 0) return;

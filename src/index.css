@@ -150,7 +150,7 @@ article.flight-row-hover.flight-row-hover:hover {
 
 /* Prevent iOS Safari auto-zoom on focused form controls on mobile */
 @media (max-width: 639px) {
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]):not(.inline-metric-input),
   select,
   textarea {
     font-size: 16px;

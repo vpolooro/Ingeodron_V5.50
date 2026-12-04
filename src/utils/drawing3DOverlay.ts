@@ -5,6 +5,8 @@ import {
   MATERIALS_UPDATED_EVENT,
   formatMaterialDisplayName,
   getClientMaterialDensityCatalog,
+  getMaterialOptionLabel,
+  sortMaterialsAlphabetically,
 } from './materialDensities.ts';
 
 export type DrawToolMode = 'orbit' | 'line' | 'polygon' | 'zone' | 'pin' | 'annotation';
@@ -59,6 +61,7 @@ export interface DrawnPin3D {
 export interface StockpileMaterialPreset {
   id?: string;
   name: string;
+  label: string;
   category: string;
   densityTonM3: number;
   note: string;
@@ -68,9 +71,10 @@ export interface StockpileMaterialPreset {
 export function getStockpileMaterialPresets(
   clientId?: number | null
 ): StockpileMaterialPreset[] {
-  return getClientMaterialDensityCatalog(clientId).map((entry) => ({
+  return sortMaterialsAlphabetically(getClientMaterialDensityCatalog(clientId)).map((entry) => ({
     id: entry.id,
     name: formatMaterialDisplayName(entry),
+    label: getMaterialOptionLabel(entry),
     category: entry.category,
     densityTonM3: entry.defaultDensity,
     note: entry.note,

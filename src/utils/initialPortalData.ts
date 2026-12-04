@@ -1,5 +1,7 @@
 import { Client, Quarry, Zone, Survey, Stockpile } from '../types.ts';
 
+export const DEFAULT_DRONE_MODEL = 'DJI Matrice 4E RTK';
+
 // Initial default clients
 export const INITIAL_CLIENTS: Client[] = [
   {
@@ -147,17 +149,17 @@ export const INITIAL_ZONES: Zone[] = [
   },
 ];
 
-// Initial 23 historical flights
-export const INITIAL_SURVEYS: Survey[] = [
-  // Zone 1 flights
+// Initial 23 historical flights (totals are synchronized automatically with child stockpiles below)
+const RAW_INITIAL_SURVEYS: Survey[] = [
+  // Zone 1 flights (Cantera El Peñón - Árido Grueso 12/20mm)
   {
     id: 1,
     zoneId: 1,
     status: 'archived',
     surveyDate: '2026-06-15',
     flightCode: 'VUE-100-JUN',
-    droneModel: 'DJI Matrice 350 RTK / Zenmuse P1',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 120.0,
     fillVolumeM3: 31200.0,
     netVolumeM3: 31080.0,
@@ -171,8 +173,8 @@ export const INITIAL_SURVEYS: Survey[] = [
     status: 'archived',
     surveyDate: '2026-07-16',
     flightCode: 'VUE-101-JUL',
-    droneModel: 'DJI Matrice 350 RTK / Zenmuse P1',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 160.0,
     fillVolumeM3: 35800.0,
     netVolumeM3: 35640.0,
@@ -186,8 +188,8 @@ export const INITIAL_SURVEYS: Survey[] = [
     status: 'archived',
     surveyDate: '2026-08-18',
     flightCode: 'VUE-102-AGO',
-    droneModel: 'DJI Matrice 350 RTK / Zenmuse P1',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 95.0,
     fillVolumeM3: 39400.0,
     netVolumeM3: 39305.0,
@@ -201,8 +203,8 @@ export const INITIAL_SURVEYS: Survey[] = [
     status: 'archived',
     surveyDate: '2026-09-17',
     flightCode: 'VUE-103-SEP',
-    droneModel: 'DJI Matrice 350 RTK / Zenmuse P1',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 210.0,
     fillVolumeM3: 42100.0,
     netVolumeM3: 41890.0,
@@ -216,8 +218,8 @@ export const INITIAL_SURVEYS: Survey[] = [
     status: 'archived',
     surveyDate: '2026-10-15',
     flightCode: 'VUE-104-OCT',
-    droneModel: 'DJI Matrice 350 RTK / Zenmuse P1',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 450.0,
     fillVolumeM3: 45600.0,
     netVolumeM3: 45150.0,
@@ -231,8 +233,8 @@ export const INITIAL_SURVEYS: Survey[] = [
     status: 'active',
     surveyDate: '2026-11-15',
     flightCode: 'VUE-105-NOV',
-    droneModel: 'DJI Matrice 350 RTK / Zenmuse P1',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 320.0,
     fillVolumeM3: 48900.0,
     netVolumeM3: 48580.0,
@@ -241,15 +243,15 @@ export const INITIAL_SURVEYS: Survey[] = [
     notes: 'Misión Ordinaria Noviembre - Vuelo actual de referencia',
   },
 
-  // Zone 2 flights
+  // Zone 2 flights (Cantera El Peñón - Frente de Extracción Banco Norte 3)
   {
     id: 7,
     zoneId: 2,
     status: 'archived',
     surveyDate: '2026-06-15',
     flightCode: 'EXT-01-JUN',
-    droneModel: 'DJI Matrice 350 RTK / Zenmuse P1',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 15400.0,
     fillVolumeM3: 200.0,
     netVolumeM3: -15200.0,
@@ -263,8 +265,8 @@ export const INITIAL_SURVEYS: Survey[] = [
     status: 'archived',
     surveyDate: '2026-07-16',
     flightCode: 'EXT-02-JUL',
-    droneModel: 'DJI Matrice 350 RTK / Zenmuse P1',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 18900.0,
     fillVolumeM3: 150.0,
     netVolumeM3: -18750.0,
@@ -278,8 +280,8 @@ export const INITIAL_SURVEYS: Survey[] = [
     status: 'archived',
     surveyDate: '2026-08-18',
     flightCode: 'EXT-03-AGO',
-    droneModel: 'DJI Matrice 350 RTK / Zenmuse P1',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 22400.0,
     fillVolumeM3: 110.0,
     netVolumeM3: -22290.0,
@@ -293,8 +295,8 @@ export const INITIAL_SURVEYS: Survey[] = [
     status: 'archived',
     surveyDate: '2026-09-17',
     flightCode: 'EXT-04-SEP',
-    droneModel: 'DJI Matrice 350 RTK / Zenmuse P1',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 26100.0,
     fillVolumeM3: 180.0,
     netVolumeM3: -25920.0,
@@ -308,8 +310,8 @@ export const INITIAL_SURVEYS: Survey[] = [
     status: 'active',
     surveyDate: '2026-10-15',
     flightCode: 'EXT-05-OCT',
-    droneModel: 'DJI Matrice 350 RTK / Zenmuse P1',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 29800.0,
     fillVolumeM3: 220.0,
     netVolumeM3: -29580.0,
@@ -318,15 +320,15 @@ export const INITIAL_SURVEYS: Survey[] = [
     notes: 'Control Octubre - Desmonte consolidado',
   },
 
-  // Zone 3 flights
+  // Zone 3 flights (Cantera El Peñón - Acopio Zahorra Artificial y Finos 0-6)
   {
     id: 12,
     zoneId: 3,
     status: 'archived',
     surveyDate: '2026-06-15',
     flightCode: 'ZAH-01-JUN',
-    droneModel: 'DJI Matrice 350 RTK / Zenmuse P1',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 80.0,
     fillVolumeM3: 16500.0,
     netVolumeM3: 16420.0,
@@ -340,8 +342,8 @@ export const INITIAL_SURVEYS: Survey[] = [
     status: 'archived',
     surveyDate: '2026-07-16',
     flightCode: 'ZAH-02-JUL',
-    droneModel: 'DJI Matrice 350 RTK / Zenmuse P1',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 110.0,
     fillVolumeM3: 18900.0,
     netVolumeM3: 18790.0,
@@ -355,8 +357,8 @@ export const INITIAL_SURVEYS: Survey[] = [
     status: 'archived',
     surveyDate: '2026-08-18',
     flightCode: 'ZAH-03-AGO',
-    droneModel: 'DJI Matrice 350 RTK / Zenmuse P1',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 90.0,
     fillVolumeM3: 21300.0,
     netVolumeM3: 21210.0,
@@ -370,8 +372,8 @@ export const INITIAL_SURVEYS: Survey[] = [
     status: 'archived',
     surveyDate: '2026-09-17',
     flightCode: 'ZAH-04-SEP',
-    droneModel: 'DJI Matrice 350 RTK / Zenmuse P1',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 130.0,
     fillVolumeM3: 23400.0,
     netVolumeM3: 23270.0,
@@ -385,8 +387,8 @@ export const INITIAL_SURVEYS: Survey[] = [
     status: 'archived',
     surveyDate: '2026-10-15',
     flightCode: 'ZAH-05-OCT',
-    droneModel: 'DJI Matrice 350 RTK / Zenmuse P1',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 170.0,
     fillVolumeM3: 25800.0,
     netVolumeM3: 25630.0,
@@ -400,8 +402,8 @@ export const INITIAL_SURVEYS: Survey[] = [
     status: 'active',
     surveyDate: '2026-11-15',
     flightCode: 'ZAH-06-NOV',
-    droneModel: 'DJI Matrice 350 RTK / Zenmuse P1',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 150.0,
     fillVolumeM3: 27900.0,
     netVolumeM3: 27750.0,
@@ -417,8 +419,8 @@ export const INITIAL_SURVEYS: Survey[] = [
     status: 'pending',
     surveyDate: '2026-11-20',
     flightCode: 'VUE-106-NOV-PEND',
-    droneModel: 'DJI Matrice 350 RTK / Zenmuse P1',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 280.0,
     fillVolumeM3: 50400.0,
     netVolumeM3: 50120.0,
@@ -434,8 +436,8 @@ export const INITIAL_SURVEYS: Survey[] = [
     status: 'archived',
     surveyDate: '2026-10-12',
     flightCode: 'JAR-201-OCT',
-    droneModel: 'DJI Matrice 4E RTK',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 90.0,
     fillVolumeM3: 22400.0,
     netVolumeM3: 22310.0,
@@ -449,8 +451,8 @@ export const INITIAL_SURVEYS: Survey[] = [
     status: 'active',
     surveyDate: '2026-11-14',
     flightCode: 'JAR-202-NOV',
-    droneModel: 'DJI Matrice 4E RTK',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 75.0,
     fillVolumeM3: 26100.0,
     netVolumeM3: 26025.0,
@@ -466,8 +468,8 @@ export const INITIAL_SURVEYS: Survey[] = [
     status: 'active',
     surveyDate: '2026-11-14',
     flightCode: 'JAR-EXT-02',
-    droneModel: 'DJI Matrice 4E RTK',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 19400.0,
     fillVolumeM3: 180.0,
     netVolumeM3: -19220.0,
@@ -483,8 +485,8 @@ export const INITIAL_SURVEYS: Survey[] = [
     status: 'active',
     surveyDate: '2026-11-15',
     flightCode: 'CUMB-101-NOV',
-    droneModel: 'DJI Matrice 4E RTK',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 110.0,
     fillVolumeM3: 19800.0,
     netVolumeM3: 19690.0,
@@ -500,8 +502,8 @@ export const INITIAL_SURVEYS: Survey[] = [
     status: 'active',
     surveyDate: '2026-11-16',
     flightCode: 'LEV-301-NOV',
-    droneModel: 'DJI Matrice 4E RTK',
-    operator: 'Topógrafo Colegiado INGEODRON',
+    droneModel: DEFAULT_DRONE_MODEL,
+    operator: 'INGEDRON',
     cutVolumeM3: 140.0,
     fillVolumeM3: 33400.0,
     netVolumeM3: 33260.0,
@@ -518,185 +520,533 @@ export function estimateStockpileAreaM2(fillVolumeM3: number, cutVolumeM3: numbe
   return Math.max(25, Math.round(primaryVol / 6.2));
 }
 
-const INITIAL_ZONE_SEED_STOCKPILE_DEFAULTS: Record<
-  number,
-  {
-    stockpileType: Stockpile['stockpileType'];
-    material: string;
-    densityTonM3: number;
-    baseElevationM: number;
-  }
-> = {
-  1: { stockpileType: 'stockpile', material: 'Grava caliza 12/20', densityTonM3: 1.68, baseElevationM: 115.0 },
-  2: { stockpileType: 'bench_extraction', material: 'Caliza viva en banco', densityTonM3: 2.65, baseElevationM: 95.0 },
-  3: { stockpileType: 'stockpile', material: 'Zahorra ZA 0/32', densityTonM3: 1.72, baseElevationM: 112.0 },
-  4: { stockpileType: 'stockpile', material: 'Gravilla silícea 4/8', densityTonM3: 1.55, baseElevationM: 580.0 },
-  5: { stockpileType: 'bench_extraction', material: 'Grava natural de río', densityTonM3: 1.80, baseElevationM: 565.0 },
-  6: { stockpileType: 'stockpile', material: 'Subbase 0/40', densityTonM3: 1.75, baseElevationM: 140.0 },
-  7: { stockpileType: 'stockpile', material: 'Dolomía triturada 0/20', densityTonM3: 1.74, baseElevationM: 245.0 },
-};
-
-function buildInitialStockpiles(): Stockpile[] {
-  const list: Stockpile[] = [];
-  let nextId = 1;
-
-  for (const s of INITIAL_SURVEYS) {
-    const z = INITIAL_ZONES.find((item) => item.id === s.zoneId);
-    const seedDefaults = INITIAL_ZONE_SEED_STOCKPILE_DEFAULTS[s.zoneId];
-    const dens = seedDefaults?.densityTonM3 || 1.68;
-    const mat = seedDefaults?.material || 'Árido clasificado';
-    const baseZ = seedDefaults?.baseElevationM ?? 115.0;
-    const type = seedDefaults?.stockpileType || 'stockpile';
-
-    if (s.id === 6) {
-      list.push(
-        {
-          id: nextId++,
-          surveyId: s.id,
-          name: 'Pila Grava 12/20mm Sector Norte',
-          code: 'ACO-105-A',
-          stockpileType: type,
-          material: mat,
-          densityTonM3: dens,
-          baseElevationM: baseZ,
-          fillVolumeM3: 31200,
-          cutVolumeM3: 200,
-          netVolumeM3: 31000,
-          tonnageEst: 52080.0,
-          notes: 'Acopio principal listo para despacho',
-        },
-        {
-          id: nextId++,
-          surveyId: s.id,
-          name: 'Pila Grava 12/20mm Sector Sur',
-          code: 'ACO-105-B',
-          stockpileType: type,
-          material: 'Zahorra Caliza 0/20',
-          densityTonM3: dens,
-          baseElevationM: baseZ,
-          fillVolumeM3: 17700,
-          cutVolumeM3: 120,
-          netVolumeM3: 17580,
-          tonnageEst: 29534.4,
-          notes: 'Reserva secundaria de planta',
-        }
-      );
-    } else if (s.id === 5) {
-      list.push(
-        {
-          id: nextId++,
-          surveyId: s.id,
-          name: 'Pila Grava 12/20mm Sector Norte',
-          code: 'ACO-104-A',
-          stockpileType: type,
-          material: mat,
-          densityTonM3: dens,
-          baseElevationM: baseZ,
-          fillVolumeM3: 30000,
-          cutVolumeM3: 250,
-          netVolumeM3: 29750,
-          tonnageEst: 49980.0,
-        },
-        {
-          id: nextId++,
-          surveyId: s.id,
-          name: 'Pila Grava 12/20mm Sector Sur',
-          code: 'ACO-104-B',
-          stockpileType: type,
-          material: 'Zahorra Caliza 0/20',
-          densityTonM3: dens,
-          baseElevationM: baseZ,
-          fillVolumeM3: 15600,
-          cutVolumeM3: 200,
-          netVolumeM3: 15400,
-          tonnageEst: 25872.0,
-        }
-      );
-    } else if (s.id === 20) {
-      list.push(
-        {
-          id: nextId++,
-          surveyId: s.id,
-          name: 'Pila Gravilla Lavada 4/8mm - Este',
-          code: 'JAR-AC-202A',
-          stockpileType: type,
-          material: mat,
-          densityTonM3: dens,
-          baseElevationM: baseZ,
-          fillVolumeM3: 16100,
-          cutVolumeM3: 45,
-          netVolumeM3: 16055,
-          tonnageEst: 24885.3,
-        },
-        {
-          id: nextId++,
-          surveyId: s.id,
-          name: 'Pila Arena Silícea 0/4mm - Oeste',
-          code: 'JAR-AC-202B',
-          stockpileType: type,
-          material: 'Arena silícea 0/4',
-          densityTonM3: dens,
-          baseElevationM: baseZ,
-          fillVolumeM3: 10000,
-          cutVolumeM3: 30,
-          netVolumeM3: 9970,
-          tonnageEst: 15453.5,
-        }
-      );
-    } else if (s.id === 23) {
-      list.push(
-        {
-          id: nextId++,
-          surveyId: s.id,
-          name: 'Acopio Dolomía 0/20mm Principal',
-          code: 'LEV-AC-301A',
-          stockpileType: type,
-          material: mat,
-          densityTonM3: dens,
-          baseElevationM: baseZ,
-          fillVolumeM3: 21400,
-          cutVolumeM3: 90,
-          netVolumeM3: 21310,
-          tonnageEst: 37079.4,
-        },
-        {
-          id: nextId++,
-          surveyId: s.id,
-          name: 'Acopio Dolomía Gruesa 20/40mm',
-          code: 'LEV-AC-301B',
-          stockpileType: type,
-          material: 'Dolomía 20/40',
-          densityTonM3: dens,
-          baseElevationM: baseZ,
-          fillVolumeM3: 12000,
-          cutVolumeM3: 50,
-          netVolumeM3: 11950,
-          tonnageEst: 20793.0,
-        }
-      );
-    } else {
-      list.push({
-        id: nextId++,
-        surveyId: s.id,
-        name: z ? `Acopio ${z.name}` : `Acopio Vuelo ${s.flightCode}`,
-        code: `ACO-${s.id}-01`,
-        stockpileType: type,
-        material: mat,
-        densityTonM3: dens,
-        baseElevationM: baseZ,
-        fillVolumeM3: s.fillVolumeM3,
-        cutVolumeM3: s.cutVolumeM3,
-        netVolumeM3: s.netVolumeM3,
-        tonnageEst: s.tonnageEst,
-        notes: s.notes,
-      });
-    }
-  }
-
-  return list.map((st) => ({
-    ...st,
-    areaM2: st.areaM2 ?? estimateStockpileAreaM2(st.fillVolumeM3, st.cutVolumeM3),
-  }));
+interface ZoneStockpileTemplate {
+  suffix: string;
+  name: string;
+  stockpileType: Stockpile['stockpileType'];
+  material: string;
+  densityTonM3: number;
+  baseElevationM: number;
+  costPerTonEur: number;
+  weight: number;
+  /** Slight per-survey multiplier curve so piles evolve realistically (some grow, some shrink) */
+  trendPerStep: number;
+  notes: string;
 }
 
-export const INITIAL_STOCKPILES: Stockpile[] = buildInitialStockpiles();
+const ZONE_STOCKPILE_TEMPLATES: Record<number, ZoneStockpileTemplate[]> = {
+  // Zone 1: Cantera El Peñón — Pila Acopio Árido Grueso 12/20mm (5 acopios)
+  1: [
+    {
+      suffix: 'A',
+      name: 'Pila Grava 12/20mm Sector Norte',
+      stockpileType: 'stockpile',
+      material: 'Grava caliza 12/20',
+      densityTonM3: 1.68,
+      baseElevationM: 115.0,
+      costPerTonEur: 9.8,
+      weight: 0.34,
+      trendPerStep: 0.03,
+      notes: 'Acopio principal listo para despacho a planta de hormigón',
+    },
+    {
+      suffix: 'B',
+      name: 'Pila Grava 12/20mm Sector Sur',
+      stockpileType: 'stockpile',
+      material: 'Zahorra Caliza 0/20',
+      densityTonM3: 1.72,
+      baseElevationM: 114.5,
+      costPerTonEur: 7.4,
+      weight: 0.22,
+      trendPerStep: -0.02,
+      notes: 'Reserva secundaria de planta de machaqueo',
+    },
+    {
+      suffix: 'C',
+      name: 'Pila Gravilla 6/12mm Hormigón',
+      stockpileType: 'stockpile',
+      material: 'Gravilla caliza 6/12',
+      densityTonM3: 1.65,
+      baseElevationM: 115.2,
+      costPerTonEur: 11.2,
+      weight: 0.18,
+      trendPerStep: 0.02,
+      notes: 'Árido clasificado para prefabricados y aglomerado asfáltico',
+    },
+    {
+      suffix: 'D',
+      name: 'Pila Arena Triturada 0/4mm',
+      stockpileType: 'stockpile',
+      material: 'Arena caliza 0/4',
+      densityTonM3: 1.58,
+      baseElevationM: 114.8,
+      costPerTonEur: 10.5,
+      weight: 0.15,
+      trendPerStep: -0.03,
+      notes: 'Arena de machaqueo bajo cinta transportadora nº 3',
+    },
+    {
+      suffix: 'E',
+      name: 'Pila Balasto Ferroviario 32/50mm',
+      stockpileType: 'stockpile',
+      material: 'Balasto calizo 32/50',
+      densityTonM3: 1.62,
+      baseElevationM: 115.5,
+      costPerTonEur: 14.9,
+      weight: 0.11,
+      trendPerStep: 0.015,
+      notes: 'Stock homologado para suministro de infraestructura ferroviaria',
+    },
+  ],
+
+  // Zone 2: Cantera El Peñón — Frente de Extracción Banco Norte 3 (4 frentes/sectores)
+  2: [
+    {
+      suffix: 'A',
+      name: 'Banco Norte Nivel +110m (Frente A)',
+      stockpileType: 'bench_extraction',
+      material: 'Caliza viva en banco',
+      densityTonM3: 2.65,
+      baseElevationM: 110.0,
+      costPerTonEur: 6.2,
+      weight: 0.36,
+      trendPerStep: 0.02,
+      notes: 'Arranque principal mediante voladura controlada en nivel superior',
+    },
+    {
+      suffix: 'B',
+      name: 'Banco Norte Nivel +95m (Frente B)',
+      stockpileType: 'bench_extraction',
+      material: 'Caliza viva en banco',
+      densityTonM3: 2.65,
+      baseElevationM: 95.0,
+      costPerTonEur: 6.2,
+      weight: 0.29,
+      trendPerStep: 0.01,
+      notes: 'Profundización de banco escalonado con bermas de seguridad',
+    },
+    {
+      suffix: 'C',
+      name: 'Voladura Sector Este - Caliza Alta Ley',
+      stockpileType: 'bench_extraction',
+      material: 'Caliza fracturada alta ley',
+      densityTonM3: 2.55,
+      baseElevationM: 102.5,
+      costPerTonEur: 7.1,
+      weight: 0.21,
+      trendPerStep: -0.015,
+      notes: 'Material de alta pureza cálcica para trituración primaria',
+    },
+    {
+      suffix: 'D',
+      name: 'Desmonte Montera y Estéril Superior',
+      stockpileType: 'bench_extraction',
+      material: 'Montera y estéril calizo',
+      densityTonM3: 2.15,
+      baseElevationM: 118.0,
+      costPerTonEur: 3.4,
+      weight: 0.14,
+      trendPerStep: -0.025,
+      notes: 'Retirada de recubrimiento para avance de frentes de explotación',
+    },
+  ],
+
+  // Zone 3: Cantera El Peñón — Acopio Zahorra Artificial y Finos 0-6 (4 acopios)
+  3: [
+    {
+      suffix: 'A',
+      name: 'Pila Zahorra Artificial ZA 0/32',
+      stockpileType: 'stockpile',
+      material: 'Zahorra ZA 0/32',
+      densityTonM3: 1.72,
+      baseElevationM: 112.0,
+      costPerTonEur: 7.8,
+      weight: 0.38,
+      trendPerStep: 0.025,
+      notes: 'Zahorra homologada para firmes y explanadas de autovía',
+    },
+    {
+      suffix: 'B',
+      name: 'Pila Finos Calizos 0/6mm',
+      stockpileType: 'stockpile',
+      material: 'Finos calizos 0/6',
+      densityTonM3: 1.6,
+      baseElevationM: 111.5,
+      costPerTonEur: 6.5,
+      weight: 0.25,
+      trendPerStep: -0.02,
+      notes: 'Subproducto de cribado fino para rellenos técnicos y camas de tubería',
+    },
+    {
+      suffix: 'C',
+      name: 'Pila Todo-Uno Calizo 0/60mm',
+      stockpileType: 'stockpile',
+      material: 'Todo-uno calizo 0/60',
+      densityTonM3: 1.78,
+      baseElevationM: 112.3,
+      costPerTonEur: 5.9,
+      weight: 0.22,
+      trendPerStep: 0.01,
+      notes: 'Acopio regulador a salida de machacadora primaria',
+    },
+    {
+      suffix: 'D',
+      name: 'Pila Escollera Caliza 200/500mm',
+      stockpileType: 'stockpile',
+      material: 'Escollera caliza',
+      densityTonM3: 1.85,
+      baseElevationM: 113.0,
+      costPerTonEur: 16.5,
+      weight: 0.15,
+      trendPerStep: -0.01,
+      notes: 'Bloques seleccionados para defensa de taludes y obras hidráulicas',
+    },
+  ],
+
+  // Zone 4: Gravera Jarama Norte — Pila de Acopio Gravilla Lavada 4/8 (5 acopios)
+  4: [
+    {
+      suffix: 'A',
+      name: 'Pila Gravilla Lavada 4/8mm - Este',
+      stockpileType: 'stockpile',
+      material: 'Gravilla silícea 4/8',
+      densityTonM3: 1.55,
+      baseElevationM: 580.0,
+      costPerTonEur: 13.4,
+      weight: 0.28,
+      trendPerStep: 0.04,
+      notes: 'Árido lavado en doble criba para hormigones de alta resistencia',
+    },
+    {
+      suffix: 'B',
+      name: 'Pila Arena Silícea 0/4mm - Oeste',
+      stockpileType: 'stockpile',
+      material: 'Arena silícea 0/4',
+      densityTonM3: 1.52,
+      baseElevationM: 579.6,
+      costPerTonEur: 11.8,
+      weight: 0.24,
+      trendPerStep: -0.03,
+      notes: 'Arena lavada y escurrida en parque oeste',
+    },
+    {
+      suffix: 'C',
+      name: 'Pila Grava Rodada 12/20mm Hormigón',
+      stockpileType: 'stockpile',
+      material: 'Grava rodada silícea 12/20',
+      densityTonM3: 1.6,
+      baseElevationM: 580.2,
+      costPerTonEur: 12.6,
+      weight: 0.21,
+      trendPerStep: 0.02,
+      notes: 'Stock principal para suministro a central de hormigón',
+    },
+    {
+      suffix: 'D',
+      name: 'Pila Garbancillo 8/12mm Prefabricados',
+      stockpileType: 'stockpile',
+      material: 'Garbancillo silíceo 8/12',
+      densityTonM3: 1.58,
+      baseElevationM: 580.4,
+      costPerTonEur: 13.9,
+      weight: 0.16,
+      trendPerStep: -0.015,
+      notes: 'Fracción intermedia seleccionada para prefabricados estructurales',
+    },
+    {
+      suffix: 'E',
+      name: 'Pila Bolos y Canto Rodado 40/80mm',
+      stockpileType: 'stockpile',
+      material: 'Canto rodado 40/80',
+      densityTonM3: 1.64,
+      baseElevationM: 580.8,
+      costPerTonEur: 15.2,
+      weight: 0.11,
+      trendPerStep: 0.01,
+      notes: 'Rechazo de clasificación gruesa destinado a drenajes y jardinería',
+    },
+  ],
+
+  // Zone 5: Gravera Jarama Norte — Vaso de Extracción Gravera Fase II (4 sectores/acopios)
+  5: [
+    {
+      suffix: 'A',
+      name: 'Vaso Extracción Fase II - Sector Norte',
+      stockpileType: 'bench_extraction',
+      material: 'Grava natural de río',
+      densityTonM3: 1.8,
+      baseElevationM: 565.0,
+      costPerTonEur: 5.6,
+      weight: 0.42,
+      trendPerStep: 0,
+      notes: 'Excavación en terraza aluvial sobre nivel freático',
+    },
+    {
+      suffix: 'B',
+      name: 'Vaso Extracción Fase II - Sector Sur',
+      stockpileType: 'bench_extraction',
+      material: 'Grava natural de río',
+      densityTonM3: 1.8,
+      baseElevationM: 564.2,
+      costPerTonEur: 5.6,
+      weight: 0.31,
+      trendPerStep: 0,
+      notes: 'Frente de avance activo con retroexcavadora de brazo largo',
+    },
+    {
+      suffix: 'C',
+      name: 'Acopio Temporal Todo-Uno Aluvial',
+      stockpileType: 'stockpile',
+      material: 'Todo-uno aluvial 0/80',
+      densityTonM3: 1.76,
+      baseElevationM: 571.0,
+      costPerTonEur: 6.4,
+      weight: 0.16,
+      trendPerStep: 0,
+      notes: 'Cordón de acopio intermedio previo a alimentación de tolva',
+    },
+    {
+      suffix: 'D',
+      name: 'Acopio Tierra Vegetal Restauración',
+      stockpileType: 'fill_dump',
+      material: 'Tierra vegetal',
+      densityTonM3: 1.45,
+      baseElevationM: 573.5,
+      costPerTonEur: 2.8,
+      weight: 0.11,
+      trendPerStep: 0,
+      notes: 'Cordón perimetral reservado para plan de restauración ambiental',
+    },
+  ],
+
+  // Zone 6: Explotación Las Cumbres — Acopio Subbase Caliza Las Cumbres (4 acopios)
+  6: [
+    {
+      suffix: 'A',
+      name: 'Pila Subbase Caliza 0/40mm Norte',
+      stockpileType: 'stockpile',
+      material: 'Subbase 0/40',
+      densityTonM3: 1.75,
+      baseElevationM: 140.0,
+      costPerTonEur: 7.2,
+      weight: 0.36,
+      trendPerStep: 0,
+      notes: 'Acopio principal de subbase caliza compactable para obra civil',
+    },
+    {
+      suffix: 'B',
+      name: 'Pila Zahorra Natural 0/25mm',
+      stockpileType: 'stockpile',
+      material: 'Zahorra natural 0/25',
+      densityTonM3: 1.7,
+      baseElevationM: 139.5,
+      costPerTonEur: 6.8,
+      weight: 0.27,
+      trendPerStep: 0,
+      notes: 'Material de relleno estructural y caminos rurales',
+    },
+    {
+      suffix: 'C',
+      name: 'Pila Macadam 40/70mm Carreteras',
+      stockpileType: 'stockpile',
+      material: 'Macadam calizo 40/70',
+      densityTonM3: 1.66,
+      baseElevationM: 140.4,
+      costPerTonEur: 11.4,
+      weight: 0.21,
+      trendPerStep: 0,
+      notes: 'Árido grueso sin finos para capas drenantes y estabilización',
+    },
+    {
+      suffix: 'D',
+      name: 'Pila Arena Lavada 0/2mm Mortero',
+      stockpileType: 'stockpile',
+      material: 'Arena lavada 0/2',
+      densityTonM3: 1.56,
+      baseElevationM: 139.8,
+      costPerTonEur: 12.1,
+      weight: 0.16,
+      trendPerStep: 0,
+      notes: 'Arena fina clasificada para plantas de mortero seco',
+    },
+  ],
+
+  // Zone 7: Cantera Sierra del Levante — Pila Acopio Dolomía Clasificada 0/20 (5 acopios)
+  7: [
+    {
+      suffix: 'A',
+      name: 'Acopio Dolomía 0/20mm Principal',
+      stockpileType: 'stockpile',
+      material: 'Dolomía triturada 0/20',
+      densityTonM3: 1.74,
+      baseElevationM: 245.0,
+      costPerTonEur: 9.4,
+      weight: 0.31,
+      trendPerStep: 0,
+      notes: 'Pila principal de dolomía triturada de alta resistencia al desgaste',
+    },
+    {
+      suffix: 'B',
+      name: 'Acopio Dolomía Gruesa 20/40mm',
+      stockpileType: 'stockpile',
+      material: 'Dolomía 20/40',
+      densityTonM3: 1.72,
+      baseElevationM: 245.6,
+      costPerTonEur: 10.2,
+      weight: 0.23,
+      trendPerStep: 0,
+      notes: 'Árido grueso dolomítico para escollera ligera y drenajes',
+    },
+    {
+      suffix: 'C',
+      name: 'Acopio Gravilla Dolomítica 6/12mm',
+      stockpileType: 'stockpile',
+      material: 'Gravilla dolomítica 6/12',
+      densityTonM3: 1.69,
+      baseElevationM: 244.8,
+      costPerTonEur: 12.5,
+      weight: 0.19,
+      trendPerStep: 0,
+      notes: 'Fracción clasificada para capas de rodadura asfáltica',
+    },
+    {
+      suffix: 'D',
+      name: 'Acopio Arena Dolomítica 0/4mm',
+      stockpileType: 'stockpile',
+      material: 'Arena dolomítica 0/4',
+      densityTonM3: 1.61,
+      baseElevationM: 244.5,
+      costPerTonEur: 10.9,
+      weight: 0.15,
+      trendPerStep: 0,
+      notes: 'Arena de trituración fina para mezclas bituminosas',
+    },
+    {
+      suffix: 'E',
+      name: 'Acopio Zahorra Dolomítica ZA 0/32',
+      stockpileType: 'stockpile',
+      material: 'Zahorra dolomítica 0/32',
+      densityTonM3: 1.76,
+      baseElevationM: 245.2,
+      costPerTonEur: 7.9,
+      weight: 0.12,
+      trendPerStep: 0,
+      notes: 'Zahorra artificial dolomítica lista para carga en bañera',
+    },
+  ],
+};
+
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+function buildInitialData(): { surveys: Survey[]; stockpiles: Stockpile[] } {
+  const stockpiles: Stockpile[] = [];
+  // Keep ID 20 reserved for survey 18's primary stockpile (ACO-18-01) so existing photo attachment stays linked
+  const RESERVED_PHOTO_STOCKPILE_ID = 20;
+  let nextId = 1;
+  const allocateId = (): number => {
+    if (nextId === RESERVED_PHOTO_STOCKPILE_ID) {
+      nextId += 1;
+    }
+    return nextId++;
+  };
+
+  // Track chronological flight index per zone so stockpiles show realistic evolution across flights
+  const zoneFlightIndex = new Map<number, number>();
+
+  const surveys: Survey[] = RAW_INITIAL_SURVEYS.map((s) => {
+    const stepIdx = zoneFlightIndex.get(s.zoneId) ?? 0;
+    zoneFlightIndex.set(s.zoneId, stepIdx + 1);
+
+    const templates = ZONE_STOCKPILE_TEMPLATES[s.zoneId];
+    const surveyStockpiles: Stockpile[] = [];
+
+    if (templates && templates.length > 0) {
+      // Compute adjusted weights for this survey step so individual piles grow/shrink realistically
+      const adjustedWeights = templates.map((tpl, idx) => {
+        const wave = Math.sin((stepIdx + 1) * 1.15 + idx * 1.7) * 0.04;
+        return Math.max(0.06, tpl.weight * (1 + tpl.trendPerStep * stepIdx + wave));
+      });
+      const weightSum = adjustedWeights.reduce((acc, w) => acc + w, 0);
+
+      const basePrimaryTotal = Math.max(Math.abs(s.fillVolumeM3), Math.abs(s.cutVolumeM3));
+      const baseMinorTotal = Math.min(Math.abs(s.fillVolumeM3), Math.abs(s.cutVolumeM3));
+
+      templates.forEach((tpl, idx) => {
+        const share = adjustedWeights[idx] / weightSum;
+        const isExtraction = tpl.stockpileType === 'bench_extraction';
+
+        let fillVolumeM3: number;
+        let cutVolumeM3: number;
+
+        if (isExtraction) {
+          cutVolumeM3 = Math.max(120, Math.round((basePrimaryTotal * share) / 10) * 10);
+          fillVolumeM3 = Math.max(15, Math.round((baseMinorTotal * share) / 5) * 5);
+        } else if (s.zoneId === 5) {
+          // Mixed zone: temporary stockpile & topsoil berm next to the extraction basin
+          fillVolumeM3 = Math.max(450, Math.round((basePrimaryTotal * share * 0.45) / 10) * 10);
+          cutVolumeM3 = Math.max(10, Math.round((fillVolumeM3 * 0.015) / 5) * 5);
+        } else {
+          fillVolumeM3 = Math.max(250, Math.round((basePrimaryTotal * share) / 10) * 10);
+          cutVolumeM3 = Math.max(10, Math.round((baseMinorTotal * share) / 5) * 5);
+        }
+
+        const netVolumeM3 = round1(fillVolumeM3 - cutVolumeM3);
+        const tonnageEst = round1(Math.abs(netVolumeM3) * tpl.densityTonM3);
+
+        const isReservedPhotoTarget = s.id === 18 && idx === 0;
+        const id = isReservedPhotoTarget ? RESERVED_PHOTO_STOCKPILE_ID : allocateId();
+        const code = isReservedPhotoTarget
+          ? 'ACO-18-01'
+          : `ACO-${s.flightCode.replace(/[^A-Z0-9]/gi, '').slice(0, 6).toUpperCase()}-${tpl.suffix}`;
+
+        const stockpile: Stockpile = {
+          id,
+          surveyId: s.id,
+          zoneId: s.zoneId,
+          name: tpl.name,
+          code,
+          stockpileType: tpl.stockpileType,
+          material: tpl.material,
+          densityTonM3: tpl.densityTonM3,
+          baseElevationM: tpl.baseElevationM,
+          areaM2: estimateStockpileAreaM2(fillVolumeM3, cutVolumeM3),
+          cutVolumeM3,
+          fillVolumeM3,
+          netVolumeM3,
+          tonnageEst,
+          costPerTonEur: tpl.costPerTonEur,
+          notes: tpl.notes,
+        };
+
+        surveyStockpiles.push(stockpile);
+        stockpiles.push(stockpile);
+      });
+    }
+
+    if (surveyStockpiles.length === 0) {
+      return { ...s };
+    }
+
+    const totalFill = round1(surveyStockpiles.reduce((acc, st) => acc + st.fillVolumeM3, 0));
+    const totalCut = round1(surveyStockpiles.reduce((acc, st) => acc + st.cutVolumeM3, 0));
+    const totalNet = round1(totalFill - totalCut);
+    const totalTonnage = round1(surveyStockpiles.reduce((acc, st) => acc + st.tonnageEst, 0));
+
+    return {
+      ...s,
+      fillVolumeM3: totalFill,
+      cutVolumeM3: totalCut,
+      netVolumeM3: totalNet,
+      tonnageEst: totalTonnage,
+    };
+  });
+
+  return { surveys, stockpiles };
+}
+
+const INITIAL_DATA = buildInitialData();
+
+export const INITIAL_SURVEYS: Survey[] = INITIAL_DATA.surveys;
+export const INITIAL_STOCKPILES: Stockpile[] = INITIAL_DATA.stockpiles;

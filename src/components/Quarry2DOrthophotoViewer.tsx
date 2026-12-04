@@ -2464,7 +2464,7 @@ export const Quarry2DOrthophotoViewer: React.FC<Quarry2DOrthophotoViewerProps> =
                                     >
                                       {materialPresets.map((m, idx) => (
                                         <option key={m.id || `${m.name}-${idx}`} value={m.name}>
-                                          {m.name}
+                                          {m.label}
                                         </option>
                                       ))}
                                       <option value="__custom__">Personalizado…</option>

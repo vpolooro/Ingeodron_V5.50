@@ -6,6 +6,7 @@ interface ClientSelectProps {
   clients: Client[];
   value: number | 'all';
   onChange: (value: number | 'all') => void;
+  allowAll?: boolean;
   align?: 'left' | 'right';
   disabled?: boolean;
   emptyLabel?: string;
@@ -16,6 +17,7 @@ export const ClientSelect: React.FC<ClientSelectProps> = ({
   clients,
   value,
   onChange,
+  allowAll = false,
   align = 'left',
   disabled = false,
   emptyLabel = 'Sin clientes registrados',
@@ -49,16 +51,23 @@ export const ClientSelect: React.FC<ClientSelectProps> = ({
     }
   }, [disabled, open]);
 
-  const isAllSelected = value === 'all';
+  const isAllSelected = allowAll && value === 'all';
+  const effectiveSingleClientId =
+    !isAllSelected && typeof value === 'number' && clients.some((c) => c.id === value)
+      ? value
+      : !allowAll
+        ? clients[0]?.id ?? null
+        : null;
 
   const summaryLabel = useMemo(() => {
     if (clients.length === 0) return isAllSelected ? 'Todos los clientes (0)' : emptyLabel;
     if (isAllSelected) {
       return `Todos los clientes (${clients.length})`;
     }
-    const active = clients.find((c) => c.id === value);
-    return active?.name || `Todos los clientes (${clients.length})`;
-  }, [clients, emptyLabel, isAllSelected, value]);
+    const active =
+      clients.find((c) => c.id === effectiveSingleClientId) || (!allowAll ? clients[0] : undefined);
+    return active?.name || (allowAll ? `Todos los clientes (${clients.length})` : emptyLabel);
+  }, [allowAll, clients, effectiveSingleClientId, emptyLabel, isAllSelected]);
 
   const filteredClients = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -96,27 +105,28 @@ export const ClientSelect: React.FC<ClientSelectProps> = ({
             align === 'right' ? 'left-0 sm:left-auto sm:right-0' : 'left-0'
           }`}
         >
-          {/* Preset: All clients */}
-          <div className="space-y-1">
-            <button
-              type="button"
-              onClick={() => {
-                onChange('all');
-                setQuery('');
-                setOpen(false);
-              }}
-              className={`w-full text-left px-2.5 py-2.5 sm:py-1.5 rounded-lg flex items-center justify-between transition cursor-pointer ${
-                isAllSelected
-                  ? 'bg-amber-600/20 text-amber-300 font-semibold border border-amber-500/40'
-                  : 'text-gray-300 hover:bg-gray-800/80 hover:text-white'
-              }`}
-            >
-              <span className="truncate">Todos los clientes ({clients.length})</span>
-              {isAllSelected && <Check className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
-            </button>
-          </div>
+          {allowAll && (
+            <div className="space-y-1">
+              <button
+                type="button"
+                onClick={() => {
+                  onChange('all');
+                  setQuery('');
+                  setOpen(false);
+                }}
+                className={`w-full text-left px-2.5 py-2.5 sm:py-1.5 rounded-lg flex items-center justify-between transition cursor-pointer ${
+                  isAllSelected
+                    ? 'bg-amber-600/20 text-amber-300 font-semibold border border-amber-500/40'
+                    : 'text-gray-300 hover:bg-gray-800/80 hover:text-white'
+                }`}
+              >
+                <span className="truncate">Todos los clientes ({clients.length})</span>
+                {isAllSelected && <Check className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+              </button>
+            </div>
+          )}
 
-          <div className="border-t border-gray-800 pt-2 space-y-1.5">
+          <div className={`${allowAll ? 'border-t border-gray-800 pt-2' : ''} space-y-1.5`}>
             <div className="flex items-center justify-between px-1">
               <span className="text-[10px] uppercase tracking-wider text-gray-400 font-semibold flex items-center gap-1">
                 <Building className="w-3 h-3 text-amber-400" /> Seleccionar cliente
@@ -143,7 +153,7 @@ export const ClientSelect: React.FC<ClientSelectProps> = ({
                 </div>
               ) : (
                 filteredClients.map((client) => {
-                  const isSelected = !isAllSelected && value === client.id;
+                  const isSelected = !isAllSelected && effectiveSingleClientId === client.id;
                   return (
                     <button
                       key={`cs-${client.id}`}
@@ -155,12 +165,12 @@ export const ClientSelect: React.FC<ClientSelectProps> = ({
                       }}
                       className={`w-full rounded-lg text-left px-2 py-2.5 sm:py-1.5 flex items-center gap-2 transition cursor-pointer ${
                         isSelected
-                          ? 'bg-amber-600/15 text-white font-semibold'
-                          : 'text-gray-300 hover:bg-gray-800/70 hover:text-white'
+                          ? 'bg-amber-600/15 text-white font-semibold border border-amber-500/40'
+                          : 'text-gray-300 hover:bg-gray-800/70 hover:text-white border border-transparent'
                       }`}
                     >
                       <span
-                        className={`w-3.5 h-3.5 rounded flex items-center justify-center border shrink-0 ${
+                        className={`w-3.5 h-3.5 rounded-full flex items-center justify-center border shrink-0 ${
                           isSelected
                             ? 'bg-amber-500 border-amber-400 text-white'
                             : 'border-gray-600 bg-transparent'
@@ -188,21 +198,27 @@ export const ClientSelect: React.FC<ClientSelectProps> = ({
             </div>
           </div>
 
-          <div className="border-t border-gray-800 pt-1.5 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              disabled={isAllSelected}
-              title="Restablecer vista global de todos los clientes"
-              onClick={() => {
-                onChange('all');
-                setQuery('');
-                setOpen(false);
-              }}
-              className="px-3 py-1.5 sm:px-2 sm:py-1 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed text-gray-200 text-[11px] sm:text-[10px] font-semibold inline-flex items-center gap-1 transition cursor-pointer"
-            >
-              <RotateCcw className="w-3 h-3" />
-              Limpiar
-            </button>
+          <div
+            className={`border-t border-gray-800 pt-1.5 flex items-center gap-2 ${
+              allowAll ? 'justify-between' : 'justify-end'
+            }`}
+          >
+            {allowAll && (
+              <button
+                type="button"
+                disabled={isAllSelected}
+                title="Restablecer vista global de todos los clientes"
+                onClick={() => {
+                  onChange('all');
+                  setQuery('');
+                  setOpen(false);
+                }}
+                className="px-3 py-1.5 sm:px-2 sm:py-1 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed text-gray-200 text-[11px] sm:text-[10px] font-semibold inline-flex items-center gap-1 transition cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Limpiar
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setOpen(false)}

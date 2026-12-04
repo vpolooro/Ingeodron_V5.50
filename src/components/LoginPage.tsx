@@ -282,7 +282,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 <ShieldCheck className="w-4 h-4 text-blue-400 shrink-0" />
                 Acceso privado segmentado por explotación y cliente
               </span>
-              <span className="code-font text-[11px] text-gray-400">Ver: 6.50</span>
+              <span className="code-font text-[11px] text-gray-400">Ver: 7.00</span>
             </div>
           </div>
 
@@ -470,7 +470,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 <ShieldCheck className="w-3.5 h-3.5 text-blue-400 shrink-0" />
                 Acceso privado segmentado por explotación y cliente
               </span>
-              <span className="code-font text-[11px] text-gray-400">Ver: 6.50</span>
+              <span className="code-font text-[11px] text-gray-400">Ver: 7.00</span>
             </div>
           </div>
         </div>

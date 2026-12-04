@@ -15,7 +15,7 @@ import { formatDateEu } from '../utils/dateUtils.ts';
 import { localDataStore } from '../utils/localDataStore.ts';
 import { formatEsNumber } from '../utils/numberFormat.ts';
 import { stockpileMatchesExisting } from '../utils/stockpileComparison.ts';
-import { getSurveyZoneIds, surveyHasZone } from '../utils/surveyZones.ts';
+import { getSurveyZoneIds, isQuarrySingleZone, surveyHasZone } from '../utils/surveyZones.ts';
 
 interface CopyStockpilesModalProps {
   isOpen: boolean;
@@ -184,6 +184,23 @@ export const CopyStockpilesModal: React.FC<CopyStockpilesModalProps> = ({
       .filter((z) => qIds.has(z.quarryId))
       .sort((a, b) => (a.code || a.name).localeCompare(b.code || b.name, 'es', { numeric: true }));
   }, [zones, clientQuarries]);
+
+  const selectedZoneObj = selectedZoneId ? zoneById.get(selectedZoneId) : undefined;
+  const selectedQuarryObj = selectedZoneObj ? quarryById.get(selectedZoneObj.quarryId) : undefined;
+  const isSelectedQuarrySingleZone = useMemo(() => {
+    if (!selectedQuarryObj) return false;
+    return isQuarrySingleZone(
+      selectedQuarryObj,
+      zones.filter((z) => z.quarryId === selectedQuarryObj.id)
+    );
+  }, [selectedQuarryObj, zones]);
+
+  const allClientQuarriesSingleZone = useMemo(() => {
+    if (clientQuarries.length === 0) return false;
+    return clientQuarries.every((q) =>
+      isQuarrySingleZone(q, zones.filter((z) => z.quarryId === q.id))
+    );
+  }, [clientQuarries, zones]);
 
   const zoneSurveys = useMemo(() => {
     if (!selectedZoneId) return [];
@@ -357,7 +374,9 @@ export const CopyStockpilesModal: React.FC<CopyStockpilesModalProps> = ({
               <span>Copiar Acopios entre Vuelos</span>
             </h3>
             <p className="text-[11px] text-gray-400 mt-0.5">
-              Misma zona y cliente · Sin datos de desmonte ni terraplén (se reinician a 0 m³ para comparar campañas)
+              {isSelectedQuarrySingleZone
+                ? 'Misma explotación y cliente · Sin datos de desmonte ni terraplén (se reinician a 0 m³ para comparar campañas)'
+                : 'Misma zona y cliente · Sin datos de desmonte ni terraplén (se reinician a 0 m³ para comparar campañas)'}
             </p>
           </div>
           <button
@@ -371,7 +390,7 @@ export const CopyStockpilesModal: React.FC<CopyStockpilesModalProps> = ({
         </div>
 
         <form onSubmit={handleConfirmCopy} className="space-y-4 text-xs">
-          {/* Cliente y Zona */}
+          {/* Cliente y Explotación / Zona */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-gray-300 font-semibold mb-1 flex items-center gap-1.5">
@@ -392,25 +411,34 @@ export const CopyStockpilesModal: React.FC<CopyStockpilesModalProps> = ({
 
             <div>
               <label className="block text-gray-300 font-semibold mb-1 flex items-center gap-1.5">
-                <MapPin className="w-3.5 h-3.5 text-cyan-400" /> Zona (misma explotación/cliente):
+                <MapPin className="w-3.5 h-3.5 text-cyan-400" />{' '}
+                {allClientQuarriesSingleZone
+                  ? 'Explotación (mismo cliente):'
+                  : 'Zona (misma explotación/cliente):'}
               </label>
               <select
                 value={selectedZoneId}
                 onChange={(e) => handleZoneChange(Number(e.target.value))}
-                disabled={clientZones.length === 0}
-                className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white focus:outline-none focus:border-blue-500 disabled:opacity-50"
+                disabled={clientZones.length === 0 || (clientZones.length === 1 && isSelectedQuarrySingleZone)}
+                className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white focus:outline-none focus:border-blue-500 disabled:opacity-60"
               >
                 {clientZones.length === 0 ? (
-                  <option value={0}>Sin zonas disponibles</option>
+                  <option value={0}>
+                    {allClientQuarriesSingleZone ? 'Sin explotaciones disponibles' : 'Sin zonas disponibles'}
+                  </option>
                 ) : (
                   clientZones.map((z) => {
-                    const qName = quarryById.get(z.quarryId)?.name;
+                    const q = quarryById.get(z.quarryId);
+                    const qSingle = q
+                      ? isQuarrySingleZone(q, zones.filter((item) => item.quarryId === q.id))
+                      : false;
                     const count = surveys.filter((s) => surveyHasZone(s, z.id)).length;
                     return (
                       <option key={z.id} value={z.id}>
-                        {z.code} — {z.name}
-                        {clientQuarries.length > 1 && qName ? ` (${qName})` : ''} · {count}{' '}
-                        {count === 1 ? 'vuelo' : 'vuelos'}
+                        {qSingle && q
+                          ? `${q.code} — ${q.name}`
+                          : `${z.code} — ${z.name}${clientQuarries.length > 1 && q?.name ? ` (${q.name})` : ''}`}{' '}
+                        · {count} {count === 1 ? 'vuelo' : 'vuelos'}
                       </option>
                     );
                   })
@@ -425,12 +453,14 @@ export const CopyStockpilesModal: React.FC<CopyStockpilesModalProps> = ({
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
               <div className="space-y-0.5">
                 <div className="font-semibold">
-                  Se necesitan al menos 2 vuelos en esta misma zona y cliente
+                  {isSelectedQuarrySingleZone
+                    ? 'Se necesitan al menos 2 vuelos en esta misma explotación y cliente'
+                    : 'Se necesitan al menos 2 vuelos en esta misma zona y cliente'}
                 </div>
                 <p className="text-[11px] text-amber-200/90">
-                  La zona seleccionada solo tiene {zoneSurveys.length}{' '}
-                  {zoneSurveys.length === 1 ? 'vuelo registrado' : 'vuelos registrados'}. Crea o
-                  asigna un segundo vuelo a esta zona para poder copiar acopios entre campañas.
+                  {isSelectedQuarrySingleZone
+                    ? `La explotación seleccionada solo tiene ${zoneSurveys.length} ${zoneSurveys.length === 1 ? 'vuelo registrado' : 'vuelos registrados'}. Crea un segundo vuelo en esta explotación para poder copiar acopios entre campañas.`
+                    : `La zona seleccionada solo tiene ${zoneSurveys.length} ${zoneSurveys.length === 1 ? 'vuelo registrado' : 'vuelos registrados'}. Crea o asigna un segundo vuelo a esta zona para poder copiar acopios entre campañas.`}
                 </p>
               </div>
             </div>

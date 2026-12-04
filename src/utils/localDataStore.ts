@@ -349,6 +349,97 @@ class LocalDataStore {
     });
   }
 
+  private consolidateQuarryToSingleZone(quarry: Quarry): Zone {
+    const allZones = this.getZones();
+    const quarryZones = allZones.filter((z) => z.quarryId === quarry.id);
+
+    if (quarryZones.length === 0) {
+      const newId = allZones.length > 0 ? Math.max(...allZones.map((z) => z.id)) + 1 : 1;
+      const implicitZone: Zone = {
+        id: newId,
+        quarryId: quarry.id,
+        name: quarry.name,
+        code: quarry.code,
+        status: 'active',
+        createdAt: new Date().toISOString(),
+      };
+      allZones.push(implicitZone);
+      writeStorage(STORAGE_KEY_ZONES, allZones);
+      return implicitZone;
+    }
+
+    const primaryZone: Zone = {
+      ...quarryZones[0],
+      name: quarry.name,
+      code: quarry.code,
+      status: 'active',
+    };
+
+    if (quarryZones.length === 1) {
+      const updatedZones = allZones.map((z) => (z.id === primaryZone.id ? primaryZone : z));
+      writeStorage(STORAGE_KEY_ZONES, updatedZones);
+      return primaryZone;
+    }
+
+    // Consolidate multiple zones into primaryZone without losing any flights or stockpiles
+    const extraZoneIds = new Set(quarryZones.slice(1).map((z) => z.id));
+
+    const surveys = this.getSurveys();
+    let surveysChanged = false;
+    const nextSurveys = surveys.map((s) => {
+      const ids = getSurveyZoneIds(s);
+      const touchesExtra = ids.some((zid) => extraZoneIds.has(zid));
+      if (!touchesExtra) return s;
+      surveysChanged = true;
+      const remainingOtherIds = ids.filter((zid) => !extraZoneIds.has(zid) && zid !== primaryZone.id);
+      const nextZoneIds = [primaryZone.id, ...remainingOtherIds];
+      const nextZonePhotos = s.zonePhotos ? { ...s.zonePhotos } : undefined;
+      let nextPhotoUrl = s.photoUrl;
+      let nextPhotoFileName = s.photoFileName;
+      if (nextZonePhotos) {
+        extraZoneIds.forEach((ezId) => {
+          const zPhoto = nextZonePhotos[ezId];
+          if (zPhoto?.photoUrl && !nextPhotoUrl) {
+            nextPhotoUrl = zPhoto.photoUrl;
+            nextPhotoFileName = zPhoto.photoFileName;
+          }
+          delete nextZonePhotos[ezId];
+        });
+      }
+      return {
+        ...s,
+        zoneId: primaryZone.id,
+        zoneIds: nextZoneIds,
+        ...(nextPhotoUrl ? { photoUrl: nextPhotoUrl } : {}),
+        ...(nextPhotoFileName ? { photoFileName: nextPhotoFileName } : {}),
+        ...(nextZonePhotos && Object.keys(nextZonePhotos).length > 0 ? { zonePhotos: nextZonePhotos } : { zonePhotos: undefined }),
+      };
+    });
+    if (surveysChanged) {
+      writeStorage(STORAGE_KEY_SURVEYS, nextSurveys);
+    }
+
+    const stockpiles = this.getStockpiles();
+    let stockpilesChanged = false;
+    const nextStockpiles = stockpiles.map((st) => {
+      if (st.zoneId && extraZoneIds.has(st.zoneId)) {
+        stockpilesChanged = true;
+        return { ...st, zoneId: primaryZone.id };
+      }
+      return st;
+    });
+    if (stockpilesChanged) {
+      writeStorage(STORAGE_KEY_STOCKPILES, nextStockpiles);
+    }
+
+    const remainingZones = allZones
+      .filter((z) => !extraZoneIds.has(z.id))
+      .map((z) => (z.id === primaryZone.id ? primaryZone : z));
+    writeStorage(STORAGE_KEY_ZONES, remainingZones);
+
+    return primaryZone;
+  }
+
   createQuarry(data: Partial<Quarry>): Quarry {
     const clients = this.getClients();
     const ownerClientId = Number(data.clientId);
@@ -365,11 +456,17 @@ class LocalDataStore {
       code: data.code || `CAN-${newId}`,
       location: data.location || 'España',
       crs: data.crs !== undefined ? data.crs.trim() : 'ETRS89 UTM Huso 30N (EPSG:25830)',
+      zoneMode: data.zoneMode || 'multiple',
       status: data.status || 'active',
       createdAt: new Date().toISOString(),
     };
     quarries.push(quarry);
     writeStorage(STORAGE_KEY_QUARRIES, quarries);
+
+    if (quarry.zoneMode === 'single') {
+      this.consolidateQuarryToSingleZone(quarry);
+    }
+
     return quarry;
   }
 
@@ -393,9 +490,15 @@ class LocalDataStore {
       ...(data.crs !== undefined ? { crs: data.crs.trim() } : {}),
     };
 
-    quarries[idx] = { ...quarries[idx], ...normalizedPatch, clientId: nextClientId };
+    const updatedQuarry: Quarry = { ...quarries[idx], ...normalizedPatch, clientId: nextClientId };
+    quarries[idx] = updatedQuarry;
     writeStorage(STORAGE_KEY_QUARRIES, quarries);
-    return quarries[idx];
+
+    if (updatedQuarry.zoneMode === 'single') {
+      this.consolidateQuarryToSingleZone(updatedQuarry);
+    }
+
+    return updatedQuarry;
   }
 
   deleteQuarry(id: number): void {
@@ -426,11 +529,13 @@ class LocalDataStore {
   createZone(data: Partial<Zone>): Zone {
     const quarries = this.getQuarries();
     const ownerQuarryId = Number(data.quarryId);
-    if (!ownerQuarryId || !quarries.some((q) => q.id === ownerQuarryId)) {
+    const ownerQuarry = quarries.find((q) => q.id === ownerQuarryId);
+    if (!ownerQuarryId || !ownerQuarry) {
       throw new Error('Cada zona debe pertenecer obligatoriamente a una única explotación válida.');
     }
 
     const zones = this.getZones();
+    const existingForQuarry = zones.filter((z) => z.quarryId === ownerQuarryId).length;
     const newId = zones.length > 0 ? Math.max(...zones.map((z) => z.id)) + 1 : 1;
     const zone: Zone = {
       id: newId,
@@ -444,6 +549,11 @@ class LocalDataStore {
     };
     zones.push(zone);
     writeStorage(STORAGE_KEY_ZONES, zones);
+
+    if (ownerQuarry.zoneMode === 'single' && existingForQuarry >= 1) {
+      this.updateQuarry(ownerQuarryId, { zoneMode: 'multiple' });
+    }
+
     return zone;
   }
 
@@ -575,7 +685,13 @@ class LocalDataStore {
         surveyDate: legacy.surveyDate,
         flightCode: legacy.flightCode,
         droneModel: legacy.droneModel,
-        operator: legacy.operator,
+        operator: (() => {
+          const op = legacy.operator?.trim();
+          if (!op || op === 'Topógrafo Colegiado INGEODRON' || op === 'INGEODRON') {
+            return 'INGEDRON';
+          }
+          return op;
+        })(),
         cutVolumeM3: legacy.cutVolumeM3,
         fillVolumeM3: legacy.fillVolumeM3,
         netVolumeM3: legacy.netVolumeM3,
@@ -630,8 +746,8 @@ class LocalDataStore {
       flightCode:
         data.flightCode ||
         `VUE-${newId}-${new Date().toLocaleDateString('es-ES', { month: 'short' }).toUpperCase()}`,
-      droneModel: data.droneModel || 'DJI Matrice 350 RTK / Zenmuse P1',
-      operator: data.operator || 'Topógrafo Colegiado INGEODRON',
+      droneModel: data.droneModel || 'DJI Matrice 4E RTK',
+      operator: data.operator?.trim() || 'INGEDRON',
       cutVolumeM3: cutVol,
       fillVolumeM3: fillVol,
       netVolumeM3: netVol,
@@ -885,10 +1001,55 @@ class LocalDataStore {
     return surveys[idx];
   }
 
+  private resolveSurveyScope(
+    survey: Survey,
+    zones: Zone[],
+    quarries: Quarry[]
+  ): { quarryId: number | null; clientId: number | null } {
+    const zIds = getSurveyZoneIds(survey);
+    for (const zId of zIds) {
+      const z = zones.find((item) => item.id === zId);
+      if (z) {
+        const q = quarries.find((item) => item.id === z.quarryId);
+        return { quarryId: z.quarryId, clientId: q?.clientId ?? null };
+      }
+    }
+    return { quarryId: null, clientId: null };
+  }
+
+  private validateZoneInSameQuarryAndClient(
+    targetZoneId: number,
+    referenceSurvey: Survey,
+    zones: Zone[],
+    quarries: Quarry[]
+  ): Zone {
+    const targetZone = zones.find((z) => z.id === targetZoneId);
+    if (!targetZone) {
+      throw new Error('La zona seleccionada no existe.');
+    }
+    const targetQuarry = quarries.find((q) => q.id === targetZone.quarryId);
+    if (!targetQuarry) {
+      throw new Error('La cantera asociada a la zona seleccionada no existe.');
+    }
+    const refScope = this.resolveSurveyScope(referenceSurvey, zones, quarries);
+    if (
+      (refScope.quarryId !== null && targetZone.quarryId !== refScope.quarryId) ||
+      (refScope.clientId !== null && targetQuarry.clientId !== refScope.clientId)
+    ) {
+      throw new Error(
+        'Solo se puede cambiar un acopio a otra zona dentro de la misma cantera y cliente.'
+      );
+    }
+    return targetZone;
+  }
+
   createStockpile(data: Partial<Stockpile>): Stockpile {
     const surveys = this.getSurveys();
+    const zones = this.getZones();
+    const quarries = this.getQuarries();
     const ownerSurveyId = Number(data.surveyId);
-    const parentSurvey = surveys.find((s) => s.id === ownerSurveyId);
+    const parentSurveyIdx = surveys.findIndex((s) => s.id === ownerSurveyId);
+    const parentSurvey = parentSurveyIdx !== -1 ? surveys[parentSurveyIdx] : undefined;
     if (!ownerSurveyId || !parentSurvey) {
       throw new Error('Cada acopio debe pertenecer obligatoriamente a un único vuelo válido.');
     }
@@ -912,6 +1073,31 @@ class LocalDataStore {
       data.zoneId !== undefined && Number.isInteger(Number(data.zoneId)) && Number(data.zoneId) > 0
         ? Number(data.zoneId)
         : undefined;
+
+    if (normalizedZoneId !== undefined) {
+      this.validateZoneInSameQuarryAndClient(normalizedZoneId, parentSurvey, zones, quarries);
+      const currentSurveyZoneIds = getSurveyZoneIds(parentSurvey);
+      const primaryZoneId = currentSurveyZoneIds[0] ?? parentSurvey.zoneId;
+      if (!currentSurveyZoneIds.includes(normalizedZoneId)) {
+        // Backfill explicit zoneId on legacy siblings so they remain in their original zone
+        for (let i = 0; i < stockpiles.length; i++) {
+          if (
+            stockpiles[i].surveyId === ownerSurveyId &&
+            !(stockpiles[i].zoneId && stockpiles[i].zoneId! > 0) &&
+            primaryZoneId
+          ) {
+            stockpiles[i] = { ...stockpiles[i], zoneId: primaryZoneId };
+          }
+        }
+        const nextSurveyZoneIds = [...currentSurveyZoneIds, normalizedZoneId];
+        surveys[parentSurveyIdx] = {
+          ...parentSurvey,
+          zoneId: nextSurveyZoneIds[0],
+          zoneIds: nextSurveyZoneIds,
+        };
+        writeStorage(STORAGE_KEY_SURVEYS, surveys);
+      }
+    }
 
     const stockpile: Stockpile = {
       id: newId,
@@ -949,13 +1135,41 @@ class LocalDataStore {
     const idx = stockpiles.findIndex((st) => st.id === id);
     if (idx === -1) return null;
 
+    const surveys = this.getSurveys();
+    const zones = this.getZones();
+    const quarries = this.getQuarries();
+
     const current = stockpiles[idx];
     const oldSurveyId = current.surveyId;
+    const oldSurvey = surveys.find((s) => s.id === oldSurveyId);
+    const oldSurveyZoneIds = oldSurvey ? getSurveyZoneIds(oldSurvey) : [];
+    const oldEffectiveZoneId =
+      current.zoneId && current.zoneId > 0
+        ? current.zoneId
+        : oldSurveyZoneIds[0] ?? oldSurvey?.zoneId;
+
     let nextSurveyId = current.surveyId;
     if (data.surveyId !== undefined && Number(data.surveyId) !== current.surveyId) {
       const candidateSurveyId = Number(data.surveyId);
-      if (!this.getSurveys().some((s) => s.id === candidateSurveyId)) {
+      const candidateSurvey = surveys.find((s) => s.id === candidateSurveyId);
+      if (!candidateSurvey) {
         throw new Error('Cada acopio debe pertenecer a un único vuelo válido.');
+      }
+      if (oldSurvey) {
+        const oldScope = this.resolveSurveyScope(oldSurvey, zones, quarries);
+        const nextScope = this.resolveSurveyScope(candidateSurvey, zones, quarries);
+        if (
+          (oldScope.quarryId !== null &&
+            nextScope.quarryId !== null &&
+            oldScope.quarryId !== nextScope.quarryId) ||
+          (oldScope.clientId !== null &&
+            nextScope.clientId !== null &&
+            oldScope.clientId !== nextScope.clientId)
+        ) {
+          throw new Error(
+            'Solo se puede mover un acopio a vuelos o zonas dentro de la misma cantera y cliente.'
+          );
+        }
       }
       const oldSiblings = stockpiles.filter((st) => st.surveyId === oldSurveyId);
       if (oldSiblings.length <= 1) {
@@ -991,6 +1205,54 @@ class LocalDataStore {
           : undefined
         : current.zoneId;
 
+    const targetSurveyIdx = surveys.findIndex((s) => s.id === nextSurveyId);
+    const targetSurvey = targetSurveyIdx !== -1 ? surveys[targetSurveyIdx] : undefined;
+
+    if (nextZoneId !== undefined && targetSurvey) {
+      this.validateZoneInSameQuarryAndClient(nextZoneId, targetSurvey, zones, quarries);
+      const targetSurveyZoneIds = getSurveyZoneIds(targetSurvey);
+      const primaryZoneId = targetSurveyZoneIds[0] ?? targetSurvey.zoneId;
+
+      // Backfill explicit zoneId on legacy siblings of the target survey so they stay in their original zone
+      for (let i = 0; i < stockpiles.length; i++) {
+        if (
+          i !== idx &&
+          stockpiles[i].surveyId === nextSurveyId &&
+          !(stockpiles[i].zoneId && stockpiles[i].zoneId! > 0) &&
+          primaryZoneId
+        ) {
+          stockpiles[i] = { ...stockpiles[i], zoneId: primaryZoneId };
+        }
+      }
+
+      if (!targetSurveyZoneIds.includes(nextZoneId)) {
+        const remainingInOldZone = stockpiles.filter(
+          (st, stIdx) =>
+            stIdx !== idx &&
+            st.surveyId === nextSurveyId &&
+            (st.zoneId && st.zoneId > 0 ? st.zoneId : primaryZoneId) === oldEffectiveZoneId
+        );
+        const shouldReplaceSingleZone =
+          oldSurveyId === nextSurveyId &&
+          oldEffectiveZoneId !== undefined &&
+          oldEffectiveZoneId !== nextZoneId &&
+          targetSurveyZoneIds.length === 1 &&
+          targetSurveyZoneIds[0] === oldEffectiveZoneId &&
+          remainingInOldZone.length === 0;
+
+        const nextSurveyZoneIds = shouldReplaceSingleZone
+          ? [nextZoneId]
+          : [...targetSurveyZoneIds, nextZoneId];
+
+        surveys[targetSurveyIdx] = {
+          ...targetSurvey,
+          zoneId: nextSurveyZoneIds[0],
+          zoneIds: nextSurveyZoneIds,
+        };
+        writeStorage(STORAGE_KEY_SURVEYS, surveys);
+      }
+    }
+
     const updatedRecord: Stockpile = {
       ...current,
       ...data,
@@ -1020,6 +1282,63 @@ class LocalDataStore {
       this.syncSurveyTotalsFromStockpiles(oldSurveyId);
     }
     return stockpiles[idx];
+  }
+
+  moveStockpileToZone(
+    stockpileId: number,
+    targetZoneId: number,
+    options?: { targetSurveyId?: number }
+  ): {
+    stockpile: Stockpile;
+    targetZone: Zone;
+    targetSurvey: Survey;
+    linkedFlightToZone: boolean;
+  } {
+    const stockpiles = this.getStockpiles();
+    const current = stockpiles.find((st) => st.id === stockpileId);
+    if (!current) {
+      throw new Error('No se encontró el acopio seleccionado.');
+    }
+    const surveys = this.getSurveys();
+    const zones = this.getZones();
+    const quarries = this.getQuarries();
+
+    const currentSurvey = surveys.find((s) => s.id === current.surveyId);
+    if (!currentSurvey) {
+      throw new Error('No se encontró el vuelo vinculado al acopio.');
+    }
+
+    const targetZone = this.validateZoneInSameQuarryAndClient(
+      targetZoneId,
+      currentSurvey,
+      zones,
+      quarries
+    );
+
+    const destSurveyId =
+      options?.targetSurveyId && options.targetSurveyId !== current.surveyId
+        ? options.targetSurveyId
+        : current.surveyId;
+    const destSurveyBefore = surveys.find((s) => s.id === destSurveyId) || currentSurvey;
+    const hadZoneBefore = getSurveyZoneIds(destSurveyBefore).includes(targetZone.id);
+
+    const updated = this.updateStockpile(stockpileId, {
+      ...(destSurveyId !== current.surveyId ? { surveyId: destSurveyId } : {}),
+      zoneId: targetZone.id,
+    });
+    if (!updated) {
+      throw new Error('No se pudo actualizar la zona del acopio.');
+    }
+
+    const updatedSurvey =
+      this.getSurveys().find((s) => s.id === updated.surveyId) || destSurveyBefore;
+
+    return {
+      stockpile: updated,
+      targetZone,
+      targetSurvey: updatedSurvey,
+      linkedFlightToZone: !hadZoneBefore,
+    };
   }
 
   deleteStockpile(id: number): void {

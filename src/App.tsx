@@ -48,7 +48,6 @@ import { ConfirmDialog } from './components/ConfirmDialog.tsx';
 import { SortableTh } from './components/SortableTh.tsx';
 import { MultiFlightSelect } from './components/MultiFlightSelect.tsx';
 import { MultiZonePicker } from './components/MultiZonePicker.tsx';
-import { MultiZoneSelect } from './components/MultiZoneSelect.tsx';
 import { MaterialDensitySelector } from './components/MaterialDensitySelector.tsx';
 import { InlineCostCell } from './components/InlineCostCell.tsx';
 import { buildZoneComparativeStockpiles } from './utils/stockpileComparison.ts';
@@ -70,6 +69,7 @@ import {
   getStockpileZones,
   getSurveyZoneIds,
   getSurveyZones,
+  isQuarrySingleZone,
   stockpileMatchesZoneIds,
   surveyHasZone,
   surveyIntersectsZones,
@@ -153,12 +153,35 @@ interface InlineDensityCellProps {
   value: number;
   stockpileName: string;
   onCommit: (nextDensity: number) => void;
+  compact?: boolean;
+  textSizeClass?: string;
+  align?: 'left' | 'center' | 'right';
+  inputWidthClass?: string;
+  hideUnit?: boolean;
 }
 
-function InlineDensityCell({ value, stockpileName, onCommit }: InlineDensityCellProps) {
+function InlineDensityCell({
+  value,
+  stockpileName,
+  onCommit,
+  compact = false,
+  textSizeClass,
+  align = 'right',
+  inputWidthClass,
+  hideUnit = false,
+}: InlineDensityCellProps) {
   const safeVal = Number.isFinite(value) && value >= 0.1 ? value : 1.68;
   const [draft, setDraft] = useState<string>(formatEsNumber(safeVal, 2));
   const [isFocused, setIsFocused] = useState<boolean>(false);
+  const skipBlurCommitRef = useRef<boolean>(false);
+
+  const wrapperJustifyClass =
+    align === 'center' ? 'justify-center' : align === 'left' ? 'justify-start' : 'justify-end';
+  const inputAlignClass =
+    align === 'center' ? 'text-center' : align === 'left' ? 'text-left' : 'text-right';
+  const resolvedInputSizeClass = textSizeClass ?? (compact ? 'text-[11px]' : 'text-sm');
+  const resolvedUnitSizeClass = textSizeClass ?? (compact ? 'text-[10px]' : 'text-xs');
+  const resolvedWidthClass = inputWidthClass ?? (compact ? 'w-[56px]' : 'w-[72px]');
 
   useEffect(() => {
     if (!isFocused) {
@@ -181,7 +204,10 @@ function InlineDensityCell({ value, stockpileName, onCommit }: InlineDensityCell
   };
 
   return (
-    <div className="inline-flex items-center justify-end gap-1">
+    <div
+      className={`inline-flex items-center ${wrapperJustifyClass} gap-1`}
+      onClick={(e) => e.stopPropagation()}
+    >
       <input
         type="text"
         inputMode="decimal"
@@ -189,12 +215,17 @@ function InlineDensityCell({ value, stockpileName, onCommit }: InlineDensityCell
         title="Haz clic para modificar la densidad del material (Enter o salir para aplicar)"
         value={draft}
         onFocus={(e) => {
+          skipBlurCommitRef.current = false;
           setIsFocused(true);
           e.currentTarget.select();
         }}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => {
           setIsFocused(false);
+          if (skipBlurCommitRef.current) {
+            skipBlurCommitRef.current = false;
+            return;
+          }
           commitValue();
         }}
         onKeyDown={(e) => {
@@ -202,13 +233,21 @@ function InlineDensityCell({ value, stockpileName, onCommit }: InlineDensityCell
             e.preventDefault();
             e.currentTarget.blur();
           } else if (e.key === 'Escape') {
+            skipBlurCommitRef.current = true;
+            setIsFocused(false);
             setDraft(formatEsNumber(safeVal, 2));
             e.currentTarget.blur();
           }
         }}
-        className="w-[72px] bg-[#0b0f17] border border-amber-500/35 hover:border-amber-400/80 focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 rounded-md px-1.5 py-1 text-right font-mono text-amber-300 font-semibold text-sm outline-none transition"
+        className={
+          compact
+            ? `inline-metric-input ${resolvedWidthClass} bg-[#0b0f17] border border-amber-500/35 hover:border-amber-400/80 focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 rounded px-1 py-0.5 ${inputAlignClass} font-mono text-amber-300 font-semibold ${resolvedInputSizeClass} outline-none transition`
+            : `inline-metric-input ${resolvedWidthClass} bg-[#0b0f17] border border-amber-500/35 hover:border-amber-400/80 focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 rounded-md px-1.5 py-1 ${inputAlignClass} font-mono text-amber-300 font-semibold ${resolvedInputSizeClass} outline-none transition`
+        }
       />
-      <span className="text-xs font-mono text-amber-400/80">t/m³</span>
+      {!hideUnit && (
+        <span className={`${resolvedUnitSizeClass} font-mono text-amber-400/80`}>t/m³</span>
+      )}
     </div>
   );
 }
@@ -359,6 +398,7 @@ export default function App() {
   const [users, setUsers] = useState<AppUser[]>([]);
   const [quarries, setQuarries] = useState<Quarry[]>([]);
   const [selectedQuarryId, setSelectedQuarryId] = useState<number | 'all'>('all');
+  const explicitAllQuarriesRef = useRef<boolean>(false);
   const [zones, setZones] = useState<Zone[]>([]);
   const [activeZone, setActiveZone] = useState<Zone | null>(null);
   const [surveys, setSurveys] = useState<Survey[]>([]);
@@ -371,7 +411,12 @@ export default function App() {
   const [activeFlightId, setActiveFlightId] = useState<number | 'all' | 'multi'>(0);
   const [selectedHeaderFlightIds, setSelectedHeaderFlightIds] = useState<number[]>([]);
   const [selectedZoneFilterIds, setSelectedZoneFilterIds] = useState<number[]>([]);
-  const [pdfReportType, setPdfReportType] = useState<PdfReportType>('standard');
+  const [pdfReportType, setPdfReportType] = useState<PdfReportType>('simple');
+  const [pdfIncludeDensity, setPdfIncludeDensity] = useState<boolean>(true);
+  const [pdfIncludeCosts, setPdfIncludeCosts] = useState<boolean>(true);
+  const [pdfZoneScopeMode, setPdfZoneScopeMode] = useState<'all' | 'single'>('all');
+  const [pdfSingleZoneId, setPdfSingleZoneId] = useState<number>(0);
+  const [showPdfZoneScopeModal, setShowPdfZoneScopeModal] = useState<boolean>(false);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState<boolean>(false);
 
   // Modals state
@@ -455,8 +500,8 @@ export default function App() {
     code: `VUE-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}`,
     date: new Date().toISOString().slice(0, 10),
     title: 'Misión Fotogramétrica Ordinaria',
-    droneModel: 'DJI Matrice 4E rtk',
-    operator: 'INGEODRON',
+    droneModel: 'DJI Matrice 4E RTK',
+    operator: 'INGEDRON',
     fillVolumeM3: 42000,
     cutVolumeM3: 150,
     webUrl: '',
@@ -529,7 +574,6 @@ export default function App() {
     variant?: 'info' | 'success' | 'error';
   } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
-  const [mobileContextOpen, setMobileContextOpen] = useState<boolean>(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState<boolean>(false);
 
   useEffect(() => {
@@ -562,13 +606,37 @@ export default function App() {
     direction: 'desc',
   });
   const [stockpilesTableSort, setStockpilesTableSort] = useState<SortState<string> | null>(null);
+  const [collapsedDashboardZones, setCollapsedDashboardZones] = useState<Record<string, boolean>>({});
+
+  // Multi-zone tables default to collapsed (true); single-zone view renders expanded inline
+  const isDashboardZoneCollapsed = (zoneKey: string): boolean =>
+    collapsedDashboardZones[zoneKey] ?? true;
+
+  const toggleDashboardZoneCollapsed = (zoneKey: string) => {
+    setCollapsedDashboardZones((prev) => ({
+      ...prev,
+      [zoneKey]: !(prev[zoneKey] ?? true),
+    }));
+  };
+
+  const setAllDashboardZonesCollapsed = (zoneKeys: string[], collapsed: boolean) => {
+    setCollapsedDashboardZones((prev) => {
+      const next = { ...prev };
+      zoneKeys.forEach((k) => {
+        next[k] = collapsed;
+      });
+      return next;
+    });
+  };
 
   // Generate official PDF technical report strictly from the filtered & sorted data shown in the table
   const handleGenerateZonePdf = async (
     surveyA?: Survey,
     surveyB?: Survey,
     forceSingleActiveZone = false,
-    reportTypeOverride?: PdfReportType
+    reportTypeOverride?: PdfReportType,
+    zoneIdsOverride?: number[],
+    optionsOverride?: { includeDensity?: boolean; includeCosts?: boolean }
   ) => {
     if (!hasQuarryScope || tableFilteredSurveys.length === 0 || tableFilteredZones.length === 0) {
       showToast(
@@ -581,11 +649,14 @@ export default function App() {
     const singleZone =
       (activeZone && tableFilteredZones.find((z) => z.id === activeZone.id)) ||
       tableFilteredZones[0];
-    const resolvedZones = forceSingleActiveZone
-      ? singleZone
-        ? [singleZone]
-        : []
-      : tableFilteredZones;
+    const resolvedZones =
+      zoneIdsOverride && zoneIdsOverride.length > 0
+        ? tableFilteredZones.filter((z) => zoneIdsOverride.includes(z.id))
+        : forceSingleActiveZone
+          ? singleZone
+            ? [singleZone]
+            : []
+          : tableFilteredZones;
 
     if (resolvedZones.length === 0) {
       showToast('Informe PDF', 'No hay zonas visibles en la tabla según los filtros seleccionados.');
@@ -597,13 +668,38 @@ export default function App() {
     const surveysForReport = surveyA
       ? [surveyA]
       : tableFilteredSurveys.filter((s) => surveyIntersectsZones(s, resolvedZoneIds));
+    if (surveysForReport.length === 0) {
+      showToast('Informe PDF', 'No hay vuelos con datos para la zona seleccionada.');
+      return;
+    }
     const surveyIdsForReport = new Set(surveysForReport.map((s) => s.id));
-    const stockpilesForReport = surveyA
-      ? currentStockpiles.filter((st) => surveyIdsForReport.has(st.surveyId))
-      : tableFilteredStockpiles.filter((st) => surveyIdsForReport.has(st.surveyId));
+    const stockpilesForReport = (surveyA ? currentStockpiles : tableFilteredStockpiles).filter(
+      (st) => {
+        if (!surveyIdsForReport.has(st.surveyId)) return false;
+        const parentSurvey = currentSurveyByIdMap.get(st.surveyId);
+        return stockpileMatchesZoneIds(st, parentSurvey, resolvedZoneIds);
+      }
+    );
     const selectedReportDates = Array.from(
       new Set(surveysForReport.map((s) => s.surveyDate).filter(Boolean))
     );
+    const reportZonePart = isSingleZoneQuarry
+      ? activeQuarry?.name || 'Explotación'
+      : resolvedZones.length === 1
+        ? `Zona ${resolvedZones[0].name}`
+        : `Todas las zonas (${resolvedZones.length})`;
+    const reportFlightPart = isAllFlights
+      ? 'Todos los vuelos'
+      : isMultiFlights
+        ? `${surveysForReport.length} vuelos`
+        : `Vuelo (${surveysForReport[0]?.flightCode || activeFlight?.flightCode || 'N/D'})`;
+    const reportFilterSummary =
+      zoneIdsOverride && zoneIdsOverride.length > 0
+        ? `Alcance informe: ${reportZonePart} · ${reportFlightPart}`
+        : tableFilterSummary;
+
+    const includeDensity = optionsOverride?.includeDensity ?? pdfIncludeDensity;
+    const includeCosts = optionsOverride?.includeCosts ?? pdfIncludeCosts;
 
     setIsGeneratingPdf(true);
     try {
@@ -619,10 +715,13 @@ export default function App() {
         activeSurvey:
           (activeFlight && surveyIdsForReport.has(activeFlight.id) ? activeFlight : null) ||
           surveysForReport[0],
-        filterSummary: tableFilterSummary,
+        filterSummary: reportFilterSummary,
         surveyA,
         surveyB,
         reportType: selectedReportType,
+        singleZoneMode: isSingleZoneQuarry,
+        includeDensity,
+        includeCosts,
       });
 
       // Guardar automáticamente el informe en el servidor dentro de la subcarpeta del vuelo
@@ -654,8 +753,16 @@ export default function App() {
               title: `${
                 selectedReportType === 'photographic'
                   ? 'Informe Fotográfico de Cubicación'
-                  : 'Informe de Cubicación'
-              } ${flightCode} - ${resolvedZones[0]?.name || 'Explotación'}`,
+                  : selectedReportType === 'simple'
+                    ? 'Informe Simple de Cubicación'
+                    : 'Informe de Cubicación'
+              } ${flightCode} - ${
+                isSingleZoneQuarry
+                  ? consolidatedQuarryForExport?.name || 'Explotación'
+                  : resolvedZones.length > 1
+                    ? `Todas las zonas (${resolvedZones.length})`
+                    : resolvedZones[0]?.name || 'Explotación'
+              }`,
               category: 'pdf_report',
               fileName,
               overwrite: true,
@@ -689,7 +796,12 @@ export default function App() {
         }
       }
 
-      const modePrefix = selectedReportType === 'photographic' ? 'Informe Fotográfico PDF' : 'Informe PDF';
+      const modePrefix =
+        selectedReportType === 'photographic'
+          ? 'Informe Fotográfico PDF'
+          : selectedReportType === 'simple'
+            ? 'Informe Simple PDF'
+            : 'Informe PDF';
       showToast(
         savedOnServer ? `${modePrefix} Generado y Subido` : `${modePrefix} Generado`,
         savedOnServer
@@ -704,6 +816,24 @@ export default function App() {
     } finally {
       setIsGeneratingPdf(false);
     }
+  };
+
+  // Opens report configuration modal (report type, optional density/cost columns, and zone scope when multiple zones exist)
+  const handleRequestZonePdf = (reportTypeOverride?: PdfReportType) => {
+    const chosenType = reportTypeOverride ?? pdfReportType;
+    if (reportTypeOverride) {
+      setPdfReportType(reportTypeOverride);
+    }
+    if (!hasQuarryScope || tableFilteredSurveys.length === 0 || tableFilteredZones.length === 0) {
+      void handleGenerateZonePdf(undefined, undefined, false, chosenType);
+      return;
+    }
+    const validSingleId = tableFilteredZones.some((z) => z.id === pdfSingleZoneId)
+      ? pdfSingleZoneId
+      : (activeZone && tableFilteredZones.find((z) => z.id === activeZone.id)?.id) ||
+        tableFilteredZones[0].id;
+    setPdfSingleZoneId(validSingleId);
+    setShowPdfZoneScopeModal(true);
   };
 
   // Generate PDF of the visible flights list (available to both clients and admins)
@@ -727,6 +857,7 @@ export default function App() {
         surveys: sortedDisplayedSurveys,
         stockpiles: currentStockpiles,
         isAllQuarries,
+        singleZoneMode: isSingleZoneQuarry,
       });
 
       showToast(
@@ -981,9 +1112,19 @@ export default function App() {
       setDeliverables(dData);
 
       let effectiveAdminClientFilter = adminSelectedClientId;
-      if (isAdminSession && effectiveAdminClientFilter !== 'all' && !cData.some((c) => c.id === effectiveAdminClientFilter)) {
-        effectiveAdminClientFilter = 'all';
-        setAdminSelectedClientId('all');
+      if (isAdminSession) {
+        if (cData.length > 0) {
+          if (
+            effectiveAdminClientFilter === 'all' ||
+            !cData.some((c) => c.id === effectiveAdminClientFilter)
+          ) {
+            effectiveAdminClientFilter = cData[0].id;
+            setAdminSelectedClientId(cData[0].id);
+          }
+        } else {
+          effectiveAdminClientFilter = 'all';
+          setAdminSelectedClientId('all');
+        }
       }
 
       // Strict scoping: clients ONLY ever see quarries assigned to their clientId (never fall back to all quarries)
@@ -996,7 +1137,10 @@ export default function App() {
           : [];
 
       if (availableQuarries.length > 0) {
-        const keepAllQuarries = selectedQuarryId === 'all' && availableQuarries.length > 1;
+        const keepAllQuarries =
+          explicitAllQuarriesRef.current &&
+          selectedQuarryId === 'all' &&
+          availableQuarries.length > 1;
         const matchedQuarry =
           !keepAllQuarries && typeof selectedQuarryId === 'number'
             ? availableQuarries.find((q) => q.id === selectedQuarryId) || availableQuarries[0]
@@ -1006,6 +1150,9 @@ export default function App() {
           : matchedQuarry
             ? matchedQuarry.id
             : availableQuarries[0].id;
+        if (resolvedQuarrySelection !== 'all') {
+          explicitAllQuarriesRef.current = false;
+        }
         setSelectedQuarryId(resolvedQuarrySelection);
 
         const targetQuarryIds = new Set(
@@ -1066,6 +1213,7 @@ export default function App() {
           setActiveFlightId(0);
         }
       } else {
+        explicitAllQuarriesRef.current = false;
         setSelectedQuarryId('all');
         setActiveZone(null);
         setActiveFlightId(0);
@@ -1167,7 +1315,10 @@ export default function App() {
           }
         : null
     );
-    setAdminSelectedClientId('all');
+    const allClients = localDataStore.getClients();
+    const initialAdminClientId: number | 'all' =
+      isAdmin && allClients.length > 0 ? allClients[0].id : 'all';
+    setAdminSelectedClientId(initialAdminClientId);
     setActiveTab('tab-flights');
     setSelectedZoneFilterIds([]);
     setSelectedHeaderFlightIds([]);
@@ -1178,11 +1329,14 @@ export default function App() {
     const allZones = localDataStore.getZones();
     const allSurveys = localDataStore.getSurveys();
     const scoped = isAdmin
-      ? allQuarries
+      ? typeof initialAdminClientId === 'number'
+        ? allQuarries.filter((q) => q.clientId === initialAdminClientId)
+        : allQuarries
       : nextClientId
         ? allQuarries.filter((q) => q.clientId === nextClientId)
         : [];
     const targetQuarry = scoped[0] || null;
+    explicitAllQuarriesRef.current = false;
     setSelectedQuarryId(targetQuarry ? targetQuarry.id : 'all');
     if (targetQuarry) {
       const qZones = allZones.filter((z) => z.quarryId === targetQuarry.id);
@@ -1232,6 +1386,7 @@ export default function App() {
     setUserEmail('');
     setLoggedUserName('');
     setLoggedUserDirectAccess(null);
+    explicitAllQuarriesRef.current = false;
     setSelectedQuarryId('all');
     setActiveZone(null);
     setActiveFlightId(0);
@@ -1251,6 +1406,7 @@ export default function App() {
       if (currentSurveys.length === 1) {
         const soleFlight = currentSurveys[0];
         setActiveFlightId(soleFlight.id);
+        setSelectedWebFlightId(soleFlight.id);
         const targetZone = getSurveyZones(soleFlight, currentQuarryZones)[0];
         if (targetZone) {
           setActiveZone(targetZone);
@@ -1264,6 +1420,7 @@ export default function App() {
         const fallbackFlight = headerSortedViewer3DSurveys[0] || headerSortedSurveys[0];
         if (fallbackFlight) {
           setActiveFlightId(fallbackFlight.id);
+          setSelectedWebFlightId(fallbackFlight.id);
         }
         showToast(
           'Modelo Único en Visor 3D',
@@ -1272,6 +1429,7 @@ export default function App() {
         return;
       }
       setActiveFlightId(currentSurveys.length > 0 ? 'all' : 0);
+      setSelectedWebFlightId(null);
       showToast(
         'Todos los Vuelos Seleccionados',
         `Mostrando datos consolidados de ${currentSurveys.length} vuelo(s).`
@@ -1315,6 +1473,7 @@ export default function App() {
         setAdminSelectedClientId(flightQuarry.clientId);
       }
       if (selectedQuarryId !== 'all' && selectedQuarryId !== flightQuarry.id) {
+        explicitAllQuarriesRef.current = false;
         setSelectedQuarryId(flightQuarry.id);
       }
     }
@@ -1354,12 +1513,14 @@ export default function App() {
       setSelectedHeaderFlightIds([]);
       if (firstFlight) {
         setActiveFlightId(firstFlight.id);
+        setSelectedWebFlightId(firstFlight.id);
         const targetZone = getSurveyZones(firstFlight, currentQuarryZones)[0];
         if (targetZone) {
           setActiveZone(targetZone);
         }
       } else {
         setActiveFlightId(0);
+        setSelectedWebFlightId(null);
       }
       return;
     }
@@ -1367,6 +1528,7 @@ export default function App() {
     if (nextIds.length === 1) {
       const onlyId = nextIds[0];
       setActiveFlightId(onlyId);
+      setSelectedWebFlightId(onlyId);
       setSelectedHeaderFlightIds([]);
       const onlyFlight = currentSurveys.find((s) => s.id === onlyId);
       const targetZone = onlyFlight
@@ -1379,6 +1541,7 @@ export default function App() {
     }
 
     setActiveFlightId('multi');
+    setSelectedWebFlightId(null);
     setSelectedHeaderFlightIds(nextIds);
   };
 
@@ -1388,9 +1551,11 @@ export default function App() {
     setSelectedHeaderFlightIds([]);
     if (!firstFlight) {
       setActiveFlightId(0);
+      setSelectedWebFlightId(null);
       return;
     }
     setActiveFlightId(firstFlight.id);
+    setSelectedWebFlightId(firstFlight.id);
     const targetZone = getSurveyZones(firstFlight, currentQuarryZones)[0];
     if (targetZone) {
       setActiveZone(targetZone);
@@ -1440,6 +1605,7 @@ export default function App() {
       if (visibleQuarries.length === 1) {
         q = visibleQuarries[0];
       } else {
+        explicitAllQuarriesRef.current = visibleQuarries.length > 1;
         setSelectedQuarryId('all');
         const vIds = new Set(visibleQuarries.map((item) => item.id));
         const allZones = zones.filter((z) => vIds.has(z.quarryId));
@@ -1454,6 +1620,7 @@ export default function App() {
           null;
         setActiveZone(firstZone);
         setActiveFlightId(firstSurvey ? firstSurvey.id : 0);
+        setSelectedWebFlightId(firstSurvey ? firstSurvey.id : null);
         if (notifyChange) {
           showToast('Todas las Explotaciones', `Mostrando ${visibleQuarries.length} explotación(es) asignadas.`);
         }
@@ -1462,12 +1629,15 @@ export default function App() {
     }
 
     if (!q) {
+      explicitAllQuarriesRef.current = false;
       setSelectedQuarryId('all');
       setActiveZone(null);
       setActiveFlightId(0);
+      setSelectedWebFlightId(null);
       return;
     }
 
+    explicitAllQuarriesRef.current = false;
     setSelectedQuarryId(q.id);
     const qZones = zones.filter((z) => z.quarryId === q.id);
     if (qZones.length > 0) {
@@ -1480,9 +1650,11 @@ export default function App() {
         (firstSurvey && getSurveyZones(firstSurvey, qZones)[0]) || qZones[0];
       setActiveZone(matchedZone);
       setActiveFlightId(firstSurvey ? firstSurvey.id : 0);
+      setSelectedWebFlightId(firstSurvey ? firstSurvey.id : null);
     } else {
       setActiveZone(null);
       setActiveFlightId(0);
+      setSelectedWebFlightId(null);
     }
     if (notifyChange) {
       showToast('Explotación Cambiada', `Cargada ${q.name}`);
@@ -1503,30 +1675,33 @@ export default function App() {
         );
         return;
       }
+      if (selectedQuarryId === 'all') return;
       selectQuarryRecord('all', true);
       return;
     }
+    if (selection === selectedQuarryId) return;
     const q = visibleQuarries.find((item) => item.id === selection);
     if (!q) return;
     selectQuarryRecord(q, true);
   };
 
-  // Admin-only: switch inspected client from header
+  // Admin-only: switch inspected client from header (strictly single client)
   const handleAdminClientChange = (clientSelection: number | 'all') => {
     if (authenticatedRole !== 'admin') return;
-    setAdminSelectedClientId(clientSelection);
+    const resolvedSelection: number | 'all' =
+      clientSelection === 'all' && clients.length > 0 ? clients[0].id : clientSelection;
+    setAdminSelectedClientId(resolvedSelection);
+    explicitAllQuarriesRef.current = false;
 
     const scoped =
-      clientSelection === 'all'
+      resolvedSelection === 'all'
         ? quarries
-        : quarries.filter((q) => q.clientId === clientSelection);
+        : quarries.filter((q) => q.clientId === resolvedSelection);
     const firstQuarry = scoped[0] || null;
     selectQuarryRecord(firstQuarry, false);
 
-    if (clientSelection === 'all') {
-      showToast('Vista Global Admin', 'Mostrando las explotaciones de todos los clientes.');
-    } else {
-      const targetClient = clients.find((c) => c.id === clientSelection);
+    if (resolvedSelection !== 'all') {
+      const targetClient = clients.find((c) => c.id === resolvedSelection);
       showToast(
         'Cliente Seleccionado',
         `Visualizando datos de ${targetClient?.name || 'cliente'}${firstQuarry ? ` (${firstQuarry.name})` : ''}.`
@@ -1539,6 +1714,11 @@ export default function App() {
     if (!hasQuarryScope) return [];
     return zones.filter((z) => scopedQuarryIds.has(z.quarryId));
   }, [zones, hasQuarryScope, scopedQuarryIds]);
+
+  const isSingleZoneQuarry = useMemo(() => {
+    if (!activeQuarry || isAllQuarries) return false;
+    return isQuarrySingleZone(activeQuarry, currentQuarryZones);
+  }, [activeQuarry, isAllQuarries, currentQuarryZones]);
 
   // Filtered surveys & stockpiles for active quarry scope
   const currentSurveys = useMemo(() => {
@@ -1658,28 +1838,9 @@ export default function App() {
     return `${codes.slice(0, 2).join(', ')}${codes.length > 2 ? '…' : ''}`;
   }, [isMultiFlights, headerSelectedSurveys]);
 
-  // Aggregate stats (reflects the single, multiple, or all flights selected in the header)
-  const totals = useMemo(() => {
-    let totalFill = 0;
-    let totalCut = 0;
-    let totalTonnage = 0;
-
-    const sourceSurveys = headerSelectedSurveys.length > 0 ? headerSelectedSurveys : currentSurveys;
-    sourceSurveys.forEach((s) => {
-      totalFill += s.fillVolumeM3;
-      totalCut += s.cutVolumeM3;
-      totalTonnage += s.tonnageEst;
-    });
-
-    return { totalFill, totalCut, totalTonnage };
-  }, [headerSelectedSurveys, currentSurveys]);
-
-  const headerSelectedZoneIds = useMemo(
-    () => new Set(headerSelectedSurveys.flatMap((s) => getSurveyZoneIds(s))),
-    [headerSelectedSurveys]
-  );
-  const hasMultipleSelectedFlightZones = headerSelectedZoneIds.size > 1;
-  const showZoneFilterControls = currentQuarryZones.length > 1 || hasMultipleSelectedFlightZones;
+  useEffect(() => {
+    setCollapsedDashboardZones({});
+  }, [activeQuarry?.id, adminSelectedClientId]);
 
   useEffect(() => {
     if (selectedZoneFilterIds.length === 0) return;
@@ -1690,26 +1851,7 @@ export default function App() {
     }
   }, [currentQuarryZones, selectedZoneFilterIds]);
 
-  const handleToggleZoneFilter = (zoneId: number) => {
-    setSelectedZoneFilterIds((prev) => {
-      const exists = prev.includes(zoneId);
-      const next = exists ? prev.filter((id) => id !== zoneId) : [...prev, zoneId];
-      if (currentQuarryZones.length > 0 && next.length >= currentQuarryZones.length) {
-        return [];
-      }
-      if (next.length === 1) {
-        const z = currentQuarryZones.find((item) => item.id === next[0]);
-        if (z) setActiveZone(z);
-      }
-      return next;
-    });
-  };
 
-  const handleSelectSingleZoneFilter = (zoneId: number) => {
-    setSelectedZoneFilterIds([zoneId]);
-    const z = currentQuarryZones.find((item) => item.id === zoneId);
-    if (z) setActiveZone(z);
-  };
 
   const filteredQuarryZones = useMemo(() => {
     if (selectedZoneFilterIds.length === 0) return currentQuarryZones;
@@ -2029,6 +2171,7 @@ export default function App() {
 
     if ((activeFlightId === 'all' || activeFlightId === 'multi') && viewer3DFlight) {
       setActiveFlightId(viewer3DFlight.id);
+      setSelectedWebFlightId(viewer3DFlight.id);
       setSelectedHeaderFlightIds([]);
       const targetZone = getSurveyZones(viewer3DFlight, viewer3DZones)[0];
       if (targetZone) {
@@ -2037,10 +2180,18 @@ export default function App() {
     }
   }, [activeTab, selectedQuarryId, activeQuarry, visibleQuarries, activeFlightId, viewer3DFlight, viewer3DZones]);
 
-  // If the visible scope has a single quarry or single flight, assign it by default
+  // Default to the first visible quarry unless the user explicitly selected "Todas las explotaciones"
   useEffect(() => {
-    if (!isLoggedIn) return;
+    if (!isLoggedIn || visibleQuarries.length === 0) return;
     if (visibleQuarries.length === 1 && selectedQuarryId !== visibleQuarries[0].id) {
+      selectQuarryRecord(visibleQuarries[0], false);
+      return;
+    }
+    if (
+      visibleQuarries.length > 1 &&
+      !explicitAllQuarriesRef.current &&
+      (selectedQuarryId === 'all' || !visibleQuarries.some((q) => q.id === selectedQuarryId))
+    ) {
       selectQuarryRecord(visibleQuarries[0], false);
     }
   }, [isLoggedIn, visibleQuarries, selectedQuarryId]);
@@ -2175,13 +2326,13 @@ export default function App() {
         case 'costPerTon':
           return typeof r.st.costPerTonEur === 'number' &&
             Number.isFinite(r.st.costPerTonEur) &&
-            r.st.costPerTonEur >= 0
+            r.st.costPerTonEur > 0
             ? r.st.costPerTonEur
             : null;
         case 'totalCost':
           return typeof r.st.costPerTonEur === 'number' &&
             Number.isFinite(r.st.costPerTonEur) &&
-            r.st.costPerTonEur >= 0
+            r.st.costPerTonEur > 0
             ? Math.round(Math.abs(r.st.tonnageEst || 0) * r.st.costPerTonEur * 100) / 100
             : null;
         default:
@@ -2226,7 +2377,203 @@ export default function App() {
     return [];
   }, [filteredQuarryZones, tableSortedStockpileRows, tableFilteredSurveys]);
 
+  const dashboardBreakdownZoneGroups = useMemo(() => {
+    interface ZoneTableGroup {
+      key: string;
+      hasZone: boolean;
+      label: string;
+      codeLabel: string;
+      quarryLabel: string;
+      sortKey: string;
+      zones: Zone[];
+      rows: typeof tableSortedStockpileRows;
+      surveys: Survey[];
+      stockpiles: Stockpile[];
+      sumFill: number;
+      sumCut: number;
+      sumNet: number;
+      sumTon: number;
+      sumArea: number;
+      hasCost: boolean;
+      sumTotalCost: number;
+    }
+
+    const groupsMap = new Map<string, Omit<ZoneTableGroup, 'surveys' | 'stockpiles' | 'sumFill' | 'sumCut' | 'sumNet' | 'sumTon' | 'sumArea' | 'hasCost' | 'sumTotalCost'>>();
+    tableSortedStockpileRows.forEach((row) => {
+      const linkedZones =
+        row.zones && row.zones.length > 0
+          ? row.zones
+          : row.zone
+            ? [row.zone]
+            : [];
+      const sortedLinked = [...linkedZones].sort((a, b) =>
+        (a.code || a.name).localeCompare(b.code || b.name, 'es', { numeric: true })
+      );
+      const hasZone = sortedLinked.length > 0;
+      const key = hasZone
+        ? `zone-${sortedLinked.map((z) => z.id).sort((a, b) => a - b).join('-')}`
+        : 'unassigned';
+      let grp = groupsMap.get(key);
+      if (!grp) {
+        const label = hasZone
+          ? sortedLinked.map((z) => z.name).join(' · ')
+          : 'Sin zona asignada';
+        const codeLabel = sortedLinked
+          .map((z) => z.code)
+          .filter(Boolean)
+          .join(' · ');
+        const quarryLabel = Array.from(
+          new Set(
+            sortedLinked
+              .map((z) => quarryByIdMap.get(z.quarryId)?.name)
+              .filter((qName): qName is string => Boolean(qName))
+          )
+        ).join(', ');
+        grp = {
+          key,
+          hasZone,
+          label,
+          codeLabel,
+          quarryLabel,
+          sortKey: hasZone
+            ? sortedLinked.map((z) => `${z.code} ${z.name}`).join(' ')
+            : 'zzzz-unassigned',
+          zones: sortedLinked,
+          rows: [],
+        };
+        groupsMap.set(key, grp);
+      }
+      grp.rows.push(row);
+    });
+
+    return Array.from(groupsMap.values())
+      .sort((a, b) => {
+        if (a.hasZone !== b.hasZone) return a.hasZone ? -1 : 1;
+        const cmp = a.sortKey.localeCompare(b.sortKey, 'es', { numeric: true });
+        return stockpilesTableSort?.key === 'zone' &&
+          stockpilesTableSort.direction === 'desc'
+          ? -cmp
+          : cmp;
+      })
+      .map((grp): ZoneTableGroup => {
+        const seenSurveyIds = new Set<number>();
+        const groupSurveys: Survey[] = [];
+        grp.rows.forEach((r) => {
+          if (r.survey && !seenSurveyIds.has(r.survey.id)) {
+            seenSurveyIds.add(r.survey.id);
+            groupSurveys.push(r.survey);
+          }
+        });
+        const sumFill = grp.rows.reduce((acc, r) => acc + r.st.fillVolumeM3, 0);
+        const sumCut = grp.rows.reduce((acc, r) => acc + r.st.cutVolumeM3, 0);
+        const sumNet = sumFill - sumCut;
+        const sumTon =
+          Math.round(grp.rows.reduce((acc, r) => acc + r.st.tonnageEst, 0) * 10) / 10;
+        const sumArea = grp.rows.reduce((acc, r) => {
+          const area =
+            r.st.areaM2 ??
+            Math.round(
+              Math.max(Math.abs(r.st.fillVolumeM3 || 0), Math.abs(r.st.cutVolumeM3 || 0)) / 6.2
+            );
+          return acc + area;
+        }, 0);
+        const hasCost = grp.rows.some(
+          (r) =>
+            typeof r.st.costPerTonEur === 'number' &&
+            Number.isFinite(r.st.costPerTonEur) &&
+            r.st.costPerTonEur > 0
+        );
+        const sumTotalCost =
+          Math.round(
+            grp.rows.reduce((acc, r) => {
+              if (
+                typeof r.st.costPerTonEur === 'number' &&
+                Number.isFinite(r.st.costPerTonEur) &&
+                r.st.costPerTonEur > 0
+              ) {
+                return acc + Math.abs(r.st.tonnageEst || 0) * r.st.costPerTonEur;
+              }
+              return acc;
+            }, 0) * 100
+          ) / 100;
+
+        return {
+          ...grp,
+          surveys: groupSurveys,
+          stockpiles: grp.rows.map((r) => r.st),
+          sumFill,
+          sumCut,
+          sumNet,
+          sumTon,
+          sumArea,
+          hasCost,
+          sumTotalCost,
+        };
+      });
+  }, [tableSortedStockpileRows, quarryByIdMap, stockpilesTableSort]);
+
+  const dashboardComparisonData = useMemo(() => {
+    const chronSurveys = [...tableFilteredSurveys].sort(
+      (a, b) => a.surveyDate.localeCompare(b.surveyDate) || a.id - b.id
+    );
+    const zoneBlocks = tableFilteredZones
+      .map((z) => {
+        const zSurveys = chronSurveys.filter((s) => surveyHasZone(s, z.id));
+        if (zSurveys.length === 0) return null;
+        const zSurveyIds = new Set(zSurveys.map((s) => s.id));
+        const zStockpiles = tableFilteredStockpiles.filter(
+          (st) => zSurveyIds.has(st.surveyId) && (!st.zoneId || st.zoneId === z.id)
+        );
+        const compRows = buildZoneComparativeStockpiles(
+          z,
+          zStockpiles,
+          zSurveys.length >= 2 ? zSurveys : chronSurveys
+        );
+        const quarryName = quarryByIdMap.get(z.quarryId)?.name || '';
+        return {
+          key: `zone-${z.id}`,
+          zone: z,
+          zSurveys,
+          zStockpiles,
+          quarryName,
+          compRows,
+        };
+      })
+      .filter(
+        (
+          block
+        ): block is {
+          key: string;
+          zone: Zone;
+          zSurveys: Survey[];
+          zStockpiles: Stockpile[];
+          quarryName: string;
+          compRows: ReturnType<typeof buildZoneComparativeStockpiles>;
+        } => Boolean(block && block.compRows.length > 0)
+      );
+    return { chronSurveys, zoneBlocks };
+  }, [tableFilteredSurveys, tableFilteredZones, tableFilteredStockpiles, quarryByIdMap]);
+
+  const isComparisonViewActive =
+    stockpilesTableViewMode === 'comparison' && tableFilteredSurveys.length >= 2;
+  const activeDashboardZoneKeys = useMemo(
+    () =>
+      isComparisonViewActive
+        ? dashboardComparisonData.zoneBlocks.map((b) => b.key)
+        : dashboardBreakdownZoneGroups.map((g) => g.key),
+    [isComparisonViewActive, dashboardComparisonData.zoneBlocks, dashboardBreakdownZoneGroups]
+  );
+  const isMultiZoneSeparated = activeDashboardZoneKeys.length > 1;
+
   const tableFilterSummary = useMemo(() => {
+    const flightPart = isAllFlights
+      ? 'Todos los vuelos'
+      : isMultiFlights
+        ? `${headerSelectedSurveys.length} vuelos (${headerMultiFlightPreview})`
+        : `Vuelo (${activeFlight?.flightCode || 'N/D'})`;
+    if (isSingleZoneQuarry) {
+      return `Filtro tabla: ${activeQuarry?.name || 'Explotación'} · ${flightPart}`;
+    }
     const zonePart =
       selectedZoneFilterIds.length === 0
         ? 'Todas las zonas'
@@ -2236,13 +2583,10 @@ export default function App() {
               .slice(0, 2)
               .map((z) => z.code)
               .join(', ')}${filteredQuarryZones.length > 2 ? '…' : ''})`;
-    const flightPart = isAllFlights
-      ? 'Todos los vuelos'
-      : isMultiFlights
-        ? `${headerSelectedSurveys.length} vuelos (${headerMultiFlightPreview})`
-        : `Vuelo (${activeFlight?.flightCode || 'N/D'})`;
     return `Filtro tabla: ${zonePart} · ${flightPart}`;
   }, [
+    isSingleZoneQuarry,
+    activeQuarry?.name,
     selectedZoneFilterIds.length,
     filteredQuarryZones,
     isAllFlights,
@@ -2603,6 +2947,17 @@ export default function App() {
   const handleQuickUpdateStockpileDensity = async (stockpile: Stockpile, nextDensity: number) => {
     try {
       const clamped = Math.max(0.1, Math.min(10, Math.round(nextDensity * 100) / 100));
+      if (currentUserRole !== 'admin') {
+        const resp = await fetch(`/api/stockpiles/${stockpile.id}/material`, {
+          method: 'PATCH',
+          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ densityTonM3: clamped }),
+        });
+        const payload = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          throw new Error(payload?.error || 'No se pudo guardar la densidad en el servidor.');
+        }
+      }
       const updated = localDataStore.updateStockpile(stockpile.id, { densityTonM3: clamped });
       await fetchData();
       if (updated) {
@@ -2650,6 +3005,37 @@ export default function App() {
       }
     } catch (err: any) {
       showToast('Error de Coste', err.message || 'No se pudo actualizar el coste por tonelada.');
+    }
+  };
+
+  const handleQuickMoveStockpileZone = async (stockpile: Stockpile, targetZoneId: number) => {
+    if (currentUserRole !== 'admin' || !targetZoneId) return;
+    const linkedSurvey =
+      currentSurveys.find((s) => s.id === stockpile.surveyId) ||
+      surveys.find((s) => s.id === stockpile.surveyId);
+    const currentZoneId =
+      stockpile.zoneId && stockpile.zoneId > 0
+        ? stockpile.zoneId
+        : linkedSurvey
+          ? getSurveyZones(linkedSurvey, currentQuarryZones.length > 0 ? currentQuarryZones : zones)[0]?.id
+          : undefined;
+    if (currentZoneId === targetZoneId) return;
+    try {
+      const result = localDataStore.moveStockpileToZone(stockpile.id, targetZoneId);
+      await fetchData();
+      showToast(
+        'Zona del Acopio Actualizada',
+        `"${stockpile.name}" movido a "${result.targetZone.name}" (${result.targetZone.code}).${
+          result.linkedFlightToZone
+            ? ` El vuelo ${result.targetSurvey.flightCode} quedó vinculado también a esta zona.`
+            : ''
+        }`
+      );
+    } catch (err: any) {
+      showToast(
+        'No se pudo cambiar la zona',
+        err.message || 'Solo se puede cambiar un acopio a otra zona dentro de la misma cantera y cliente.'
+      );
     }
   };
 
@@ -2722,9 +3108,23 @@ export default function App() {
         const validFlightZones = targetSurvey
           ? getSurveyZones(targetSurvey, currentQuarryZones.length > 0 ? currentQuarryZones : zones)
           : [];
+        const targetQuarryId = validFlightZones[0]?.quarryId ?? activeQuarry?.id;
+        const targetQuarry =
+          targetQuarryId !== undefined
+            ? quarries.find((q) => q.id === targetQuarryId)
+            : activeQuarry;
+        const sameQuarryZones =
+          targetQuarryId !== undefined
+            ? zones.filter(
+                (z) =>
+                  z.quarryId === targetQuarryId &&
+                  (!targetQuarry ||
+                    quarries.find((q) => q.id === z.quarryId)?.clientId === targetQuarry.clientId)
+              )
+            : validFlightZones;
         const candidateZoneId = Number(modalStockpileData.zoneId) || 0;
         const targetZoneId =
-          candidateZoneId > 0 && validFlightZones.some((z) => z.id === candidateZoneId)
+          candidateZoneId > 0 && sameQuarryZones.some((z) => z.id === candidateZoneId)
             ? candidateZoneId
             : validFlightZones.length === 1
               ? validFlightZones[0].id
@@ -2773,9 +3173,23 @@ export default function App() {
         const validFlightZones = targetSurvey
           ? getSurveyZones(targetSurvey, currentQuarryZones.length > 0 ? currentQuarryZones : zones)
           : [];
+        const targetQuarryId = validFlightZones[0]?.quarryId ?? activeQuarry?.id;
+        const targetQuarry =
+          targetQuarryId !== undefined
+            ? quarries.find((q) => q.id === targetQuarryId)
+            : activeQuarry;
+        const sameQuarryZones =
+          targetQuarryId !== undefined
+            ? zones.filter(
+                (z) =>
+                  z.quarryId === targetQuarryId &&
+                  (!targetQuarry ||
+                    quarries.find((q) => q.id === z.quarryId)?.clientId === targetQuarry.clientId)
+              )
+            : validFlightZones;
         const candidateZoneId = Number(modalStockpileData.zoneId) || 0;
         const targetZoneId =
-          candidateZoneId > 0 && validFlightZones.some((z) => z.id === candidateZoneId)
+          candidateZoneId > 0 && sameQuarryZones.some((z) => z.id === candidateZoneId)
             ? candidateZoneId
             : validFlightZones.length === 1
               ? validFlightZones[0].id
@@ -2855,7 +3269,13 @@ export default function App() {
 
   // Open Flight modal (Create or Edit)
   const handleOpenAddFlight = () => {
-    const defaultZone = activeZone || currentQuarryZones[0];
+    let defaultZone = activeZone || currentQuarryZones[0];
+    if (!defaultZone && activeQuarry && isSingleZoneQuarry) {
+      localDataStore.updateQuarry(activeQuarry.id, { zoneMode: 'single' });
+      const refreshedZones = localDataStore.getZones().filter((z) => z.quarryId === activeQuarry.id);
+      defaultZone = refreshedZones[0];
+      void fetchData();
+    }
     if (!defaultZone) {
       showToast('Zona Requerida', 'Crea primero una zona en esta explotación para registrar vuelos.');
       return;
@@ -2868,14 +3288,14 @@ export default function App() {
       date: new Date().toISOString().slice(0, 10),
       title: 'Misión Fotogramétrica Ordinaria',
       droneModel: 'DJI Matrice 4E RTK',
-      operator: 'INGEODRON',
+      operator: 'INGEDRON',
       fillVolumeM3: 0,
       cutVolumeM3: 0,
       webUrl: '',
     });
     setModalFlightStockpiles([
       {
-        name: `Acopio ${defaultZone.name}`,
+        name: isSingleZoneQuarry ? `Acopio ${activeQuarry?.name || 'Principal'}` : `Acopio ${defaultZone.name}`,
         code: `ACO-${Math.floor(100 + Math.random() * 900)}`,
         material: 'Grava caliza',
         densityTonM3: 1.68,
@@ -2909,7 +3329,7 @@ export default function App() {
       date: flight.surveyDate,
       title: flight.notes || '',
       droneModel: flight.droneModel || 'DJI Matrice 4E RTK',
-      operator: flight.operator || 'INGEODRON',
+      operator: flight.operator || 'INGEDRON',
       fillVolumeM3: flight.fillVolumeM3,
       cutVolumeM3: flight.cutVolumeM3,
       webUrl: flight.webUrl || '',
@@ -3770,17 +4190,24 @@ export default function App() {
                   <ClientSelect
                     clients={clients}
                     value={adminSelectedClientId}
+                    allowAll={false}
                     onChange={handleAdminClientChange}
                     align="left"
-                    title="Seleccionar cliente para visualizar exclusivamente sus explotaciones y datos"
+                    title="Seleccionar un cliente para visualizar exclusivamente sus explotaciones y datos"
                   />
                 </div>
               </div>
             );
           })()}
 
-          {/* Quarry Selector (One or All; strictly single-quarry in 3D Viewer) */}
-          <div className="w-full min-w-0 flex items-center gap-2.5 bg-[#0b0f17] border-2 border-blue-500/55 hover:border-blue-400 focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500/25 rounded-xl px-3 py-1.5 shadow-md transition min-h-[54px]">
+          {/* Quarry Selector (One or All; locked display when only 1 quarry; strictly single-quarry in 3D Viewer) */}
+          <div
+            className={`w-full min-w-0 flex items-center gap-2.5 bg-[#0b0f17] border-2 border-blue-500/55 rounded-xl px-3 py-1.5 shadow-md transition min-h-[54px] ${
+              visibleQuarries.length > 1
+                ? 'hover:border-blue-400 focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500/25'
+                : ''
+            }`}
+          >
             <div className="w-8 h-8 rounded-lg bg-blue-500/15 border border-blue-500/40 flex items-center justify-center shrink-0">
               <Layers className="w-[18px] h-[18px] text-blue-400" />
             </div>
@@ -3802,7 +4229,9 @@ export default function App() {
                 onChange={handleQuarryChange}
                 align="left"
                 title={
-                  activeTab === 'tab-viewer3d'
+                  visibleQuarries.length === 1
+                    ? visibleQuarries[0].name
+                    : activeTab === 'tab-viewer3d'
                     ? 'En el Visor 3D solo se visualiza una explotación a la vez'
                     : 'Seleccionar una explotación o todas las asignadas'
                 }
@@ -3846,7 +4275,7 @@ export default function App() {
               ) : (
                 <MultiFlightSelect
                   flights={headerSortedSurveys}
-                  zones={currentQuarryZones}
+                  zones={isSingleZoneQuarry ? [] : currentQuarryZones}
                   mode={isAllFlights ? 'all' : 'custom_flights'}
                   customModeValue="custom_flights"
                   selectedFlightIds={headerFlightSelectionIds}
@@ -3966,222 +4395,187 @@ export default function App() {
 
       {/* MOBILE ACTIVE CLIENT BAR (< md, directly below the header in a single line) */}
       {activeClient && (
-        <div className="md:hidden border-b border-gray-800 bg-[#0b0f17]/95 px-3 py-2 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-blue-600/20 border border-blue-500/40 flex items-center justify-center overflow-hidden shrink-0">
-              {activeClient.logoUrl ? (
-                <img
-                  src={activeClient.logoUrl}
-                  alt={`Logo de ${activeClient.name}`}
-                  className="w-full h-full object-contain bg-white/95 p-0.5"
-                />
-              ) : (
-                <Building className="w-4 h-4 text-blue-400" />
-              )}
+        <div className="md:hidden relative border-b border-gray-800 bg-[#0b0f17]/95 px-3 py-2 shrink-0">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-blue-600/20 border border-blue-500/40 flex items-center justify-center overflow-hidden shrink-0">
+                {activeClient.logoUrl ? (
+                  <img
+                    src={activeClient.logoUrl}
+                    alt={`Logo de ${activeClient.name}`}
+                    className="w-full h-full object-contain bg-white/95 p-0.5"
+                  />
+                ) : (
+                  <Building className="w-4 h-4 text-blue-400" />
+                )}
+              </div>
+              <span
+                className="text-xs sm:text-sm text-amber-300 uppercase tracking-wide font-bold leading-tight truncate min-w-0"
+                title={activeClient.name}
+              >
+                {activeClient.name}
+              </span>
             </div>
-            <span
-              className="text-sm text-amber-300 uppercase tracking-wide font-bold leading-tight truncate flex-1 min-w-0"
-              title={activeClient.name}
-            >
-              {activeClient.name}
-            </span>
+
+            {(() => {
+              const is3DTab = activeTab === 'tab-viewer3d';
+              const isWebTab = activeTab === 'tab-web-viewer';
+              const showMobileQuarrySelector =
+                visibleQuarries.length > 0 &&
+                (activeTab === 'tab-dashboard' ||
+                  activeTab === 'tab-downloads' ||
+                  activeTab === 'tab-flights' ||
+                  is3DTab ||
+                  isWebTab);
+              const showMobileFlightSelector =
+                activeTab === 'tab-dashboard' ||
+                activeTab === 'tab-downloads' ||
+                is3DTab ||
+                isWebTab;
+
+              if (!showMobileQuarrySelector && !showMobileFlightSelector) return null;
+
+              const mobileWebFlightId = (() => {
+                if (!isWebTab) return null;
+                if (
+                  selectedWebFlightId !== null &&
+                  headerSortedSurveys.some((s) => s.id === selectedWebFlightId)
+                ) {
+                  return selectedWebFlightId;
+                }
+                if (activeFlight && normalizeFlightWebUrl(activeFlight.webUrl)) {
+                  return activeFlight.id;
+                }
+                const firstWithWeb = headerSortedSurveys.find((s) =>
+                  Boolean(normalizeFlightWebUrl(s.webUrl))
+                );
+                return firstWithWeb?.id ?? activeFlight?.id ?? headerSortedSurveys[0]?.id ?? null;
+              })();
+
+              return (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {showMobileQuarrySelector && (
+                    <QuarrySelect
+                      variant="mobileCompact"
+                      maxWidthClass={showMobileFlightSelector ? 'max-w-[105px]' : 'max-w-[175px]'}
+                      quarries={visibleQuarries}
+                      value={
+                        is3DTab
+                          ? viewer3DQuarry?.id || ''
+                          : isAllQuarries
+                            ? 'all'
+                            : activeQuarry?.id || ''
+                      }
+                      allowAll={!is3DTab}
+                      disabled={visibleQuarries.length === 0}
+                      onChange={(selection) => {
+                        if (isWebTab) {
+                          setSelectedWebFlightId(null);
+                        }
+                        handleQuarryChange(selection);
+                      }}
+                      title={
+                        visibleQuarries.length === 1
+                          ? visibleQuarries[0].name
+                          : is3DTab
+                            ? 'En el Visor 3D solo se visualiza una explotación a la vez'
+                            : 'Seleccionar una explotación o todas las asignadas'
+                      }
+                    />
+                  )}
+                  {showMobileFlightSelector &&
+                    (is3DTab ? (
+                      <MultiFlightSelect
+                        variant="mobileCompact"
+                        maxWidthClass={showMobileQuarrySelector ? 'max-w-[115px]' : 'max-w-[175px]'}
+                        flights={headerSortedViewer3DSurveys}
+                        zones={viewer3DZones}
+                        mode="custom_flights"
+                        customModeValue="custom_flights"
+                        selectedFlightIds={viewer3DFlight ? [viewer3DFlight.id] : []}
+                        disabled={viewer3DSurveys.length === 0}
+                        emptyLabel="Sin vuelos"
+                        title="Seleccionar vuelo para el Visor 3D"
+                        presets={[]}
+                        onSelectPreset={() => {}}
+                        onToggleFlight={(flightId) => handleActivateFlight(flightId)}
+                        onSelectSingle={(flightId) => handleActivateFlight(flightId)}
+                      />
+                    ) : isWebTab ? (
+                      <MultiFlightSelect
+                        variant="mobileCompact"
+                        maxWidthClass={showMobileQuarrySelector ? 'max-w-[115px]' : 'max-w-[175px]'}
+                        flights={headerSortedSurveys}
+                        zones={isSingleZoneQuarry ? [] : currentQuarryZones}
+                        mode="custom_flights"
+                        customModeValue="custom_flights"
+                        selectedFlightIds={mobileWebFlightId ? [mobileWebFlightId] : []}
+                        disabled={currentSurveys.length === 0}
+                        emptyLabel="Sin vuelos"
+                        title="Seleccionar vuelo para el Visor Web"
+                        presets={[]}
+                        onSelectPreset={() => {}}
+                        onToggleFlight={(flightId) => {
+                          const target = currentSurveyByIdMap.get(flightId);
+                          if (target) {
+                            handleOpenFlightWeb(target);
+                          } else {
+                            setSelectedWebFlightId(flightId);
+                            handleActivateFlight(flightId);
+                          }
+                        }}
+                        onSelectSingle={(flightId) => {
+                          const target = currentSurveyByIdMap.get(flightId);
+                          if (target) {
+                            handleOpenFlightWeb(target);
+                          } else {
+                            setSelectedWebFlightId(flightId);
+                            handleActivateFlight(flightId);
+                          }
+                        }}
+                      />
+                    ) : (
+                      <MultiFlightSelect
+                        variant="mobileCompact"
+                        maxWidthClass={showMobileQuarrySelector ? 'max-w-[115px]' : 'max-w-[175px]'}
+                        flights={headerSortedSurveys}
+                        zones={isSingleZoneQuarry ? [] : currentQuarryZones}
+                        mode={isAllFlights ? 'all' : 'custom_flights'}
+                        customModeValue="custom_flights"
+                        selectedFlightIds={headerFlightSelectionIds}
+                        disabled={currentSurveys.length === 0}
+                        emptyLabel="Sin vuelos"
+                        title="Seleccionar un vuelo, varios vuelos o todos los vuelos"
+                        presets={
+                          currentSurveys.length > 1
+                            ? [
+                                {
+                                  value: 'all',
+                                  label: `Todos los vuelos (${currentSurveys.length})`,
+                                },
+                              ]
+                            : []
+                        }
+                        onSelectPreset={(preset) => {
+                          if (preset === 'all') {
+                            handleActivateFlight('all');
+                          }
+                        }}
+                        onToggleFlight={handleToggleHeaderFlight}
+                        onSelectSingle={(flightId) => handleActivateFlight(flightId)}
+                        onClear={handleResetHeaderFlightToFirst}
+                        clearLabel="Limpiar"
+                        clearTitle="Limpiar selección y seleccionar el primer vuelo del listado"
+                      />
+                    ))}
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
 
-      {/* MOBILE CONTEXT BAR (< md, scrolls naturally with content so sticky chrome stays <= 15% of viewport) */}
-      <div className="md:hidden border-b border-gray-800 bg-[#0d1320] px-3 py-2 space-y-2 shrink-0">
-        <button
-          type="button"
-          onClick={() => setMobileContextOpen((prev) => !prev)}
-          className="w-full min-h-[44px] flex items-center justify-between gap-2.5 bg-[#0b0f17] border border-gray-700/90 rounded-xl px-3 py-2 text-left transition active:scale-[0.99] cursor-pointer"
-          aria-expanded={mobileContextOpen}
-        >
-          <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            <div className="w-8 h-8 rounded-lg bg-blue-600/20 border border-blue-500/40 flex items-center justify-center overflow-hidden shrink-0">
-              {activeClient?.logoUrl ? (
-                <img
-                  src={activeClient.logoUrl}
-                  alt={activeClient.name}
-                  className="w-full h-full object-contain bg-white/95 p-0.5"
-                />
-              ) : (
-                <Layers className="w-4 h-4 text-blue-400" />
-              )}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="text-xs font-bold text-white truncate">
-                {activeTab === 'tab-viewer3d'
-                  ? viewer3DQuarry?.name || 'Sin explotación'
-                  : isAllQuarries
-                    ? `Todas (${visibleQuarries.length} explot.)`
-                    : activeQuarry?.name || 'Sin explotación'}
-              </div>
-              <div className="flex items-center gap-1.5 text-[11px] truncate">
-                {activeClient && (
-                  <>
-                    <span className="text-amber-300 font-semibold truncate max-w-[115px]">
-                      {activeClient.name}
-                    </span>
-                    <span className="text-gray-500" aria-hidden="true">·</span>
-                  </>
-                )}
-                <span className="text-emerald-300 font-semibold truncate">
-                  {activeTab === 'tab-viewer3d'
-                    ? viewer3DFlight
-                      ? `${formatDateEu(viewer3DFlight.surveyDate)} · ${viewer3DFlight.notes?.trim() || viewer3DFlight.flightCode}`
-                      : 'Sin vuelo'
-                    : isAllFlights
-                      ? `Todos (${currentSurveys.length})`
-                      : isMultiFlights
-                        ? `${headerSelectedSurveys.length} vuelos`
-                        : activeFlight
-                          ? `${formatDateEu(activeFlight.surveyDate)} · ${activeFlight.notes?.trim() || activeFlight.flightCode}`
-                          : 'Sin vuelo'}
-                </span>
-              </div>
-            </div>
-          </div>
-          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-blue-500/15 border border-blue-500/35 text-[11px] font-semibold text-blue-300 shrink-0">
-            <span>{mobileContextOpen ? 'Ocultar' : 'Cambiar'}</span>
-            <ChevronDown
-              className={`w-3.5 h-3.5 transition-transform ${mobileContextOpen ? 'rotate-180' : ''}`}
-            />
-          </span>
-        </button>
 
-        {mobileContextOpen && (
-          <div className="space-y-2 pb-1">
-            {authenticatedRole === 'admin' && (() => {
-              const switcherClient =
-                adminSelectedClientId === 'all'
-                  ? null
-                  : clients.find((c) => c.id === adminSelectedClientId) || null;
-              return (
-                <div className="w-full min-w-0 flex items-center gap-2.5 bg-[#0b0f17] border border-amber-500/55 rounded-xl px-3 py-2 min-h-[50px]">
-                  <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-500/40 flex items-center justify-center overflow-hidden shrink-0">
-                    {switcherClient?.logoUrl ? (
-                      <img
-                        src={switcherClient.logoUrl}
-                        alt={switcherClient.name}
-                        className="w-full h-full object-contain bg-white/95 p-0.5"
-                      />
-                    ) : (
-                      <Building className="w-4 h-4 text-amber-400" />
-                    )}
-                  </div>
-                  <div className="flex flex-col min-w-0 flex-1">
-                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-400 leading-none mb-1">
-                      Cliente
-                    </span>
-                    <ClientSelect
-                      clients={clients}
-                      value={adminSelectedClientId}
-                      onChange={handleAdminClientChange}
-                      align="left"
-                      title="Seleccionar cliente para visualizar exclusivamente sus explotaciones y datos"
-                    />
-                  </div>
-                </div>
-              );
-            })()}
-
-            <div className="w-full min-w-0 flex items-center gap-2.5 bg-[#0b0f17] border border-blue-500/55 rounded-xl px-3 py-2 min-h-[50px]">
-              <div className="w-8 h-8 rounded-lg bg-blue-500/15 border border-blue-500/40 flex items-center justify-center shrink-0">
-                <Layers className="w-4 h-4 text-blue-400" />
-              </div>
-              <div className="flex flex-col min-w-0 flex-1">
-                <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-400 leading-none mb-1">
-                  Explotación
-                </span>
-                <QuarrySelect
-                  quarries={visibleQuarries}
-                  value={
-                    activeTab === 'tab-viewer3d'
-                      ? viewer3DQuarry?.id || ''
-                      : isAllQuarries
-                      ? 'all'
-                      : activeQuarry?.id || ''
-                  }
-                  allowAll={activeTab !== 'tab-viewer3d'}
-                  disabled={visibleQuarries.length === 0}
-                  onChange={handleQuarryChange}
-                  align="left"
-                  title={
-                    activeTab === 'tab-viewer3d'
-                      ? 'En el Visor 3D solo se visualiza una explotación a la vez'
-                      : 'Seleccionar una explotación o todas las asignadas'
-                  }
-                />
-              </div>
-            </div>
-
-            <div className="w-full min-w-0 flex items-center gap-2.5 bg-[#0b0f17] border border-emerald-500/55 rounded-xl px-3 py-2 min-h-[50px]">
-              <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center shrink-0">
-                <Plane className="w-4 h-4 text-emerald-400" />
-              </div>
-              <div className="flex flex-col min-w-0 flex-1">
-                <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400 leading-none mb-1">
-                  Vuelo
-                </span>
-                {activeTab === 'tab-viewer3d' ? (
-                  <select
-                    value={viewer3DFlight?.id || ''}
-                    disabled={viewer3DSurveys.length === 0}
-                    onChange={(e) => handleActivateFlight(parseInt(e.target.value, 10))}
-                    className="bg-transparent text-emerald-300 font-bold text-sm leading-tight focus:outline-none cursor-pointer w-full min-w-0 truncate disabled:opacity-50"
-                  >
-                    {headerSortedViewer3DSurveys.length === 0 ? (
-                      <option value="" className="bg-[#111827] text-gray-400">
-                        Sin vuelos registrados
-                      </option>
-                    ) : (
-                      headerSortedViewer3DSurveys.map((f) => (
-                        <option key={f.id} value={f.id} className="bg-[#111827] text-white">
-                          {formatDateEu(f.surveyDate)} · {f.notes?.trim() || f.flightCode}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                ) : (
-                  <MultiFlightSelect
-                    flights={headerSortedSurveys}
-                    zones={currentQuarryZones}
-                    mode={isAllFlights ? 'all' : 'custom_flights'}
-                    customModeValue="custom_flights"
-                    selectedFlightIds={headerFlightSelectionIds}
-                    variant="header"
-                    align="left"
-                    disabled={currentSurveys.length === 0}
-                    emptyLabel="Sin vuelos registrados"
-                    title="Seleccionar un vuelo, varios vuelos o todos los vuelos"
-                    presets={
-                      currentSurveys.length > 1
-                        ? [
-                            {
-                              value: 'all',
-                              label: `Todos los vuelos (${currentSurveys.length})`,
-                            },
-                          ]
-                        : []
-                    }
-                    onSelectPreset={(preset) => {
-                      if (preset === 'all') {
-                        handleActivateFlight('all');
-                      }
-                    }}
-                    onToggleFlight={handleToggleHeaderFlight}
-                    onSelectSingle={(flightId) => handleActivateFlight(flightId)}
-                    onClear={handleResetHeaderFlightToFirst}
-                    clearLabel="Limpiar"
-                    clearTitle="Limpiar selección y seleccionar el primer vuelo del listado"
-                  />
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
 
       {/* PANEL PRINCIPAL: Desktop Sidebar + Main Views */}
       <div className="flex flex-col md:flex-row flex-1 min-w-0 overflow-x-clip">
@@ -4255,7 +4649,7 @@ export default function App() {
                   className={`w-full flex items-center ${
                     isSidebarCollapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2.5 text-left'
                   } rounded-lg text-sm font-medium transition cursor-pointer ${activeTab === 'tab-viewer3d'
-                    ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
+                    ? 'bg-blue-500/15 text-blue-400 border border-blue-500/30'
                     : 'text-gray-400 hover:bg-gray-800 hover:text-white'
                     }`}
                 >
@@ -4291,7 +4685,7 @@ export default function App() {
                   className={`w-full flex items-center ${
                     isSidebarCollapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2.5 text-left'
                   } rounded-lg text-sm font-medium transition cursor-pointer ${activeTab === 'tab-web-viewer'
-                    ? 'bg-fuchsia-500/15 text-fuchsia-300 border border-fuchsia-500/30'
+                    ? 'bg-blue-500/15 text-blue-400 border border-blue-500/30'
                     : 'text-gray-400 hover:bg-gray-800 hover:text-white'
                     }`}
                 >
@@ -4312,7 +4706,7 @@ export default function App() {
                     className={`w-full flex items-center ${
                       isSidebarCollapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2.5 text-left'
                     } rounded-lg text-sm font-medium transition cursor-pointer ${activeTab === 'tab-clients-admin'
-                      ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
+                      ? 'bg-blue-500/15 text-blue-400 border border-blue-500/30'
                       : 'text-gray-400 hover:bg-gray-800 hover:text-white'
                       }`}
                   >
@@ -4330,7 +4724,7 @@ export default function App() {
                     className={`w-full flex items-center ${
                       isSidebarCollapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2.5 text-left'
                     } rounded-lg text-sm font-medium transition cursor-pointer ${activeTab === 'tab-settings'
-                      ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                      ? 'bg-blue-500/15 text-blue-400 border border-blue-500/30'
                       : 'text-gray-400 hover:bg-gray-800 hover:text-white'
                       }`}
                   >
@@ -4354,7 +4748,7 @@ export default function App() {
                 >
                   {(loggedUserName || 'ID').slice(0, 2)}
                 </div>
-                <span className="text-[10px] font-mono text-cyan-400 font-semibold">v6.50</span>
+                <span className="text-[10px] font-mono text-cyan-400 font-semibold">v7.00</span>
               </div>
             ) : (
               <>
@@ -4379,7 +4773,7 @@ export default function App() {
                     <span className="text-blue-500">INGEO</span>
                     <span className="text-amber-500">DRON</span>
                   </span>
-                  <span className="text-cyan-400 font-semibold">v6.50</span>
+                  <span className="text-cyan-400 font-semibold">v7.00</span>
                 </div>
               </>
             )}
@@ -4436,12 +4830,11 @@ export default function App() {
                   }`}
                 >
                   <div className="min-w-0 flex-1">
-                    <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-1.5 min-w-0 leading-snug">
-                      <Plane className="w-4 h-4 text-blue-500 shrink-0" />
-                      <span className="truncate">
-                        Histórico de Vuelos{' '}
-                        <span className="text-blue-400">
-                          ·{' '}
+                    <h2 className="text-sm sm:text-base font-bold text-white flex items-start gap-1.5 min-w-0 leading-snug">
+                      <Plane className="w-4 h-4 text-blue-500 shrink-0 mt-0.5" />
+                      <span className="min-w-0 flex-1 leading-tight">
+                        Histórico de Vuelos
+                        <span className="block text-[16px] font-semibold text-blue-400 truncate mt-0.5">
                           {isAllQuarries
                             ? `Todas (${scopedQuarries.length})`
                             : activeQuarry?.name || 'Explotación Activa'}
@@ -4505,7 +4898,7 @@ export default function App() {
                 </div>
 
                 {/* Admin Zone Management Strip inside Flights Tab */}
-                {authenticatedRole === 'admin' && currentUserRole === 'admin' && currentQuarryZones.length > 0 && (
+                {authenticatedRole === 'admin' && currentUserRole === 'admin' && !isSingleZoneQuarry && currentQuarryZones.length > 0 && (
                   <div className="flex flex-wrap items-center gap-2 mb-4 bg-[#0b0f17]/60 p-2.5 rounded-xl border border-gray-800 text-xs">
                     <span className="text-xs text-gray-400 font-medium mr-1 flex items-center gap-1.5">
                       <Layers className="w-3.5 h-3.5 text-cyan-400" /> Zonas ({currentQuarryZones.length}):
@@ -4551,7 +4944,8 @@ export default function App() {
                     sortedDisplayedSurveys.flatMap((s) => getSurveyZoneIds(s))
                   );
                   const showFlightsZoneColumn =
-                    currentQuarryZones.length > 1 || flightsDistinctZoneIds.size > 1;
+                    !isSingleZoneQuarry &&
+                    (currentQuarryZones.length > 1 || flightsDistinctZoneIds.size > 1);
                   return (
                     <>
                       {/* Mobile Flight Cards (< md) */}
@@ -4582,11 +4976,20 @@ export default function App() {
                                 zonePhotoEntries.length +
                                 linkedZoneBasePhotos.length;
                             const isAdminActions = authenticatedRole === 'admin' && currentUserRole === 'admin';
+                            const isFlightSelected =
+                              !isAllFlights &&
+                              (isMultiFlights
+                                ? headerSelectedSurveyIds.has(flight.id)
+                                : activeFlight?.id === flight.id);
 
                             return (
                               <article
                                 key={`m-flight-${flight.id}`}
-                                className="flight-row-hover transition-colors bg-[#0b0f17]/90 border border-gray-800 rounded-xl px-2.5 py-2 space-y-2"
+                                className={`flight-row-hover transition-colors rounded-xl px-2.5 py-2 space-y-2 border ${
+                                  isFlightSelected
+                                    ? 'bg-emerald-950/20 border-emerald-500/60 ring-1 ring-emerald-500/30'
+                                    : 'bg-[#0b0f17]/90 border-gray-800'
+                                }`}
                               >
                                 <div className="flex items-start justify-between gap-2">
                                   <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -4610,9 +5013,19 @@ export default function App() {
                                       </button>
                                     )}
 
-                                    <div className="min-w-0 flex-1">
-                                      <h3 className="text-[13px] font-bold text-white leading-tight truncate">
-                                        {flight.notes || `Misión ${flight.flightCode}`}
+                                    <button
+                                      type="button"
+                                      onClick={() => handleActivateFlight(flight.id)}
+                                      className="min-w-0 flex-1 text-left bg-transparent cursor-pointer"
+                                      title={`Activar vuelo ${flight.flightCode} en toda la aplicación`}
+                                    >
+                                      <h3 className="text-[13px] font-bold text-white leading-tight truncate flex items-center gap-1.5">
+                                        <span className="truncate">{flight.notes || `Misión ${flight.flightCode}`}</span>
+                                        {isFlightSelected && (
+                                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[9px] font-bold uppercase shrink-0">
+                                            Activo
+                                          </span>
+                                        )}
                                       </h3>
                                       <div className="flex items-center gap-1.5 mt-0.5 text-[11px] font-mono min-w-0">
                                         <span className="text-sky-300 inline-flex items-center gap-1 shrink-0 font-semibold">
@@ -4625,7 +5038,7 @@ export default function App() {
                                           <span className="truncate">{flight.flightCode}</span>
                                         </span>
                                       </div>
-                                    </div>
+                                    </button>
                                   </div>
 
                                   <button
@@ -4808,14 +5221,29 @@ export default function App() {
                               zonePhotoEntries.length +
                               linkedZoneBasePhotos.length;
 
+                          const isFlightSelected =
+                            !isAllFlights &&
+                            (isMultiFlights
+                              ? headerSelectedSurveyIds.has(flight.id)
+                              : activeFlight?.id === flight.id);
+
                           return (
                             <tr
                               key={flight.id}
-                              className="flight-row-hover transition-colors odd:bg-[#0a0f1a]/80 even:bg-[#1a2436]"
+                              className={`flight-row-hover transition-colors ${
+                                isFlightSelected
+                                  ? 'bg-emerald-950/25 ring-1 ring-inset ring-emerald-500/45'
+                                  : 'odd:bg-[#0a0f1a]/80 even:bg-[#1a2436]'
+                              }`}
                             >
                               <td className="hidden md:table-cell p-2.5 lg:p-3 whitespace-nowrap">
-                                <div className="flex items-center gap-2">
-                                  <div className="p-1.5 rounded-lg shrink-0 bg-gray-800 text-blue-400">
+                                <button
+                                  type="button"
+                                  onClick={() => handleActivateFlight(flight.id)}
+                                  className="flex items-center gap-2 bg-transparent cursor-pointer text-left"
+                                  title={`Activar vuelo ${flight.flightCode} en toda la aplicación`}
+                                >
+                                  <div className={`p-1.5 rounded-lg shrink-0 ${isFlightSelected ? 'bg-emerald-500/20 text-emerald-300' : 'bg-gray-800 text-blue-400'}`}>
                                     <Plane className="w-3.5 h-3.5" />
                                   </div>
                                   <span
@@ -4824,7 +5252,7 @@ export default function App() {
                                   >
                                     {flight.flightCode}
                                   </span>
-                                </div>
+                                </button>
                               </td>
                               <td className="px-2 py-2.5 md:p-2.5 lg:p-3 font-semibold text-white max-w-[165px] sm:max-w-[230px] md:max-w-none">
                                 <div className="md:hidden flex items-center gap-1.5 text-[11px] font-mono text-sky-300 mb-0.5">
@@ -4832,9 +5260,19 @@ export default function App() {
                                   <span className="text-gray-400">· {formatDateEu(flight.surveyDate)}</span>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <span className="text-white text-xs md:text-sm font-bold truncate md:whitespace-normal block">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleActivateFlight(flight.id)}
+                                    className="text-white hover:text-emerald-300 text-xs md:text-sm font-bold truncate md:whitespace-normal block text-left bg-transparent cursor-pointer transition"
+                                    title={`Activar vuelo ${flight.flightCode} en toda la aplicación`}
+                                  >
                                     {flight.notes || `Misión ${flight.flightCode}`}
-                                  </span>
+                                  </button>
+                                  {isFlightSelected && (
+                                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold uppercase shrink-0">
+                                      Activo
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="md:hidden flex flex-wrap items-center gap-1 mt-1 text-[10px] font-normal">
                                   {showFlightsZoneColumn && (linkedZones.length > 0 || linkedZoneIds.length > 0) && (
@@ -5118,10 +5556,14 @@ export default function App() {
                           <span>
                             Vuelos sel.: <strong className="text-emerald-400">{headerSelectedSurveys.length}</strong>
                           </span>
-                          <span>•</span>
-                          <span>
-                            Zonas: <strong className="text-emerald-400">{currentQuarryZones.length}</strong>
-                          </span>
+                          {!isSingleZoneQuarry && (
+                            <>
+                              <span>•</span>
+                              <span>
+                                Zonas: <strong className="text-emerald-400">{currentQuarryZones.length}</strong>
+                              </span>
+                            </>
+                          )}
                           <span>•</span>
                           <span>
                             Acopios: <strong className="text-cyan-400">{tableFilteredStockpiles.length}</strong>
@@ -5134,7 +5576,7 @@ export default function App() {
                           </span>
                           <span>•</span>
                           <span>
-                            Operador: <strong className="text-cyan-400">{activeFlight?.operator || 'INGEODRON'}</strong>
+                            Operador: <strong className="text-cyan-400">{activeFlight?.operator || 'INGEDRON'}</strong>
                           </span>
                         </>
                       )}
@@ -5151,82 +5593,6 @@ export default function App() {
                 </button>
               </div>
 
-              {/* 4 Executive KPI Cards (hidden on mobile < md, visible on tablet/desktop) */}
-              <div className="hidden md:grid md:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
-                <div className="glass-panel p-3 sm:p-4 rounded-xl border border-gray-800 relative overflow-hidden group hover:border-blue-500/40 transition">
-                  <div className="flex items-center justify-between text-[10px] sm:text-xs text-gray-400 font-medium uppercase tracking-wider gap-1">
-                    <span className="truncate">Volumen Relleno</span>
-                    <span className="px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-400 text-[10px] font-bold shrink-0">+R</span>
-                  </div>
-                  <h3 className="text-base sm:text-xl lg:text-2xl font-bold text-white mt-1 sm:mt-1.5 code-font">
-                    +{formatEsNumber(totals.totalFill)} <span className="text-[11px] sm:text-xs font-normal text-gray-400">m³</span>
-                  </h3>
-                  <span className="text-[10px] sm:text-[11px] text-gray-400 mt-1 block truncate">
-                    Desm.: <strong className="text-red-400 font-semibold">-{formatEsNumber(totals.totalCut)} m³</strong>
-                  </span>
-                </div>
-
-                <div className="glass-panel p-3 sm:p-4 rounded-xl border border-gray-800 relative overflow-hidden group hover:border-emerald-500/40 transition">
-                  <div className="flex items-center justify-between text-[10px] sm:text-xs text-gray-400 font-medium uppercase tracking-wider gap-1">
-                    <span className="truncate">Balance Neto</span>
-                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 text-[10px] font-bold shrink-0">ΔV</span>
-                  </div>
-                  <h3 className="text-base sm:text-xl lg:text-2xl font-bold text-white mt-1 sm:mt-1.5 code-font">
-                    {formatEsNumber(totals.totalFill - totals.totalCut)} <span className="text-[11px] sm:text-xs font-normal text-gray-400">m³</span>
-                  </h3>
-                  <span className="text-[10px] sm:text-[11px] text-emerald-400 mt-1 block font-medium truncate">
-                    {tableFilteredStockpiles.length} acopios · {currentQuarryZones.length} zonas
-                  </span>
-                </div>
-
-                <div className="glass-panel p-3 sm:p-4 rounded-xl border border-gray-800 relative overflow-hidden group hover:border-cyan-500/40 transition">
-                  <div className="flex items-center justify-between text-[10px] sm:text-xs text-gray-400 font-medium uppercase tracking-wider gap-1">
-                    <span className="truncate">Tonelaje Est.</span>
-                    <span className="px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-400 text-[10px] font-bold shrink-0">t</span>
-                  </div>
-                  <h3 className="text-base sm:text-xl lg:text-2xl font-bold text-white mt-1 sm:mt-1.5 code-font">
-                    {formatEsNumber(totals.totalTonnage, { maxDecimals: 1 })} <span className="text-[11px] sm:text-xs font-normal text-gray-400">t</span>
-                  </h3>
-                  <span className="text-[10px] sm:text-[11px] text-cyan-400 mt-1 block truncate">
-                    Dens.: {totals.totalFill > 0 ? formatEsNumber(totals.totalTonnage / totals.totalFill, 2) : '1,68'} t/m³
-                  </span>
-                </div>
-
-                <div className="glass-panel p-3 sm:p-4 rounded-xl border border-gray-800 relative overflow-hidden group hover:border-purple-500/40 transition">
-                  <div className="flex items-center justify-between text-[10px] sm:text-xs text-gray-400 font-medium uppercase tracking-wider gap-1">
-                    <span className="truncate">Vuelo Activo</span>
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
-                  </div>
-                  <h3 className="text-sm sm:text-lg lg:text-xl font-bold text-white mt-1 sm:mt-1.5 truncate">
-                    {isAllFlights
-                      ? `Todos (${currentSurveys.length})`
-                      : isMultiFlights
-                        ? `${headerSelectedSurveys.length} vuelos`
-                        : activeFlight
-                          ? activeFlight.flightCode
-                          : 'Sin vuelos'}
-                  </h3>
-                  <div className="flex items-center justify-between gap-1 mt-1 text-[10px] sm:text-[11px]">
-                    <span className="text-gray-400 truncate">
-                      {isAllFlights
-                        ? `${currentStockpiles.length} acopios`
-                        : isMultiFlights
-                          ? headerMultiFlightPreview
-                          : activeFlight?.surveyDate
-                            ? formatDateEu(activeFlight.surveyDate)
-                            : 'Sin fecha'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('tab-flights')}
-                      className="text-blue-400 hover:text-blue-300 font-semibold cursor-pointer shrink-0"
-                    >
-                      Cambiar
-                    </button>
-                  </div>
-                </div>
-              </div>
-
               {/* Full-width Stockpiles breakdown + Official PDF Report below */}
               <div className="space-y-6">
                 {/* Table of Stockpiles per Zone/Flight */}
@@ -5235,10 +5601,15 @@ export default function App() {
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                       <div>
                         <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-1.5 leading-tight">
-                          <CubesIcon className="w-4 h-4 text-blue-500 shrink-0" /> Desglose de Acopios por Zona y Vuelo
+                          <CubesIcon className="w-4 h-4 text-blue-500 shrink-0" />{' '}
+                          {isSingleZoneQuarry
+                            ? 'Desglose de Acopios por Vuelo'
+                            : 'Desglose de Acopios por Zona y Vuelo'}
                         </h2>
                         <p className="hidden md:block text-[11px] text-gray-400 mt-0.5">
-                          Explotación única → Zonas únicas → Vuelos → 1 o varios Acopios medidos
+                          {isSingleZoneQuarry
+                            ? 'Explotación (zona única) → Vuelos → 1 o varios Acopios medidos'
+                            : 'Explotación única → Zonas únicas → Vuelos → 1 o varios Acopios medidos'}
                         </p>
                       </div>
 
@@ -5278,13 +5649,15 @@ export default function App() {
                             >
                               <FileText className="w-3.5 h-3.5" /> Importar PDF
                             </button>
-                            <button
-                              type="button"
-                              onClick={handleOpenAddZone}
-                              className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-cyan-300 border border-gray-700 text-xs font-semibold rounded-lg flex items-center gap-1 transition cursor-pointer"
-                            >
-                              <Plus className="w-3.5 h-3.5" /> Nueva Zona
-                            </button>
+                            {!isSingleZoneQuarry && (
+                              <button
+                                type="button"
+                                onClick={handleOpenAddZone}
+                                className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-cyan-300 border border-gray-700 text-xs font-semibold rounded-lg flex items-center gap-1 transition cursor-pointer"
+                              >
+                                <Plus className="w-3.5 h-3.5" /> Nueva Zona
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() =>
@@ -5319,13 +5692,25 @@ export default function App() {
                         >
                           <button
                             type="button"
+                            onClick={() => setPdfReportType('simple')}
+                            className={`px-2 py-1 rounded-md font-semibold transition cursor-pointer flex items-center gap-1 ${
+                              pdfReportType === 'simple'
+                                ? 'bg-emerald-600 text-white shadow-sm'
+                                : 'text-gray-400 hover:text-white'
+                            }`}
+                            title="Informe PDF simple (misma plantilla sin el capítulo de Resumen Individual por Vuelo, Zona y Acopio)"
+                          >
+                            <FileText className="w-3 h-3" /> Simple
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => setPdfReportType('standard')}
                             className={`px-2 py-1 rounded-md font-semibold transition cursor-pointer flex items-center gap-1 ${
                               pdfReportType === 'standard'
                                 ? 'bg-blue-600 text-white shadow-sm'
                                 : 'text-gray-400 hover:text-white'
                             }`}
-                            title="Informe PDF estándar (formato actual sin fotografías)"
+                            title="Informe PDF estándar (formato completo con resumen individual sin fotografías)"
                           >
                             <FileText className="w-3 h-3" /> Estándar
                           </button>
@@ -5345,12 +5730,14 @@ export default function App() {
                         <button
                           type="button"
                           disabled={isGeneratingPdf || tableFilteredSurveys.length === 0 || tableFilteredZones.length === 0}
-                          onClick={() => handleGenerateZonePdf(undefined, undefined, false, pdfReportType)}
+                          onClick={() => handleRequestZonePdf(pdfReportType)}
                           className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-[11px] leading-tight font-semibold rounded-lg shadow flex items-center gap-1 transition cursor-pointer"
                           title={
                             pdfReportType === 'photographic'
                               ? 'Descargar Informe Fotográfico PDF con miniaturas de los acopios'
-                              : 'Descargar Informe Técnico PDF estándar con los datos visibles en la tabla según los filtros'
+                              : pdfReportType === 'simple'
+                                ? 'Descargar Informe Simple PDF (misma plantilla sin Resumen Individual por Vuelo, Zona y Acopio)'
+                                : 'Descargar Informe Técnico PDF estándar con los datos visibles en la tabla según los filtros'
                           }
                         >
                           <FileText className="w-3 h-3 shrink-0" />{' '}
@@ -5358,7 +5745,9 @@ export default function App() {
                             ? 'Generando...'
                             : pdfReportType === 'photographic'
                               ? 'PDF Fotográfico'
-                              : 'Reporte PDF'}
+                              : pdfReportType === 'simple'
+                                ? 'PDF Simple'
+                                : 'Reporte PDF'}
                         </button>
                         <button
                           type="button"
@@ -5383,11 +5772,14 @@ export default function App() {
                                 {
                                   filterSummary: tableFilterSummary,
                                   fileTag: 'Tabla_Filtrada',
+                                  singleZoneMode: isSingleZoneQuarry,
                                 }
                               );
                               showToast(
                                 'Exportación Excel',
-                                `Libro Excel descargado según los filtros de la tabla (${tableFilteredStockpiles.length} ${tableFilteredStockpiles.length === 1 ? 'acopio' : 'acopios'}, ${tableFilteredSurveys.length} ${tableFilteredSurveys.length === 1 ? 'vuelo' : 'vuelos'}, ${tableFilteredZones.length} ${tableFilteredZones.length === 1 ? 'zona' : 'zonas'}).`,
+                                isSingleZoneQuarry
+                                  ? `Libro Excel descargado según los filtros de la tabla (${tableFilteredStockpiles.length} ${tableFilteredStockpiles.length === 1 ? 'acopio' : 'acopios'}, ${tableFilteredSurveys.length} ${tableFilteredSurveys.length === 1 ? 'vuelo' : 'vuelos'}).`
+                                  : `Libro Excel descargado según los filtros de la tabla (${tableFilteredStockpiles.length} ${tableFilteredStockpiles.length === 1 ? 'acopio' : 'acopios'}, ${tableFilteredSurveys.length} ${tableFilteredSurveys.length === 1 ? 'vuelo' : 'vuelos'}, ${tableFilteredZones.length} ${tableFilteredZones.length === 1 ? 'zona' : 'zonas'}).`,
                                 'success'
                               );
                             } catch (err: any) {
@@ -5402,93 +5794,7 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Zone Filter Controls: Dropdown on mobile (< md), Multi-Select Chips on tablet/desktop (>= md) */}
-                    {showZoneFilterControls && (
-                      <div className="space-y-2 mb-4 bg-[#0b0f17]/60 p-2.5 rounded-xl border border-gray-800">
-                        {/* Mobile Dropdown Selector (< md) */}
-                        <div className="md:hidden space-y-1.5">
-                          <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="text-gray-400 font-medium inline-flex items-center gap-1.5">
-                              <Sliders className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-                              Filtrar Zona(s):
-                            </span>
-                            <span className="text-[11px] font-mono text-blue-300 font-semibold">
-                              {tableFilteredZones.length} {tableFilteredZones.length === 1 ? 'zona' : 'zonas'}
-                            </span>
-                          </div>
-                          <MultiZoneSelect
-                            zones={currentQuarryZones}
-                            quarries={scopedQuarries}
-                            selectedZoneIds={selectedZoneFilterIds}
-                            onToggleZone={handleToggleZoneFilter}
-                            onSelectAll={() => setSelectedZoneFilterIds([])}
-                            onSelectSingle={handleSelectSingleZoneFilter}
-                            disabled={currentQuarryZones.length === 0}
-                            align="left"
-                            title="Seleccionar una, varias o todas las zonas"
-                          />
-                        </div>
 
-                        {/* Tablet & Desktop Multi-Select Chips (>= md) */}
-                        <div className="hidden md:flex flex-wrap items-center gap-2">
-                          <span className="text-xs text-gray-400 font-medium mr-1 flex items-center gap-1 whitespace-nowrap">
-                            <Sliders className="w-3.5 h-3.5 text-blue-500" /> Filtrar Zona(s):
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setSelectedZoneFilterIds([])}
-                            className={`px-2.5 py-1 text-xs rounded-lg font-medium transition cursor-pointer whitespace-nowrap shrink-0 ${
-                              selectedZoneFilterIds.length === 0
-                                ? 'bg-blue-600 text-white'
-                                : 'bg-[#0b0f17] text-gray-300 border border-gray-700 hover:bg-gray-800'
-                            }`}
-                          >
-                            Todas las Zonas
-                          </button>
-                          {currentQuarryZones.map((z) => {
-                            const isZoneSelected = selectedZoneFilterIds.includes(z.id);
-                            return (
-                              <div key={z.id} className="inline-flex items-center gap-0.5">
-                                <button
-                                  type="button"
-                                  onClick={() => handleToggleZoneFilter(z.id)}
-                                  title={`Incluir o quitar ${z.code} — ${z.name} del filtro multi-zona`}
-                                  className={`px-2.5 py-1 text-xs rounded-lg font-medium transition cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                                    isZoneSelected
-                                      ? 'bg-blue-600 text-white shadow-sm'
-                                      : 'bg-[#0b0f17] text-gray-300 border border-gray-700 hover:bg-gray-800'
-                                  }`}
-                                >
-                                  {isZoneSelected && <Check className="w-3 h-3 shrink-0" />}
-                                  <span>{z.name}</span>
-                                </button>
-                                {currentUserRole === 'admin' && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenEditZone(z)}
-                                    className="p-1 text-cyan-400 hover:text-cyan-300 hover:bg-gray-800 rounded cursor-pointer"
-                                    title={`Editar zona ${z.name}`}
-                                  >
-                                    <Edit className="w-3 h-3" />
-                                  </button>
-                                )}
-                                {authenticatedRole === 'admin' && currentUserRole === 'admin' && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteZone(z)}
-                                    className="p-1 text-red-400 hover:text-red-300 hover:bg-red-500/15 rounded cursor-pointer"
-                                    title={`Eliminar zona ${z.name} y sus vuelos vinculados`}
-                                    aria-label={`Eliminar zona ${z.name}`}
-                                  >
-                                    <Trash2 className="w-3 h-3" />
-                                  </button>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
 
                     {/* Segmented Switcher when >= 2 flights are selected: Desglose vs Comparativa entre Vuelos */}
                     {tableFilteredSurveys.length >= 2 && (
@@ -5530,48 +5836,66 @@ export default function App() {
                         </div>
                         {stockpilesTableViewMode === 'comparison' && (
                           <span className="text-[11px] text-gray-400">
-                            Comparación cronológica por acopio y zona entre los vuelos filtrados
+                            {isSingleZoneQuarry
+                              ? 'Comparación cronológica por acopio entre los vuelos filtrados'
+                              : 'Comparación cronológica por acopio y zona entre los vuelos filtrados'}
                           </span>
                         )}
                       </div>
                     )}
 
-                    {/* Table of individual Stockpiles OR Multi-Flight Comparison Matrix */}
+                    {/* Multi-zone separation & expand/collapse controls bar when 2+ zones are active */}
+                    {isMultiZoneSeparated && (() => {
+                      const expandedCount = activeDashboardZoneKeys.filter(
+                        (k) => !isDashboardZoneCollapsed(k)
+                      ).length;
+                      const allExpanded = expandedCount === activeDashboardZoneKeys.length;
+                      const allCollapsed = expandedCount === 0;
+                      return (
+                        <div className="mt-2 pt-3 border-t border-gray-800/90 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="hidden md:flex flex-wrap items-center gap-2 text-gray-300">
+                            <Layers className="w-4 h-4 text-cyan-400 shrink-0" />
+                            <span className="font-semibold text-white">
+                              {activeDashboardZoneKeys.length} zonas en tablas separadas
+                            </span>
+                            <span className="text-gray-400">
+                              ({expandedCount}/{activeDashboardZoneKeys.length}{' '}
+                              {expandedCount === 1 ? 'desplegada' : 'desplegadas'})
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={allExpanded}
+                              onClick={() =>
+                                setAllDashboardZonesCollapsed(activeDashboardZoneKeys, false)
+                              }
+                              className="px-2.5 py-1 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/35 disabled:opacity-45 text-cyan-300 border border-cyan-500/40 text-[11px] font-semibold transition cursor-pointer disabled:cursor-default"
+                            >
+                              Desplegar todas
+                            </button>
+                            <button
+                              type="button"
+                              disabled={allCollapsed}
+                              onClick={() =>
+                                setAllDashboardZonesCollapsed(activeDashboardZoneKeys, true)
+                              }
+                              className="px-2.5 py-1 rounded-lg bg-[#0b0f17] hover:bg-gray-800 disabled:opacity-45 text-gray-300 border border-gray-700 text-[11px] font-semibold transition cursor-pointer disabled:cursor-default"
+                            >
+                              Ocultar todas
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {/* Single-zone Table (when <= 1 zone is shown, render inline inside this card) */}
+                    {!isMultiZoneSeparated && (
                     <div>
-                      {stockpilesTableViewMode === 'comparison' && tableFilteredSurveys.length >= 2 ? (
+                      {isComparisonViewActive ? (
                         (() => {
-                          const chronSurveys = [...tableFilteredSurveys].sort(
-                            (a, b) => a.surveyDate.localeCompare(b.surveyDate) || a.id - b.id
-                          );
+                          const { chronSurveys, zoneBlocks } = dashboardComparisonData;
                           const compColCount = 3 + chronSurveys.length;
-                          const zoneBlocks = tableFilteredZones
-                            .map((z) => {
-                              const zSurveys = chronSurveys.filter((s) => surveyHasZone(s, z.id));
-                              if (zSurveys.length === 0) return null;
-                              const zSurveyIds = new Set(zSurveys.map((s) => s.id));
-                              const zStockpiles = tableFilteredStockpiles.filter(
-                                (st) =>
-                                  zSurveyIds.has(st.surveyId) &&
-                                  (!st.zoneId || st.zoneId === z.id)
-                              );
-                              const compRows = buildZoneComparativeStockpiles(
-                                z,
-                                zStockpiles,
-                                zSurveys.length >= 2 ? zSurveys : chronSurveys
-                              );
-                              const quarryName = quarryByIdMap.get(z.quarryId)?.name || '';
-                              return { zone: z, zSurveys, quarryName, compRows };
-                            })
-                            .filter(
-                              (
-                                block
-                              ): block is {
-                                zone: Zone;
-                                zSurveys: Survey[];
-                                quarryName: string;
-                                compRows: ReturnType<typeof buildZoneComparativeStockpiles>;
-                              } => Boolean(block && block.compRows.length > 0)
-                            );
 
                           return (
                             <>
@@ -5620,6 +5944,7 @@ export default function App() {
                                       );
                                       return (
                                       <React.Fragment key={`comp-zone-${block.zone.id}`}>
+                                        {!isSingleZoneQuarry && (
                                         <tr className="bg-cyan-950/30 border-y border-cyan-800/60">
                                           <td colSpan={compColCount} className="px-2.5 py-2 lg:px-3">
                                             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -5687,6 +6012,7 @@ export default function App() {
                                             </div>
                                           </td>
                                         </tr>
+                                        )}
 
                                         {block.compRows.map((cRow, cIdx) => (
                                           <tr
@@ -5807,7 +6133,9 @@ export default function App() {
                         })()
                       ) : (() => {
                         const rows = tableSortedStockpileRows;
-                        const tableColCount = currentUserRole === 'admin' ? 13 : 12;
+                        const showZoneColumnInTable = !isSingleZoneQuarry;
+                        const zoneGroups = dashboardBreakdownZoneGroups;
+                        const hasAnyZones = !isSingleZoneQuarry && zoneGroups.some((g) => g.hasZone);
 
                         const sumFill = rows.reduce((acc, r) => acc + r.st.fillVolumeM3, 0);
                         const sumCut = rows.reduce((acc, r) => acc + r.st.cutVolumeM3, 0);
@@ -5824,91 +6152,26 @@ export default function App() {
                           (r) =>
                             typeof r.st.costPerTonEur === 'number' &&
                             Number.isFinite(r.st.costPerTonEur) &&
-                            r.st.costPerTonEur >= 0
+                            r.st.costPerTonEur > 0
                         );
+                        const showCostColumns = currentUserRole === 'admin' || hasAnyCost;
+                        const tableColCount =
+                          (currentUserRole === 'admin' ? 13 : 12) -
+                          (showZoneColumnInTable ? 0 : 1) -
+                          (showCostColumns ? 0 : 2);
                         const sumTotalCost =
                           Math.round(
                             rows.reduce((acc, r) => {
                               if (
                                 typeof r.st.costPerTonEur === 'number' &&
                                 Number.isFinite(r.st.costPerTonEur) &&
-                                r.st.costPerTonEur >= 0
+                                r.st.costPerTonEur > 0
                               ) {
                                 return acc + Math.abs(r.st.tonnageEst || 0) * r.st.costPerTonEur;
                               }
                               return acc;
                             }, 0) * 100
                           ) / 100;
-
-                        interface ZoneTableGroup {
-                          key: string;
-                          hasZone: boolean;
-                          label: string;
-                          codeLabel: string;
-                          quarryLabel: string;
-                          sortKey: string;
-                          zones: Zone[];
-                          rows: typeof rows;
-                        }
-
-                        const groupsMap = new Map<string, ZoneTableGroup>();
-                        rows.forEach((row) => {
-                          const linkedZones =
-                            row.zones && row.zones.length > 0
-                              ? row.zones
-                              : row.zone
-                                ? [row.zone]
-                                : [];
-                          const sortedLinked = [...linkedZones].sort((a, b) =>
-                            (a.code || a.name).localeCompare(b.code || b.name, 'es', { numeric: true })
-                          );
-                          const hasZone = sortedLinked.length > 0;
-                          const key = hasZone
-                            ? `zone-${sortedLinked.map((z) => z.id).sort((a, b) => a - b).join('-')}`
-                            : 'unassigned';
-                          let grp = groupsMap.get(key);
-                          if (!grp) {
-                            const label = hasZone
-                              ? sortedLinked.map((z) => z.name).join(' · ')
-                              : 'Sin zona asignada';
-                            const codeLabel = sortedLinked
-                              .map((z) => z.code)
-                              .filter(Boolean)
-                              .join(' · ');
-                            const quarryLabel = Array.from(
-                              new Set(
-                                sortedLinked
-                                  .map((z) => quarryByIdMap.get(z.quarryId)?.name)
-                                  .filter((qName): qName is string => Boolean(qName))
-                              )
-                            ).join(', ');
-                            grp = {
-                              key,
-                              hasZone,
-                              label,
-                              codeLabel,
-                              quarryLabel,
-                              sortKey: hasZone
-                                ? sortedLinked.map((z) => `${z.code} ${z.name}`).join(' ')
-                                : 'zzzz-unassigned',
-                              zones: sortedLinked,
-                              rows: [],
-                            };
-                            groupsMap.set(key, grp);
-                          }
-                          grp.rows.push(row);
-                        });
-
-                        const zoneGroups = Array.from(groupsMap.values()).sort((a, b) => {
-                          if (a.hasZone !== b.hasZone) return a.hasZone ? -1 : 1;
-                          const cmp = a.sortKey.localeCompare(b.sortKey, 'es', { numeric: true });
-                          return stockpilesTableSort?.key === 'zone' &&
-                            stockpilesTableSort.direction === 'desc'
-                            ? -cmp
-                            : cmp;
-                        });
-                        const hasAnyZones = zoneGroups.some((g) => g.hasZone);
-                        const hasMultipleZoneGroups = zoneGroups.length > 1;
 
                         return (
                           <>
@@ -5932,11 +6195,6 @@ export default function App() {
                                         )}
 
                                         {group.rows.map(({ st, survey, zone, zones: surveyZones }) => {
-                                          const areaVal =
-                                            st.areaM2 ??
-                                            Math.round(
-                                              Math.max(Math.abs(st.fillVolumeM3 || 0), Math.abs(st.cutVolumeM3 || 0)) / 6.2
-                                            );
                                           const linkedZones =
                                             surveyZones && surveyZones.length > 0
                                               ? surveyZones
@@ -5946,7 +6204,8 @@ export default function App() {
                                           const hasRowCost =
                                             typeof st.costPerTonEur === 'number' &&
                                             Number.isFinite(st.costPerTonEur) &&
-                                            st.costPerTonEur >= 0;
+                                            st.costPerTonEur > 0;
+                                          const showMobileUnitCost = currentUserRole === 'admin' || hasRowCost;
                                           const rowTotalCost = hasRowCost
                                             ? Math.round(Math.abs(st.tonnageEst || 0) * st.costPerTonEur! * 100) / 100
                                             : null;
@@ -5968,81 +6227,114 @@ export default function App() {
                                                   <h4 className="text-sm font-bold text-white leading-snug">
                                                     {st.name}
                                                   </h4>
-                                                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                                                    <button
-                                                      type="button"
-                                                      onClick={() => handleOpenEditStockpile(st)}
-                                                      className="px-2 py-0.5 rounded-md bg-blue-500/10 border border-blue-500/30 text-blue-300 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
-                                                      title="Cambiar material y densidad"
-                                                    >
-                                                      <span>{st.material}</span>
-                                                      <Sliders className="w-3 h-3 shrink-0" />
-                                                    </button>
-                                                  </div>
                                                 </div>
 
-                                                {st.photoUrl && (
+                                                <div className="flex flex-col items-end gap-1.5 shrink-0">
                                                   <button
                                                     type="button"
-                                                    onClick={() => setPreviewStockpilePhoto(st)}
-                                                    className="w-12 h-12 rounded-xl overflow-hidden border border-gray-700 hover:border-cyan-400 transition shrink-0 cursor-pointer bg-[#111827]"
-                                                    title={`Ver fotografía de ${st.name}`}
+                                                    onClick={() => handleOpenEditStockpile(st)}
+                                                    className="px-2 py-0.5 rounded-md bg-blue-500/10 border border-blue-500/30 text-blue-300 text-[11px] font-medium inline-flex items-center gap-1 max-w-[165px] cursor-pointer"
+                                                    title="Cambiar material y densidad"
                                                   >
-                                                    <img
-                                                      src={getAuthenticatedPhotoSrc(st.photoUrl)}
-                                                      alt={`Foto ${st.name}`}
-                                                      className="w-full h-full object-cover"
-                                                    />
+                                                    <span className="truncate">{st.material}</span>
+                                                    <Sliders className="w-3 h-3 shrink-0" />
                                                   </button>
-                                                )}
+
+                                                  {st.photoUrl && (
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => setPreviewStockpilePhoto(st)}
+                                                      className="w-12 h-12 rounded-xl overflow-hidden border border-gray-700 hover:border-cyan-400 transition shrink-0 cursor-pointer bg-[#111827]"
+                                                      title={`Ver fotografía de ${st.name}`}
+                                                    >
+                                                      <img
+                                                        src={getAuthenticatedPhotoSrc(st.photoUrl)}
+                                                        alt={`Foto ${st.name}`}
+                                                        className="w-full h-full object-cover"
+                                                      />
+                                                    </button>
+                                                  )}
+                                                </div>
                                               </div>
 
-                                              {/* Metrics Box (Relleno / Desmonte / Sup. / Neto) */}
-                                              <div className="bg-[#111827]/90 border border-gray-800 rounded-lg px-2 py-2 font-mono text-[11px] tabular-nums">
-                                                <div className="grid grid-cols-4 gap-1.5">
-                                                  <div className="min-w-0">
-                                                    <span className="block text-[9px] font-sans uppercase text-gray-400 truncate">
-                                                      Relleno
-                                                    </span>
-                                                    <span className="text-emerald-400 font-bold leading-tight block truncate">
-                                                      +{formatEsNumber(st.fillVolumeM3)} m³
-                                                    </span>
-                                                  </div>
-                                                  <div className="min-w-0">
-                                                    <span className="block text-[9px] font-sans uppercase text-gray-400 truncate">
-                                                      Desmonte
-                                                    </span>
-                                                    <span className="text-red-400 font-bold leading-tight block truncate">
-                                                      -{formatEsNumber(st.cutVolumeM3)} m³
-                                                    </span>
-                                                  </div>
-                                                  <div className="min-w-0">
-                                                    <span className="block text-[9px] font-sans uppercase text-gray-400 truncate">
-                                                      Sup.
-                                                    </span>
-                                                    <span className="text-purple-300 font-bold leading-tight block truncate">
-                                                      {formatEsNumber(areaVal)} m²
-                                                    </span>
-                                                  </div>
-                                                  <div className="min-w-0 text-right">
-                                                    <span className="block text-[9px] font-sans uppercase text-gray-400 truncate">
-                                                      Neto / Ton.
-                                                    </span>
-                                                    <span className="block text-blue-400 font-bold leading-tight truncate">
-                                                      {formatEsNumber(st.netVolumeM3)} m³
-                                                    </span>
-                                                    <span className="block text-[10px] text-cyan-300 font-bold leading-tight truncate">
-                                                      {formatEsNumber(st.tonnageEst, 1)} t
-                                                    </span>
-                                                  </div>
+                                              {/* Metrics Box as Table (Relleno / Desmonte / Densidad / Coste ud. / Neto) */}
+                                              <div className="bg-[#111827]/90 border border-gray-800 rounded-lg px-2.5 py-2 font-mono leading-tight tabular-nums">
+                                                <div className="overflow-x-auto touch-scroll-x">
+                                                  <table className="w-full border-collapse">
+                                                    <thead>
+                                                      <tr className="border-b border-gray-800/80 font-sans text-[9.5px] uppercase text-gray-400">
+                                                        <th className="pb-1.5 pr-1 font-semibold text-left whitespace-nowrap">
+                                                          Relleno <span className="normal-case text-gray-500">(m³)</span>
+                                                        </th>
+                                                        <th className="pb-1.5 px-1 font-semibold text-center whitespace-nowrap">
+                                                          Desmonte <span className="normal-case text-gray-500">(m³)</span>
+                                                        </th>
+                                                        <th className="pb-1.5 px-1 font-semibold text-center whitespace-nowrap">
+                                                          Densidad <span className="normal-case text-gray-500">(t/m³)</span>
+                                                        </th>
+                                                        {showMobileUnitCost && (
+                                                          <th className="pb-1.5 px-1 font-semibold text-center whitespace-nowrap">
+                                                            Coste ud. <span className="normal-case text-gray-500">(€/t)</span>
+                                                          </th>
+                                                        )}
+                                                        <th className="pb-1.5 pl-1 font-semibold text-right whitespace-nowrap">
+                                                          Neto / Ton. <span className="normal-case text-gray-500">(m³/t)</span>
+                                                        </th>
+                                                      </tr>
+                                                    </thead>
+                                                    <tbody className="text-[13px]">
+                                                      <tr>
+                                                        <td className="pt-1.5 pr-1 align-middle text-left text-emerald-400 font-bold whitespace-nowrap">
+                                                          +{formatEsNumber(st.fillVolumeM3)}
+                                                        </td>
+                                                        <td className="pt-1.5 px-1 align-middle text-center text-red-400 font-bold whitespace-nowrap">
+                                                          -{formatEsNumber(st.cutVolumeM3)}
+                                                        </td>
+                                                        <td className="pt-1.5 px-1 align-middle text-center whitespace-nowrap">
+                                                          <InlineDensityCell
+                                                            compact
+                                                            hideUnit
+                                                            align="center"
+                                                            textSizeClass="text-[13px]"
+                                                            inputWidthClass="w-[52px]"
+                                                            value={st.densityTonM3 || 1.68}
+                                                            stockpileName={st.name}
+                                                            onCommit={(nextDensity) => handleQuickUpdateStockpileDensity(st, nextDensity)}
+                                                          />
+                                                        </td>
+                                                        {showMobileUnitCost && (
+                                                          <td className="pt-1.5 px-1 align-middle text-center whitespace-nowrap">
+                                                            <InlineCostCell
+                                                              compact
+                                                              hideUnit
+                                                              align="center"
+                                                              textSizeClass="text-[13px]"
+                                                              inputWidthClass="w-[56px]"
+                                                              value={st.costPerTonEur}
+                                                              stockpileName={st.name}
+                                                              onCommit={(nextCost) => handleQuickUpdateStockpileCost(st, nextCost)}
+                                                            />
+                                                          </td>
+                                                        )}
+                                                        <td className="pt-1.5 pl-1 align-middle text-right whitespace-nowrap">
+                                                          <span className="block text-blue-400 font-bold">
+                                                            {formatEsNumber(st.netVolumeM3)}
+                                                          </span>
+                                                          <span className="block text-cyan-300 font-bold">
+                                                            {formatEsNumber(st.tonnageEst, 1)}
+                                                          </span>
+                                                        </td>
+                                                      </tr>
+                                                    </tbody>
+                                                  </table>
                                                 </div>
                                                 {rowTotalCost !== null && (
-                                                  <div className="mt-1.5 pt-1.5 border-t border-gray-800/80 flex items-center justify-end gap-1.5 text-[11px]">
+                                                  <div className="mt-1.5 pt-1.5 border-t border-gray-800/80 flex items-center justify-between gap-2">
                                                     <span className="font-sans text-[10px] uppercase text-gray-400">
-                                                      Coste:
+                                                      Coste <span className="normal-case text-gray-500">(€)</span>:
                                                     </span>
-                                                    <span className="text-emerald-300 font-bold">
-                                                      {formatEsNumber(rowTotalCost, 2)} €
+                                                    <span className="text-[13px] text-emerald-300 font-bold">
+                                                      {formatEsNumber(rowTotalCost, 2)}
                                                     </span>
                                                   </div>
                                                 )}
@@ -6143,13 +6435,15 @@ export default function App() {
                                     onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
                                     className="hidden md:table-cell p-2.5 lg:p-3"
                                   />
-                                  <SortableTh
-                                    label="Zona / Explotación"
-                                    sortKey="zone"
-                                    sortState={stockpilesTableSort}
-                                    onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
-                                    className="hidden md:table-cell p-2.5 lg:p-3"
-                                  />
+                                  {showZoneColumnInTable && (
+                                    <SortableTh
+                                      label="Zona / Explotación"
+                                      sortKey="zone"
+                                      sortState={stockpilesTableSort}
+                                      onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
+                                      className="hidden md:table-cell p-2.5 lg:p-3"
+                                    />
+                                  )}
                                   <SortableTh
                                     label="Material"
                                     sortKey="material"
@@ -6194,22 +6488,26 @@ export default function App() {
                                     align="right"
                                     className="px-2 py-2.5 md:p-2.5 lg:p-3 text-cyan-300"
                                   />
-                                  <SortableTh
-                                    label="Coste / t"
-                                    sortKey="costPerTon"
-                                    sortState={stockpilesTableSort}
-                                    onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
-                                    align="right"
-                                    className="hidden md:table-cell p-2.5 lg:p-3 text-amber-200"
-                                  />
-                                  <SortableTh
-                                    label="Coste Total"
-                                    sortKey="totalCost"
-                                    sortState={stockpilesTableSort}
-                                    onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
-                                    align="right"
-                                    className="hidden md:table-cell p-2.5 lg:p-3 text-emerald-300"
-                                  />
+                                  {showCostColumns && (
+                                    <>
+                                      <SortableTh
+                                        label="Coste / t"
+                                        sortKey="costPerTon"
+                                        sortState={stockpilesTableSort}
+                                        onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
+                                        align="right"
+                                        className="hidden md:table-cell p-2.5 lg:p-3 text-amber-200"
+                                      />
+                                      <SortableTh
+                                        label="Coste Total"
+                                        sortKey="totalCost"
+                                        sortState={stockpilesTableSort}
+                                        onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
+                                        align="right"
+                                        className="hidden md:table-cell p-2.5 lg:p-3 text-emerald-300"
+                                      />
+                                    </>
+                                  )}
                                   {currentUserRole === 'admin' && (
                                     <th className="px-2 py-2.5 md:p-2.5 lg:p-3 text-center">
                                       <span className="md:hidden">Acc.</span>
@@ -6228,46 +6526,10 @@ export default function App() {
                                   </tr>
                                 ) : (
                                   zoneGroups.map((group) => {
-                                    const gFill = group.rows.reduce((acc, r) => acc + r.st.fillVolumeM3, 0);
-                                    const gCut = group.rows.reduce((acc, r) => acc + r.st.cutVolumeM3, 0);
-                                    const gNet = gFill - gCut;
-                                    const gTon =
-                                      Math.round(
-                                        group.rows.reduce((acc, r) => acc + r.st.tonnageEst, 0) * 10
-                                      ) / 10;
-                                    const gArea = group.rows.reduce((acc, r) => {
-                                      const area =
-                                        r.st.areaM2 ??
-                                        Math.round(
-                                          Math.max(
-                                            Math.abs(r.st.fillVolumeM3 || 0),
-                                            Math.abs(r.st.cutVolumeM3 || 0)
-                                          ) / 6.2
-                                        );
-                                      return acc + area;
-                                    }, 0);
-                                    const gHasCost = group.rows.some(
-                                      (r) =>
-                                        typeof r.st.costPerTonEur === 'number' &&
-                                        Number.isFinite(r.st.costPerTonEur) &&
-                                        r.st.costPerTonEur >= 0
-                                    );
-                                    const gTotalCost =
-                                      Math.round(
-                                        group.rows.reduce((acc, r) => {
-                                          if (
-                                            typeof r.st.costPerTonEur === 'number' &&
-                                            Number.isFinite(r.st.costPerTonEur) &&
-                                            r.st.costPerTonEur >= 0
-                                          ) {
-                                            return (
-                                              acc +
-                                              Math.abs(r.st.tonnageEst || 0) * r.st.costPerTonEur
-                                            );
-                                          }
-                                          return acc;
-                                        }, 0) * 100
-                                      ) / 100;
+                                    const gNet = group.sumNet;
+                                    const gTon = group.sumTon;
+                                    const gHasCost = group.hasCost;
+                                    const gTotalCost = group.sumTotalCost;
 
                                     const groupZonesWithPhoto = group.zones.filter((z) => Boolean(z.photoUrl));
                                     const isSingleZoneGroup =
@@ -6441,23 +6703,97 @@ export default function App() {
                                                   <span className="text-gray-500">—</span>
                                                 )}
                                               </td>
+                                              {showZoneColumnInTable && (
                                               <td className="hidden md:table-cell p-2.5 lg:p-3">
-                                                {linkedZones.length > 0 ? (
-                                                  <div className="space-y-0.5">
-                                                    <div className="font-medium text-cyan-300">
-                                                      {linkedZones.map((z) => z.name).join(' · ')}
+                                                {(() => {
+                                                  const currentZoneId =
+                                                    st.zoneId && st.zoneId > 0
+                                                      ? st.zoneId
+                                                      : linkedZones[0]?.id || 0;
+                                                  const rowQuarryId =
+                                                    linkedZones[0]?.quarryId ?? activeQuarry?.id;
+                                                  const rowQuarry =
+                                                    rowQuarryId !== undefined
+                                                      ? quarryByIdMap.get(rowQuarryId)
+                                                      : activeQuarry;
+                                                  const sameQuarryZones =
+                                                    rowQuarryId !== undefined
+                                                      ? zones.filter(
+                                                          (z) =>
+                                                            z.quarryId === rowQuarryId &&
+                                                            (!rowQuarry ||
+                                                              quarryByIdMap.get(z.quarryId)
+                                                                ?.clientId === rowQuarry.clientId)
+                                                        )
+                                                      : [];
+                                                  if (
+                                                    currentUserRole === 'admin' &&
+                                                    sameQuarryZones.length > 1
+                                                  ) {
+                                                    return (
+                                                      <div className="space-y-1">
+                                                        <select
+                                                          value={currentZoneId}
+                                                          onChange={(e) => {
+                                                            const nextZId = parseInt(
+                                                              e.target.value,
+                                                              10
+                                                            );
+                                                            if (nextZId > 0) {
+                                                              void handleQuickMoveStockpileZone(
+                                                                st,
+                                                                nextZId
+                                                              );
+                                                            }
+                                                          }}
+                                                          aria-label={`Cambiar zona de ${st.name}`}
+                                                          title="Cambiar acopio a otra zona dentro de la misma cantera y cliente"
+                                                          className="w-full max-w-[230px] bg-[#0b0f17] border border-cyan-500/35 hover:border-cyan-400/70 rounded-md px-2 py-1 text-xs font-medium text-cyan-300 cursor-pointer focus:outline-none focus:ring-1 focus:ring-cyan-400"
+                                                        >
+                                                          {currentZoneId === 0 && (
+                                                            <option value={0}>
+                                                              Seleccionar zona...
+                                                            </option>
+                                                          )}
+                                                          {sameQuarryZones.map((z) => (
+                                                            <option key={z.id} value={z.id}>
+                                                              {z.name} ({z.code})
+                                                            </option>
+                                                          ))}
+                                                        </select>
+                                                        {linkedQuarries.length > 0 && (
+                                                          <div className="text-[11px] text-gray-400 truncate max-w-[230px]">
+                                                            {linkedQuarries
+                                                              .map((q) => q.name)
+                                                              .join(', ')}
+                                                          </div>
+                                                        )}
+                                                      </div>
+                                                    );
+                                                  }
+                                                  return linkedZones.length > 0 ? (
+                                                    <div className="space-y-0.5">
+                                                      <div className="font-medium text-cyan-300">
+                                                        {linkedZones.map((z) => z.name).join(' · ')}
+                                                      </div>
+                                                      <div className="text-xs text-gray-400">
+                                                        {linkedZones
+                                                          .map((z) => z.code)
+                                                          .filter(Boolean)
+                                                          .join(' · ')}
+                                                        {linkedQuarries.length > 0
+                                                          ? ` · ${linkedQuarries
+                                                              .map((q) => q.name)
+                                                              .join(', ')}`
+                                                          : ''}
+                                                      </div>
                                                     </div>
-                                                    <div className="text-xs text-gray-400">
-                                                      {linkedZones.map((z) => z.code).filter(Boolean).join(' · ')}
-                                                      {linkedQuarries.length > 0
-                                                        ? ` · ${linkedQuarries.map((q) => q.name).join(', ')}`
-                                                        : ''}
-                                                    </div>
-                                                  </div>
-                                                ) : (
-                                                  <span className="text-gray-500">—</span>
-                                                )}
+                                                  ) : (
+                                                    <span className="text-gray-500">—</span>
+                                                  );
+                                                })()}
                                               </td>
+                                              )}
                                               <td className="hidden md:table-cell p-2.5 lg:p-3">
                                                 <button
                                                   type="button"
@@ -6472,17 +6808,11 @@ export default function App() {
                                                 </button>
                                               </td>
                                               <td className="hidden md:table-cell p-2.5 lg:p-3 text-right whitespace-nowrap">
-                                                {currentUserRole === 'admin' ? (
-                                                  <InlineDensityCell
-                                                    value={st.densityTonM3 || 1.68}
-                                                    stockpileName={st.name}
-                                                    onCommit={(nextDensity) => handleQuickUpdateStockpileDensity(st, nextDensity)}
-                                                  />
-                                                ) : (
-                                                  <span className="font-mono text-amber-300 font-semibold text-sm">
-                                                    {formatEsNumber(st.densityTonM3 || 1.68, 2)} t/m³
-                                                  </span>
-                                                )}
+                                                <InlineDensityCell
+                                                  value={st.densityTonM3 || 1.68}
+                                                  stockpileName={st.name}
+                                                  onCommit={(nextDensity) => handleQuickUpdateStockpileDensity(st, nextDensity)}
+                                                />
                                               </td>
                                               <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right font-mono text-xs md:text-sm whitespace-nowrap">
                                                 <div className="text-emerald-400 font-semibold md:font-normal">
@@ -6504,53 +6834,69 @@ export default function App() {
                                                 <div className="text-[11px] md:text-[13px] text-cyan-300 font-bold">
                                                   {formatEsNumber(st.tonnageEst, 1)} t
                                                 </div>
-                                                <div className="md:hidden mt-1 flex flex-col items-end gap-0.5">
-                                                  <InlineCostCell
-                                                    compact
-                                                    value={st.costPerTonEur}
-                                                    stockpileName={st.name}
-                                                    onCommit={(nextCost) => handleQuickUpdateStockpileCost(st, nextCost)}
-                                                  />
-                                                  {typeof st.costPerTonEur === 'number' &&
+                                                {(currentUserRole === 'admin' ||
+                                                  (typeof st.costPerTonEur === 'number' &&
                                                     Number.isFinite(st.costPerTonEur) &&
-                                                    st.costPerTonEur >= 0 && (
-                                                      <div className="text-[10px] text-emerald-300 font-semibold">
+                                                    st.costPerTonEur > 0)) && (
+                                                  <div className="md:hidden mt-1 flex flex-col items-end gap-0.5">
+                                                    <InlineCostCell
+                                                      compact
+                                                      value={st.costPerTonEur}
+                                                      stockpileName={st.name}
+                                                      onCommit={(nextCost) => handleQuickUpdateStockpileCost(st, nextCost)}
+                                                    />
+                                                    {typeof st.costPerTonEur === 'number' &&
+                                                      Number.isFinite(st.costPerTonEur) &&
+                                                      st.costPerTonEur > 0 && (
+                                                        <div className="text-[10px] text-emerald-300 font-semibold">
+                                                          {formatEsNumber(
+                                                            Math.round(Math.abs(st.tonnageEst || 0) * st.costPerTonEur * 100) /
+                                                              100,
+                                                            2
+                                                          )}{' '}
+                                                          €
+                                                        </div>
+                                                      )}
+                                                  </div>
+                                                )}
+                                                <div className="hidden md:block text-xs text-purple-300">
+                                                  {formatEsNumber(areaVal)} m²
+                                                </div>
+                                              </td>
+                                              {showCostColumns && (
+                                                <>
+                                                  <td className="hidden md:table-cell p-2.5 lg:p-3 text-right font-mono whitespace-nowrap tabular-nums">
+                                                    {currentUserRole === 'admin' ||
+                                                    (typeof st.costPerTonEur === 'number' &&
+                                                      Number.isFinite(st.costPerTonEur) &&
+                                                      st.costPerTonEur > 0) ? (
+                                                      <InlineCostCell
+                                                        value={st.costPerTonEur}
+                                                        stockpileName={st.name}
+                                                        onCommit={(nextCost) => handleQuickUpdateStockpileCost(st, nextCost)}
+                                                      />
+                                                    ) : (
+                                                      <span className="text-gray-500">—</span>
+                                                    )}
+                                                  </td>
+                                                  <td className="hidden md:table-cell p-2.5 lg:p-3 text-right font-mono whitespace-nowrap tabular-nums">
+                                                    {typeof st.costPerTonEur === 'number' &&
+                                                    Number.isFinite(st.costPerTonEur) &&
+                                                    st.costPerTonEur > 0 ? (
+                                                      <span className="text-emerald-300 font-bold">
                                                         {formatEsNumber(
                                                           Math.round(Math.abs(st.tonnageEst || 0) * st.costPerTonEur * 100) /
                                                             100,
                                                           2
                                                         )}{' '}
                                                         €
-                                                      </div>
+                                                      </span>
+                                                    ) : (
+                                                      <span className="text-gray-500">—</span>
                                                     )}
-                                                </div>
-                                                <div className="hidden md:block text-xs text-purple-300">
-                                                  {formatEsNumber(areaVal)} m²
-                                                </div>
-                                              </td>
-                                              <td className="hidden md:table-cell p-2.5 lg:p-3 text-right font-mono whitespace-nowrap tabular-nums">
-                                                <InlineCostCell
-                                                  value={st.costPerTonEur}
-                                                  stockpileName={st.name}
-                                                  onCommit={(nextCost) => handleQuickUpdateStockpileCost(st, nextCost)}
-                                                />
-                                              </td>
-                                              <td className="hidden md:table-cell p-2.5 lg:p-3 text-right font-mono whitespace-nowrap tabular-nums">
-                                                {typeof st.costPerTonEur === 'number' &&
-                                                Number.isFinite(st.costPerTonEur) &&
-                                                st.costPerTonEur >= 0 ? (
-                                                  <span className="text-emerald-300 font-bold">
-                                                    {formatEsNumber(
-                                                      Math.round(Math.abs(st.tonnageEst || 0) * st.costPerTonEur * 100) /
-                                                        100,
-                                                      2
-                                                    )}{' '}
-                                                    €
-                                                  </span>
-                                                ) : (
-                                                  <span className="text-gray-500">—</span>
-                                                )}
-                                              </td>
+                                                  </td>
+                                                </>
+                                              )}
                                               {currentUserRole === 'admin' && (
                                                 <td className="px-1.5 py-2.5 md:p-2.5 lg:p-3 text-center">
                                                   <div className="inline-flex items-center gap-1">
@@ -6649,40 +6995,6 @@ export default function App() {
                                             </tr>
                                           );
                                         })}
-
-                                        {hasMultipleZoneGroups && (
-                                          <tr className="bg-[#0b0f17]/70 border-t border-gray-700/80 font-semibold">
-                                            <td className="hidden md:table-cell" />
-                                            <td className="px-2 py-2 md:p-2.5 lg:px-3 text-left md:text-right text-cyan-300 text-[11px] md:text-xs">
-                                              Subtotal {group.label} ({group.rows.length})
-                                            </td>
-                                            <td colSpan={4} className="hidden md:table-cell" />
-                                            <td className="px-2 py-2 md:p-2.5 lg:px-3 text-right font-mono text-xs text-emerald-400 whitespace-nowrap">
-                                              +{formatEsNumber(gFill)} m³
-                                            </td>
-                                            <td className="hidden md:table-cell p-2.5 lg:px-3 text-right font-mono text-xs text-red-400 whitespace-nowrap">
-                                              -{formatEsNumber(gCut)} m³
-                                            </td>
-                                            <td className="px-2 py-2 md:p-2.5 lg:px-3 text-right font-mono text-xs whitespace-nowrap">
-                                              <div className="text-blue-400">{formatEsNumber(gNet)} m³</div>
-                                              <div className="text-[11px] text-cyan-300">{formatEsNumber(gTon, 1)} t</div>
-                                              {gHasCost && (
-                                                <div className="md:hidden text-[10px] text-emerald-300 font-semibold">
-                                                  {formatEsNumber(gTotalCost, 2)} €
-                                                </div>
-                                              )}
-                                              <div className="hidden md:block text-[11px] text-purple-300">{formatEsNumber(gArea)} m²</div>
-                                            </td>
-                                            <td className="hidden md:table-cell p-2.5 lg:px-3 text-right font-mono text-xs text-gray-500">
-                                              —
-                                            </td>
-                                            <td className="hidden md:table-cell p-2.5 lg:px-3 text-right font-mono text-xs text-emerald-300 font-semibold whitespace-nowrap tabular-nums">
-                                              {gHasCost ? `${formatEsNumber(gTotalCost, 2)} €` : '—'}
-                                            </td>
-                                            <td />
-                                            {currentUserRole === 'admin' && <td />}
-                                          </tr>
-                                        )}
                                       </React.Fragment>
                                     );
                                   })
@@ -6695,7 +7007,7 @@ export default function App() {
                                     <span className="md:hidden">Totales ({rows.length})</span>
                                     <span className="hidden md:inline">Totales Filtrados ({rows.length} acopios):</span>
                                   </td>
-                                  <td colSpan={4} className="hidden md:table-cell" />
+                                  <td colSpan={showZoneColumnInTable ? 4 : 3} className="hidden md:table-cell" />
                                   <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right font-mono text-xs md:text-sm text-emerald-400 whitespace-nowrap">
                                     +{formatEsNumber(sumFill)} m³
                                   </td>
@@ -6718,12 +7030,16 @@ export default function App() {
                                       {formatEsNumber(sumArea)} m²
                                     </div>
                                   </td>
-                                  <td className="hidden md:table-cell p-2.5 lg:p-3 text-right font-mono text-xs md:text-sm text-gray-500">
-                                    —
-                                  </td>
-                                  <td className="hidden md:table-cell p-2.5 lg:p-3 text-right font-mono text-xs md:text-sm text-emerald-300 whitespace-nowrap tabular-nums">
-                                    {hasAnyCost ? `${formatEsNumber(sumTotalCost, 2)} €` : '—'}
-                                  </td>
+                                  {showCostColumns && (
+                                    <>
+                                      <td className="hidden md:table-cell p-2.5 lg:p-3 text-right font-mono text-xs md:text-sm text-gray-500">
+                                        —
+                                      </td>
+                                      <td className="hidden md:table-cell p-2.5 lg:p-3 text-right font-mono text-xs md:text-sm text-emerald-300 whitespace-nowrap tabular-nums">
+                                        {hasAnyCost ? `${formatEsNumber(sumTotalCost, 2)} €` : '—'}
+                                      </td>
+                                    </>
+                                  )}
                                   <td />
                                   {currentUserRole === 'admin' && <td />}
                                 </tr>
@@ -6734,10 +7050,1222 @@ export default function App() {
                         );
                       })()}
                     </div>
+                    )}
                   </div>
                 </div>
 
-                {/* Below Table: Active Flight & Table Stockpiles Bar Chart (synced 1:1 with table filters & sort) */}
+                {/* Multi-Zone Separated Cards: each zone in its own collapsible panel with its own table + chart directly underneath */}
+                {isMultiZoneSeparated && (
+                  <div className="space-y-5">
+                    {isComparisonViewActive ? (
+                      dashboardComparisonData.zoneBlocks.map((block) => {
+                        const isCollapsed = isDashboardZoneCollapsed(block.key);
+                        const blockSurveys =
+                          block.zSurveys.length >= 2
+                            ? block.zSurveys
+                            : dashboardComparisonData.chronSurveys;
+                        const flightZoneThumb = block.zSurveys.find((s) =>
+                          Boolean(s.zonePhotos?.[block.zone.id]?.photoUrl || s.photoUrl)
+                        );
+                        const flightZoneThumbUrl = flightZoneThumb
+                          ? flightZoneThumb.zonePhotos?.[block.zone.id]?.photoUrl || flightZoneThumb.photoUrl
+                          : undefined;
+                        const areSingleZoneSurveys = block.zSurveys.every(
+                          (s) => getSurveyZoneIds(s).length <= 1
+                        );
+
+                        return (
+                          <div
+                            key={`sep-comp-${block.key}`}
+                            className="glass-panel rounded-xl border border-gray-800 overflow-hidden shadow-md"
+                          >
+                            <div
+                              role="button"
+                              tabIndex={0}
+                              aria-expanded={!isCollapsed}
+                              onClick={() => toggleDashboardZoneCollapsed(block.key)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  toggleDashboardZoneCollapsed(block.key);
+                                }
+                              }}
+                              className={`bg-[#1f3b54] hover:bg-[#244664] transition px-3.5 py-3 sm:px-5 cursor-pointer select-none ${
+                                isCollapsed ? '' : 'border-b border-cyan-500/45'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                  <span
+                                    className="w-6 h-6 rounded-md bg-cyan-500/15 border border-cyan-400/35 flex items-center justify-center text-cyan-200 shrink-0"
+                                    aria-hidden="true"
+                                  >
+                                    <ChevronDown
+                                      className={`w-4 h-4 transition-transform duration-200 ${
+                                        isCollapsed ? '-rotate-90' : ''
+                                      }`}
+                                    />
+                                  </span>
+                                  <MapPin className="w-4 h-4 md:w-5 md:h-5 text-cyan-300 shrink-0" />
+                                  <span className="text-sm md:text-base font-bold text-white">
+                                    {block.zone.name}
+                                  </span>
+                                  {block.zone.code && (
+                                    <>
+                                      <span className="text-slate-400" aria-hidden="true">·</span>
+                                      <span className="font-mono text-xs md:text-sm font-semibold text-cyan-200">
+                                        {block.zone.code}
+                                      </span>
+                                    </>
+                                  )}
+                                  {block.quarryName && (
+                                    <>
+                                      <span className="text-slate-400 hidden sm:inline" aria-hidden="true">·</span>
+                                      <span className="text-xs md:text-sm text-slate-200 hidden sm:inline">
+                                        {block.quarryName}
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2 text-xs md:text-sm font-mono text-slate-100 tabular-nums shrink-0">
+                                  <span>
+                                    {block.compRows.length}{' '}
+                                    {block.compRows.length === 1 ? 'acopio comparado' : 'acopios comparados'}
+                                  </span>
+                                  <span className="text-slate-400" aria-hidden="true">·</span>
+                                  <span className="text-cyan-200 font-bold">
+                                    {block.zSurveys.length} {block.zSurveys.length === 1 ? 'vuelo' : 'vuelos'}
+                                  </span>
+                                  {block.zone.photoUrl && !(areSingleZoneSurveys && flightZoneThumbUrl) && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setPreviewZonePhoto(block.zone);
+                                      }}
+                                      className="w-8 h-8 rounded-md overflow-hidden border border-cyan-400/50 hover:border-cyan-200 transition shrink-0 cursor-pointer bg-[#0b0f17]"
+                                      title={`Ver fotografía de la zona ${block.zone.name}`}
+                                    >
+                                      <img
+                                        src={getAuthenticatedPhotoSrc(block.zone.photoUrl)}
+                                        alt={`Foto zona ${block.zone.name}`}
+                                        className="w-full h-full object-cover"
+                                      />
+                                    </button>
+                                  )}
+                                  {flightZoneThumb && flightZoneThumbUrl && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setPreviewFlightPhotos({
+                                          flight: flightZoneThumb,
+                                          focusZoneId: block.zone.id,
+                                        });
+                                      }}
+                                      className="w-8 h-8 rounded-md overflow-hidden border border-sky-400/50 hover:border-sky-200 transition shrink-0 cursor-pointer bg-[#0b0f17]"
+                                      title={`Ver fotografía del vuelo ${flightZoneThumb.flightCode} en ${block.zone.name}`}
+                                    >
+                                      <img
+                                        src={getAuthenticatedPhotoSrc(flightZoneThumbUrl)}
+                                        alt={`Foto vuelo ${flightZoneThumb.flightCode}`}
+                                        className="w-full h-full object-cover"
+                                      />
+                                    </button>
+                                  )}
+                                  <span
+                                    className={`font-sans text-[11px] font-semibold px-2.5 py-1 rounded-md border transition ${
+                                      isCollapsed
+                                        ? 'bg-blue-600/80 text-white border-blue-400/60'
+                                        : 'bg-[#0b0f17]/50 text-cyan-200 border-cyan-400/40'
+                                    }`}
+                                  >
+                                    {isCollapsed ? 'Desplegar' : 'Ocultar'}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+
+                            {!isCollapsed && (
+                              <div className="p-3.5 sm:p-5 space-y-5">
+                                <div>
+                                  <p className="md:hidden text-[11px] text-cyan-300/90 mb-1.5">
+                                    Desliza horizontalmente para comparar los vuelos →
+                                  </p>
+                                  <div className="overflow-x-auto touch-scroll-x -mx-1 px-1 sm:mx-0 sm:px-0">
+                                    <table className="w-full min-w-[540px] md:min-w-[820px] text-left text-xs md:text-sm border-collapse">
+                                      <thead>
+                                        <tr className="bg-[#253657] border-y border-slate-500/70 border-b-2 border-b-cyan-400/70 text-white uppercase font-bold tracking-wider text-[11px] md:text-xs">
+                                          <th className="hidden md:table-cell p-2.5 lg:p-3">Código</th>
+                                          <th className="sticky left-0 z-10 bg-[#253657] md:static px-2 py-2.5 md:p-2.5 lg:p-3 shadow-[2px_0_6px_rgba(0,0,0,0.25)] md:shadow-none">
+                                            Acopio / Material
+                                          </th>
+                                          {blockSurveys.map((s) => (
+                                            <th
+                                              key={`sep-comp-th-${block.zone.id}-${s.id}`}
+                                              className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right whitespace-nowrap"
+                                            >
+                                              <div className="font-mono text-sky-300">{s.flightCode}</div>
+                                              <div className="text-[10px] font-normal text-gray-300">
+                                                {formatDateEu(s.surveyDate)}
+                                              </div>
+                                            </th>
+                                          ))}
+                                          <th className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right whitespace-nowrap text-cyan-300">
+                                            Variación (1º → Últ.)
+                                          </th>
+                                        </tr>
+                                      </thead>
+                                      <tbody className="divide-y divide-gray-800/60">
+                                        {block.compRows.map((cRow, cIdx) => (
+                                          <tr
+                                            key={`sep-comp-row-${block.zone.id}-${cRow.code}-${cIdx}`}
+                                            className="flight-row-hover transition-colors odd:bg-[#0a0f1a]/80 even:bg-[#1a2436]"
+                                          >
+                                            <td className="hidden md:table-cell p-2.5 lg:p-3">
+                                              <span className="code-font text-[13px] font-semibold text-indigo-300 whitespace-nowrap">
+                                                {cRow.code}
+                                              </span>
+                                            </td>
+                                            <td className="sticky left-0 z-10 bg-[#0d1422] md:bg-transparent md:static px-2 py-2.5 md:p-2.5 lg:p-3 max-w-[145px] sm:max-w-[200px] md:max-w-none shadow-[2px_0_6px_rgba(0,0,0,0.22)] md:shadow-none">
+                                              <div className="font-semibold text-white truncate md:whitespace-normal">
+                                                {cRow.name}
+                                              </div>
+                                              <div className="text-[11px] text-blue-300 mt-0.5 truncate md:whitespace-normal">
+                                                {cRow.material}
+                                              </div>
+                                            </td>
+                                            {blockSurveys.map((s) => {
+                                              const cell = cRow.bySurveyId.get(s.id);
+                                              if (!cell || !cell.hasData) {
+                                                return (
+                                                  <td
+                                                    key={`sep-comp-cell-${block.zone.id}-${cIdx}-${s.id}`}
+                                                    className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right text-gray-500 font-mono"
+                                                  >
+                                                    —
+                                                  </td>
+                                                );
+                                              }
+                                              const isUncubed =
+                                                Math.abs(cell.fillM3) < 0.01 &&
+                                                Math.abs(cell.cutM3) < 0.01;
+                                              return (
+                                                <td
+                                                  key={`sep-comp-cell-${block.zone.id}-${cIdx}-${s.id}`}
+                                                  className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right font-mono whitespace-nowrap tabular-nums"
+                                                >
+                                                  {isUncubed ? (
+                                                    <div>
+                                                      <div className="text-gray-400 font-semibold">0 m³</div>
+                                                      <div className="text-[10px] text-amber-300">
+                                                        Sin cubicar
+                                                      </div>
+                                                    </div>
+                                                  ) : (
+                                                    <div>
+                                                      <div className="text-blue-400 font-bold">
+                                                        {formatEsNumber(cell.netM3)} m³
+                                                      </div>
+                                                      <div className="text-[11px] text-cyan-300">
+                                                        {formatEsNumber(cell.tons, 1)} t
+                                                      </div>
+                                                      {cell.totalCostEur !== null && (
+                                                        <div className="text-[11px] text-emerald-300 font-semibold">
+                                                          {formatEsNumber(cell.totalCostEur, 2)} €
+                                                        </div>
+                                                      )}
+                                                      <div className="hidden lg:block text-[10px] text-gray-400">
+                                                        +{formatEsNumber(cell.fillM3)} / -{formatEsNumber(cell.cutM3)}
+                                                      </div>
+                                                    </div>
+                                                  )}
+                                                </td>
+                                              );
+                                            })}
+                                            <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right font-mono whitespace-nowrap tabular-nums">
+                                              {cRow.diffNetM3 === null || cRow.diffTons === null ? (
+                                                <span className="text-[11px] text-gray-500">1 vuelo</span>
+                                              ) : (
+                                                <div>
+                                                  <div
+                                                    className={`font-bold ${
+                                                      cRow.diffNetM3 > 0
+                                                        ? 'text-emerald-400'
+                                                        : cRow.diffNetM3 < 0
+                                                          ? 'text-rose-400'
+                                                          : 'text-gray-300'
+                                                    }`}
+                                                  >
+                                                    {cRow.diffNetM3 > 0 ? '+' : ''}
+                                                    {formatEsNumber(cRow.diffNetM3)} m³
+                                                  </div>
+                                                  <div className="text-[11px] text-gray-300">
+                                                    {cRow.diffTons > 0 ? '+' : ''}
+                                                    {formatEsNumber(cRow.diffTons, 1)} t
+                                                    {cRow.pctChange !== null
+                                                      ? ` (${cRow.pctChange > 0 ? '+' : ''}${formatEsNumber(cRow.pctChange, 1)}%)`
+                                                      : ''}
+                                                  </div>
+                                                  {cRow.diffCostEur !== null && (
+                                                    <div
+                                                      className={`text-[11px] font-semibold ${
+                                                        cRow.diffCostEur > 0
+                                                          ? 'text-emerald-300'
+                                                          : cRow.diffCostEur < 0
+                                                            ? 'text-rose-300'
+                                                            : 'text-gray-300'
+                                                      }`}
+                                                    >
+                                                      {cRow.diffCostEur > 0 ? '+' : ''}
+                                                      {formatEsNumber(cRow.diffCostEur, 2)} €
+                                                    </div>
+                                                  )}
+                                                </div>
+                                              )}
+                                            </td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                </div>
+
+                                <Suspense
+                                  fallback={
+                                    <div className="bg-[#0b0f17]/45 p-5 rounded-xl border border-gray-800 flex items-center justify-center gap-2 text-xs text-gray-400">
+                                      <Loader2 className="w-4 h-4 animate-spin text-blue-400" />
+                                      <span>Cargando gráfica de {block.zone.name}...</span>
+                                    </div>
+                                  }
+                                >
+                                  <ActiveFlightStockpilesChart
+                                    embedded
+                                    title={`Gráfica de Acopios — ${block.zone.name}`}
+                                    activeFlight={block.zSurveys.length === 1 ? block.zSurveys[0] : activeFlight}
+                                    isAllFlights={block.zSurveys.length > 1}
+                                    surveysCount={block.zSurveys.length}
+                                    quarryLabel={block.quarryName || activeQuarry?.name}
+                                    filterSummary={`Zona ${block.zone.name}`}
+                                    surveys={block.zSurveys}
+                                    stockpiles={block.zStockpiles}
+                                    zones={[block.zone]}
+                                    theme={theme}
+                                  />
+                                </Suspense>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <>
+                        {dashboardBreakdownZoneGroups.map((group) => {
+                          const isCollapsed = isDashboardZoneCollapsed(group.key);
+                          const showGroupCostColumns = currentUserRole === 'admin' || group.hasCost;
+                          const groupZonesWithPhoto = group.zones.filter((z) => Boolean(z.photoUrl));
+                          const isSingleZoneGroup =
+                            group.zones.length <= 1 &&
+                            group.rows.every((r) => !r.survey || getSurveyZoneIds(r.survey).length <= 1);
+                          const firstGroupFlightThumb = (() => {
+                            for (const r of group.rows) {
+                              if (!r.survey) continue;
+                              const matchedZonePhoto = group.zones
+                                .map((z) => ({
+                                  zoneId: z.id,
+                                  url: r.survey?.zonePhotos?.[z.id]?.photoUrl,
+                                }))
+                                .find((item) => Boolean(item.url));
+                              if (matchedZonePhoto?.url) {
+                                return {
+                                  survey: r.survey,
+                                  url: matchedZonePhoto.url,
+                                  focusZoneId: matchedZonePhoto.zoneId,
+                                };
+                              }
+                              if (r.survey.photoUrl) {
+                                return {
+                                  survey: r.survey,
+                                  url: r.survey.photoUrl,
+                                  focusZoneId: undefined,
+                                };
+                              }
+                            }
+                            return null;
+                          })();
+
+                          return (
+                            <div
+                              key={`sep-zone-${group.key}`}
+                              className="glass-panel rounded-xl border border-gray-800 overflow-hidden shadow-md"
+                            >
+                              {/* Collapsible Zone Header */}
+                              <div
+                                role="button"
+                                tabIndex={0}
+                                aria-expanded={!isCollapsed}
+                                onClick={() => toggleDashboardZoneCollapsed(group.key)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    toggleDashboardZoneCollapsed(group.key);
+                                  }
+                                }}
+                                className={`bg-[#1f3b54] hover:bg-[#244664] transition px-3.5 py-3 sm:px-5 cursor-pointer select-none ${
+                                  isCollapsed ? '' : 'border-b border-cyan-500/45'
+                                }`}
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                    <span
+                                      className="w-6 h-6 rounded-md bg-cyan-500/15 border border-cyan-400/35 flex items-center justify-center text-cyan-200 shrink-0"
+                                      aria-hidden="true"
+                                    >
+                                      <ChevronDown
+                                        className={`w-4 h-4 transition-transform duration-200 ${
+                                          isCollapsed ? '-rotate-90' : ''
+                                        }`}
+                                      />
+                                    </span>
+                                    <MapPin className="w-4 h-4 md:w-5 md:h-5 text-cyan-300 shrink-0" />
+                                    <span className="text-sm md:text-base font-bold text-white">
+                                      {group.label}
+                                    </span>
+                                    {group.codeLabel && (
+                                      <>
+                                        <span className="text-slate-400" aria-hidden="true">·</span>
+                                        <span className="font-mono text-xs md:text-sm font-semibold text-cyan-200">
+                                          {group.codeLabel}
+                                        </span>
+                                      </>
+                                    )}
+                                    {group.quarryLabel && (
+                                      <>
+                                        <span className="text-slate-400 hidden sm:inline" aria-hidden="true">·</span>
+                                        <span className="text-xs md:text-sm text-slate-200 hidden sm:inline">
+                                          {group.quarryLabel}
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-2 text-xs md:text-sm font-mono text-slate-100 tabular-nums shrink-0">
+                                    <span>
+                                      {group.rows.length} {group.rows.length === 1 ? 'acopio' : 'acopios'}
+                                    </span>
+                                    <span className="text-slate-400" aria-hidden="true">·</span>
+                                    <span className="text-cyan-200 font-bold">
+                                      {formatEsNumber(group.sumNet)} m³ ({formatEsNumber(group.sumTon, 1)} t)
+                                      {group.hasCost ? ` · ${formatEsNumber(group.sumTotalCost, 2)} €` : ''}
+                                    </span>
+                                    {!(isSingleZoneGroup && firstGroupFlightThumb) &&
+                                      groupZonesWithPhoto.map((gz) => (
+                                        <button
+                                          key={`sep-grp-zone-thumb-${gz.id}`}
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setPreviewZonePhoto(gz);
+                                          }}
+                                          className="w-8 h-8 rounded-md overflow-hidden border border-cyan-400/50 hover:border-cyan-200 transition shrink-0 cursor-pointer bg-[#0b0f17]"
+                                          title={`Ver fotografía de la zona ${gz.name}`}
+                                        >
+                                          <img
+                                            src={getAuthenticatedPhotoSrc(gz.photoUrl!)}
+                                            alt={`Foto zona ${gz.name}`}
+                                            className="w-full h-full object-cover"
+                                          />
+                                        </button>
+                                      ))}
+                                    {firstGroupFlightThumb && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setPreviewFlightPhotos({
+                                            flight: firstGroupFlightThumb.survey,
+                                            focusZoneId: firstGroupFlightThumb.focusZoneId ?? null,
+                                          });
+                                        }}
+                                        className="w-8 h-8 rounded-md overflow-hidden border border-sky-400/50 hover:border-sky-200 transition shrink-0 cursor-pointer bg-[#0b0f17]"
+                                        title={`Ver fotografía del vuelo ${firstGroupFlightThumb.survey.flightCode}`}
+                                      >
+                                        <img
+                                          src={getAuthenticatedPhotoSrc(firstGroupFlightThumb.url)}
+                                          alt={`Foto vuelo ${firstGroupFlightThumb.survey.flightCode}`}
+                                          className="w-full h-full object-cover"
+                                        />
+                                      </button>
+                                    )}
+                                    <span
+                                      className={`font-sans text-[11px] font-semibold px-2.5 py-1 rounded-md border transition ${
+                                        isCollapsed
+                                          ? 'bg-blue-600/80 text-white border-blue-400/60'
+                                          : 'bg-[#0b0f17]/50 text-cyan-200 border-cyan-400/40'
+                                      }`}
+                                    >
+                                      {isCollapsed ? 'Desplegar' : 'Ocultar'}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+
+                              {/* Collapsible Body: Separate Table + Zone Chart Underneath */}
+                              {!isCollapsed && (
+                                <div className="p-3.5 sm:p-5 space-y-5">
+                                  {/* Mobile Cards for this Zone (< md) */}
+                                  <div className="md:hidden space-y-2.5">
+                                    {group.rows.map(({ st, survey, zone, zones: surveyZones }) => {
+                                      const areaVal =
+                                        st.areaM2 ??
+                                        Math.round(
+                                          Math.max(Math.abs(st.fillVolumeM3 || 0), Math.abs(st.cutVolumeM3 || 0)) / 6.2
+                                        );
+                                      const linkedZones =
+                                        surveyZones && surveyZones.length > 0
+                                          ? surveyZones
+                                          : zone
+                                            ? [zone]
+                                            : [];
+                                      const hasRowCost =
+                                        typeof st.costPerTonEur === 'number' &&
+                                        Number.isFinite(st.costPerTonEur) &&
+                                        st.costPerTonEur > 0;
+                                      const rowTotalCost = hasRowCost
+                                        ? Math.round(Math.abs(st.tonnageEst || 0) * st.costPerTonEur! * 100) / 100
+                                        : null;
+
+                                      return (
+                                        <article
+                                          key={`sep-m-st-${group.key}-${st.id}`}
+                                          className="flight-row-hover transition-colors bg-[#0b0f17]/90 border border-gray-800 rounded-xl p-3.5 space-y-2.5"
+                                        >
+                                          <div className="flex items-start justify-between gap-2.5">
+                                            <div className="min-w-0 flex-1 space-y-1">
+                                              {survey && (
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                  <span className="text-[11px] font-mono text-sky-300">
+                                                    {survey.flightCode} ({formatDateEu(survey.surveyDate)})
+                                                  </span>
+                                                </div>
+                                              )}
+                                              <h4 className="text-sm font-bold text-white leading-snug">
+                                                {st.name}
+                                              </h4>
+                                              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenEditStockpile(st)}
+                                                  className="px-2 py-0.5 rounded-md bg-blue-500/10 border border-blue-500/30 text-blue-300 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                                                  title="Cambiar material y densidad"
+                                                >
+                                                  <span>{st.material}</span>
+                                                  <Sliders className="w-3 h-3 shrink-0" />
+                                                </button>
+                                              </div>
+                                            </div>
+
+                                            {st.photoUrl && (
+                                              <button
+                                                type="button"
+                                                onClick={() => setPreviewStockpilePhoto(st)}
+                                                className="w-12 h-12 rounded-xl overflow-hidden border border-gray-700 hover:border-cyan-400 transition shrink-0 cursor-pointer bg-[#111827]"
+                                                title={`Ver fotografía de ${st.name}`}
+                                              >
+                                                <img
+                                                  src={getAuthenticatedPhotoSrc(st.photoUrl)}
+                                                  alt={`Foto ${st.name}`}
+                                                  className="w-full h-full object-cover"
+                                                />
+                                              </button>
+                                            )}
+                                          </div>
+
+                                          <div className="bg-[#111827]/90 border border-gray-800 rounded-lg px-2 py-2 font-mono text-[11px] tabular-nums">
+                                            <div className="grid grid-cols-4 gap-1.5">
+                                              <div className="min-w-0">
+                                                <span className="block text-[9px] font-sans uppercase text-gray-400 truncate">
+                                                  Relleno
+                                                </span>
+                                                <span className="text-emerald-400 font-bold leading-tight block truncate">
+                                                  +{formatEsNumber(st.fillVolumeM3)} m³
+                                                </span>
+                                              </div>
+                                              <div className="min-w-0">
+                                                <span className="block text-[9px] font-sans uppercase text-gray-400 truncate">
+                                                  Desmonte
+                                                </span>
+                                                <span className="text-red-400 font-bold leading-tight block truncate">
+                                                  -{formatEsNumber(st.cutVolumeM3)} m³
+                                                </span>
+                                              </div>
+                                              <div className="min-w-0">
+                                                <span className="block text-[9px] font-sans uppercase text-gray-400 truncate">
+                                                  Sup.
+                                                </span>
+                                                <span className="text-purple-300 font-bold leading-tight block truncate">
+                                                  {formatEsNumber(areaVal)} m²
+                                                </span>
+                                              </div>
+                                              <div className="min-w-0 text-right">
+                                                <span className="block text-[9px] font-sans uppercase text-gray-400 truncate">
+                                                  Neto / Ton.
+                                                </span>
+                                                <span className="block text-blue-400 font-bold leading-tight truncate">
+                                                  {formatEsNumber(st.netVolumeM3)} m³
+                                                </span>
+                                                <span className="block text-[10px] text-cyan-300 font-bold leading-tight truncate">
+                                                  {formatEsNumber(st.tonnageEst, 1)} t
+                                                </span>
+                                              </div>
+                                            </div>
+                                            {rowTotalCost !== null && (
+                                              <div className="mt-1.5 pt-1.5 border-t border-gray-800/80 flex items-center justify-end gap-1.5 text-[11px]">
+                                                <span className="font-sans text-[10px] uppercase text-gray-400">
+                                                  Coste:
+                                                </span>
+                                                <span className="text-emerald-300 font-bold">
+                                                  {formatEsNumber(rowTotalCost, 2)} €
+                                                </span>
+                                              </div>
+                                            )}
+                                          </div>
+
+                                          {currentUserRole === 'admin' && (
+                                            <div className="flex items-center gap-1.5 pt-2 border-t border-gray-800/80">
+                                              <button
+                                                type="button"
+                                                onClick={() => handleOpenEditStockpile(st)}
+                                                className="flex-1 min-h-[38px] px-2.5 py-1.5 bg-gray-800 text-blue-400 border border-gray-700 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                              >
+                                                <Edit className="w-3.5 h-3.5" /> Editar
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  const firstZone = linkedZones[0];
+                                                  const linkedQ = firstZone
+                                                    ? quarries.find((q) => q.id === firstZone.quarryId)
+                                                    : activeQuarry;
+                                                  setCopyStockpilesModal({
+                                                    open: true,
+                                                    clientId: linkedQ?.clientId ?? activeClient?.id,
+                                                    zoneId: firstZone?.id,
+                                                    sourceSurveyId: st.surveyId,
+                                                    stockpileId: st.id,
+                                                  });
+                                                }}
+                                                className="min-h-[38px] min-w-[38px] px-2.5 py-1.5 bg-cyan-600/15 text-cyan-300 border border-cyan-500/30 rounded-lg inline-flex items-center justify-center cursor-pointer"
+                                                title="Copiar acopio"
+                                                aria-label={`Copiar ${st.name}`}
+                                              >
+                                                <Copy className="w-3.5 h-3.5" />
+                                              </button>
+                                              <label
+                                                className={`min-h-[38px] min-w-[38px] px-2.5 py-1.5 bg-indigo-600/20 text-indigo-300 border border-indigo-500/40 rounded-lg inline-flex items-center justify-center cursor-pointer ${
+                                                  uploadingStockpilePhotoId === st.id ? 'opacity-60 pointer-events-none' : ''
+                                                }`}
+                                                title={st.photoUrl ? 'Cambiar foto' : 'Subir foto'}
+                                              >
+                                                <Camera className="w-3.5 h-3.5" />
+                                                <input
+                                                  type="file"
+                                                  accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                                                  className="hidden"
+                                                  onChange={(e) => {
+                                                    const file = e.target.files?.[0];
+                                                    e.target.value = '';
+                                                    handleQuickUploadStockpilePhoto(st, file);
+                                                  }}
+                                                />
+                                              </label>
+                                              <button
+                                                type="button"
+                                                onClick={() => handleDeleteStockpile(st)}
+                                                className="min-h-[38px] min-w-[38px] px-2.5 py-1.5 bg-red-500/10 text-red-400 border border-red-500/30 rounded-lg inline-flex items-center justify-center cursor-pointer"
+                                                title="Borrar acopio"
+                                                aria-label={`Borrar ${st.name}`}
+                                              >
+                                                <Trash2 className="w-3.5 h-3.5" />
+                                              </button>
+                                            </div>
+                                          )}
+                                        </article>
+                                      );
+                                    })}
+
+                                    <div className="bg-[#0b0f17]/90 border border-cyan-900/60 rounded-xl px-3 py-2.5 font-mono text-[11px] flex flex-wrap items-center justify-between gap-2">
+                                      <span className="font-sans font-bold text-cyan-300 uppercase">
+                                        Total {group.label} ({group.rows.length})
+                                      </span>
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <span className="text-emerald-400">+{formatEsNumber(group.sumFill)} m³</span>
+                                        <span className="text-blue-400 font-bold">{formatEsNumber(group.sumNet)} m³</span>
+                                        <span className="text-cyan-300 font-bold">{formatEsNumber(group.sumTon, 1)} t</span>
+                                        {group.hasCost && (
+                                          <span className="text-emerald-300 font-bold">
+                                            {formatEsNumber(group.sumTotalCost, 2)} €
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  {/* Desktop / Tablet Independent Table for this Zone (>= md) */}
+                                  <div className="hidden md:block overflow-x-auto -mx-1 px-1 sm:mx-0 sm:px-0">
+                                    <table className="w-full md:min-w-[980px] lg:min-w-[1060px] text-left text-xs md:text-sm border-collapse">
+                                      <thead>
+                                        <tr className="bg-[#253657] border-y border-slate-500/70 border-b-2 border-b-blue-400/70 text-white uppercase font-bold tracking-wider text-[11px] md:text-xs">
+                                          <SortableTh
+                                            label="Código"
+                                            sortKey="code"
+                                            sortState={stockpilesTableSort}
+                                            onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
+                                            className="hidden md:table-cell p-2.5 lg:p-3"
+                                          />
+                                          <SortableTh
+                                            label="Acopio"
+                                            sortKey="name"
+                                            sortState={stockpilesTableSort}
+                                            onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
+                                            className="px-2 py-2.5 md:p-2.5 lg:p-3"
+                                          />
+                                          <SortableTh
+                                            label="Vuelo Vinculado"
+                                            sortKey="flight"
+                                            sortState={stockpilesTableSort}
+                                            onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
+                                            className="hidden md:table-cell p-2.5 lg:p-3"
+                                          />
+                                          <SortableTh
+                                            label="Zona / Explotación"
+                                            sortKey="zone"
+                                            sortState={stockpilesTableSort}
+                                            onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
+                                            className="hidden md:table-cell p-2.5 lg:p-3"
+                                          />
+                                          <SortableTh
+                                            label="Material"
+                                            sortKey="material"
+                                            sortState={stockpilesTableSort}
+                                            onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
+                                            className="hidden md:table-cell p-2.5 lg:p-3"
+                                          />
+                                          <SortableTh
+                                            label="Densidad"
+                                            sortKey="density"
+                                            sortState={stockpilesTableSort}
+                                            onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
+                                            align="right"
+                                            className="hidden md:table-cell p-2.5 lg:p-3 text-amber-300"
+                                          />
+                                          <SortableTh
+                                            label="Relleno"
+                                            sortKey="fill"
+                                            sortState={stockpilesTableSort}
+                                            onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
+                                            align="right"
+                                            className="px-2 py-2.5 md:p-2.5 lg:p-3 text-emerald-400"
+                                          />
+                                          <SortableTh
+                                            label="Desmonte"
+                                            sortKey="cut"
+                                            sortState={stockpilesTableSort}
+                                            onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
+                                            align="right"
+                                            className="hidden md:table-cell p-2.5 lg:p-3 text-red-400"
+                                          />
+                                          <SortableTh
+                                            label={
+                                              <>
+                                                <span className="md:hidden">Neto / Ton.</span>
+                                                <span className="hidden md:inline">Neto / Tonelaje</span>
+                                              </>
+                                            }
+                                            sortKey="net"
+                                            sortState={stockpilesTableSort}
+                                            onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
+                                            align="right"
+                                            className="px-2 py-2.5 md:p-2.5 lg:p-3 text-cyan-300"
+                                          />
+                                          {showGroupCostColumns && (
+                                            <>
+                                              <SortableTh
+                                                label="Coste / t"
+                                                sortKey="costPerTon"
+                                                sortState={stockpilesTableSort}
+                                                onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
+                                                align="right"
+                                                className="hidden md:table-cell p-2.5 lg:p-3 text-amber-200"
+                                              />
+                                              <SortableTh
+                                                label="Coste Total"
+                                                sortKey="totalCost"
+                                                sortState={stockpilesTableSort}
+                                                onSort={(key) => setStockpilesTableSort((prev) => toggleSortState(prev, key))}
+                                                align="right"
+                                                className="hidden md:table-cell p-2.5 lg:p-3 text-emerald-300"
+                                              />
+                                            </>
+                                          )}
+                                          {currentUserRole === 'admin' && (
+                                            <th className="px-2 py-2.5 md:p-2.5 lg:p-3 text-center">
+                                              <span className="md:hidden">Acc.</span>
+                                              <span className="hidden md:inline">Acciones</span>
+                                            </th>
+                                          )}
+                                          <th className="px-1.5 py-2.5 md:p-2.5 lg:p-3 text-center">Foto</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody className="divide-y divide-gray-800/60">
+                                        {group.rows.map(({ st, survey, zone, zones: surveyZones }) => {
+                                          const areaVal =
+                                            st.areaM2 ??
+                                            Math.round(
+                                              Math.max(Math.abs(st.fillVolumeM3 || 0), Math.abs(st.cutVolumeM3 || 0)) / 6.2
+                                            );
+                                          const linkedZones =
+                                            surveyZones && surveyZones.length > 0
+                                              ? surveyZones
+                                              : zone
+                                                ? [zone]
+                                                : [];
+                                          const linkedQuarries = Array.from(
+                                            new Map(
+                                              linkedZones
+                                                .map((z) => quarryByIdMap.get(z.quarryId))
+                                                .filter((q): q is Quarry => Boolean(q))
+                                                .map((q) => [q.id, q])
+                                            ).values()
+                                          );
+                                          return (
+                                            <tr
+                                              key={`sep-row-${group.key}-${st.id}`}
+                                              className="flight-row-hover transition-colors odd:bg-[#0a0f1a]/80 even:bg-[#1a2436]"
+                                            >
+                                              <td className="hidden md:table-cell p-2.5 lg:p-3">
+                                                <span className="code-font text-[13px] font-semibold text-indigo-300 whitespace-nowrap">
+                                                  {st.code}
+                                                </span>
+                                              </td>
+                                              <td className="px-2 py-2.5 md:p-2.5 lg:p-3 max-w-[155px] sm:max-w-[210px] md:max-w-none">
+                                                <div className="flex items-center gap-1.5">
+                                                  <span className="font-semibold text-white truncate md:whitespace-normal">
+                                                    {st.name}
+                                                  </span>
+                                                </div>
+                                              </td>
+                                              <td className="hidden md:table-cell p-2.5 lg:p-3">
+                                                {survey ? (
+                                                  <div>
+                                                    <div className="font-mono text-sky-300 font-semibold">
+                                                      {survey.flightCode}
+                                                    </div>
+                                                    <div className="text-xs text-gray-400 font-mono">
+                                                      {formatDateEu(survey.surveyDate)}
+                                                    </div>
+                                                  </div>
+                                                ) : (
+                                                  <span className="text-gray-500">—</span>
+                                                )}
+                                              </td>
+                                              <td className="hidden md:table-cell p-2.5 lg:p-3">
+                                                {(() => {
+                                                  const currentZoneId =
+                                                    st.zoneId && st.zoneId > 0
+                                                      ? st.zoneId
+                                                      : linkedZones[0]?.id || 0;
+                                                  const rowQuarryId =
+                                                    linkedZones[0]?.quarryId ?? activeQuarry?.id;
+                                                  const rowQuarry =
+                                                    rowQuarryId !== undefined
+                                                      ? quarryByIdMap.get(rowQuarryId)
+                                                      : activeQuarry;
+                                                  const sameQuarryZones =
+                                                    rowQuarryId !== undefined
+                                                      ? zones.filter(
+                                                          (z) =>
+                                                            z.quarryId === rowQuarryId &&
+                                                            (!rowQuarry ||
+                                                              quarryByIdMap.get(z.quarryId)
+                                                                ?.clientId === rowQuarry.clientId)
+                                                        )
+                                                      : [];
+                                                  if (
+                                                    currentUserRole === 'admin' &&
+                                                    sameQuarryZones.length > 1
+                                                  ) {
+                                                    return (
+                                                      <div className="space-y-1">
+                                                        <select
+                                                          value={currentZoneId}
+                                                          onChange={(e) => {
+                                                            const nextZId = parseInt(
+                                                              e.target.value,
+                                                              10
+                                                            );
+                                                            if (nextZId > 0) {
+                                                              void handleQuickMoveStockpileZone(
+                                                                st,
+                                                                nextZId
+                                                              );
+                                                            }
+                                                          }}
+                                                          aria-label={`Cambiar zona de ${st.name}`}
+                                                          title="Cambiar acopio a otra zona dentro de la misma cantera y cliente"
+                                                          className="w-full max-w-[230px] bg-[#0b0f17] border border-cyan-500/35 hover:border-cyan-400/70 rounded-md px-2 py-1 text-xs font-medium text-cyan-300 cursor-pointer focus:outline-none focus:ring-1 focus:ring-cyan-400"
+                                                        >
+                                                          {currentZoneId === 0 && (
+                                                            <option value={0}>
+                                                              Seleccionar zona...
+                                                            </option>
+                                                          )}
+                                                          {sameQuarryZones.map((z) => (
+                                                            <option key={z.id} value={z.id}>
+                                                              {z.name} ({z.code})
+                                                            </option>
+                                                          ))}
+                                                        </select>
+                                                        {linkedQuarries.length > 0 && (
+                                                          <div className="text-[11px] text-gray-400 truncate max-w-[230px]">
+                                                            {linkedQuarries
+                                                              .map((q) => q.name)
+                                                              .join(', ')}
+                                                          </div>
+                                                        )}
+                                                      </div>
+                                                    );
+                                                  }
+                                                  return linkedZones.length > 0 ? (
+                                                    <div className="space-y-0.5">
+                                                      <div className="font-medium text-cyan-300">
+                                                        {linkedZones.map((z) => z.name).join(' · ')}
+                                                      </div>
+                                                      <div className="text-xs text-gray-400">
+                                                        {linkedZones
+                                                          .map((z) => z.code)
+                                                          .filter(Boolean)
+                                                          .join(' · ')}
+                                                        {linkedQuarries.length > 0
+                                                          ? ` · ${linkedQuarries
+                                                              .map((q) => q.name)
+                                                              .join(', ')}`
+                                                          : ''}
+                                                      </div>
+                                                    </div>
+                                                  ) : (
+                                                    <span className="text-gray-500">—</span>
+                                                  );
+                                                })()}
+                                              </td>
+                                              <td className="hidden md:table-cell p-2.5 lg:p-3">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleOpenEditStockpile(st)}
+                                                  className="text-left text-blue-400 hover:text-blue-300 inline-flex items-center gap-1.5 group cursor-pointer"
+                                                  title="Cambiar material (catálogo o personalizado) y densidad"
+                                                >
+                                                  <span>{st.material}</span>
+                                                  <span className="p-1 bg-gray-800/80 group-hover:bg-gray-700 text-blue-400 rounded border border-gray-700 transition shrink-0">
+                                                    <Sliders className="w-3 h-3" />
+                                                  </span>
+                                                </button>
+                                              </td>
+                                              <td className="hidden md:table-cell p-2.5 lg:p-3 text-right whitespace-nowrap">
+                                                <InlineDensityCell
+                                                  value={st.densityTonM3 || 1.68}
+                                                  stockpileName={st.name}
+                                                  onCommit={(nextDensity) => handleQuickUpdateStockpileDensity(st, nextDensity)}
+                                                />
+                                              </td>
+                                              <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right font-mono text-xs md:text-sm whitespace-nowrap">
+                                                <div className="text-emerald-400 font-semibold md:font-normal">
+                                                  +{formatEsNumber(st.fillVolumeM3)} m³
+                                                </div>
+                                              </td>
+                                              <td className="hidden md:table-cell p-2.5 lg:p-3 text-right font-mono text-red-400 whitespace-nowrap">
+                                                -{formatEsNumber(st.cutVolumeM3)} m³
+                                              </td>
+                                              <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right font-mono text-xs md:text-sm whitespace-nowrap">
+                                                <div className="text-blue-400 font-bold">
+                                                  {formatEsNumber(st.netVolumeM3)} m³
+                                                </div>
+                                                <div className="text-[11px] md:text-[13px] text-cyan-300 font-bold">
+                                                  {formatEsNumber(st.tonnageEst, 1)} t
+                                                </div>
+                                                <div className="hidden md:block text-xs text-purple-300">
+                                                  {formatEsNumber(areaVal)} m²
+                                                </div>
+                                              </td>
+                                              {showGroupCostColumns && (
+                                                <>
+                                                  <td className="hidden md:table-cell p-2.5 lg:p-3 text-right font-mono whitespace-nowrap tabular-nums">
+                                                    {currentUserRole === 'admin' ||
+                                                    (typeof st.costPerTonEur === 'number' &&
+                                                      Number.isFinite(st.costPerTonEur) &&
+                                                      st.costPerTonEur > 0) ? (
+                                                      <InlineCostCell
+                                                        value={st.costPerTonEur}
+                                                        stockpileName={st.name}
+                                                        onCommit={(nextCost) => handleQuickUpdateStockpileCost(st, nextCost)}
+                                                      />
+                                                    ) : (
+                                                      <span className="text-gray-500">—</span>
+                                                    )}
+                                                  </td>
+                                                  <td className="hidden md:table-cell p-2.5 lg:p-3 text-right font-mono whitespace-nowrap tabular-nums">
+                                                    {typeof st.costPerTonEur === 'number' &&
+                                                    Number.isFinite(st.costPerTonEur) &&
+                                                    st.costPerTonEur > 0 ? (
+                                                      <span className="text-emerald-300 font-bold">
+                                                        {formatEsNumber(
+                                                          Math.round(Math.abs(st.tonnageEst || 0) * st.costPerTonEur * 100) /
+                                                            100,
+                                                          2
+                                                        )}{' '}
+                                                        €
+                                                      </span>
+                                                    ) : (
+                                                      <span className="text-gray-500">—</span>
+                                                    )}
+                                                  </td>
+                                                </>
+                                              )}
+                                              {currentUserRole === 'admin' && (
+                                                <td className="px-1.5 py-2.5 md:p-2.5 lg:p-3 text-center">
+                                                  <div className="inline-flex items-center gap-1">
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => {
+                                                        const firstZone = linkedZones[0];
+                                                        const linkedQ = firstZone
+                                                          ? quarries.find((q) => q.id === firstZone.quarryId)
+                                                          : activeQuarry;
+                                                        setCopyStockpilesModal({
+                                                          open: true,
+                                                          clientId: linkedQ?.clientId ?? activeClient?.id,
+                                                          zoneId: firstZone?.id,
+                                                          sourceSurveyId: st.surveyId,
+                                                          stockpileId: st.id,
+                                                        });
+                                                      }}
+                                                      className="p-1.5 md:px-2 md:py-1 bg-cyan-600/15 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/30 rounded text-[13px] transition cursor-pointer"
+                                                      title="Copiar este acopio a otro vuelo de la misma zona y cliente (sin desmonte ni terraplén)"
+                                                    >
+                                                      <Copy className="w-3.5 h-3.5" />
+                                                    </button>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => handleOpenEditStockpile(st)}
+                                                      className="p-1.5 md:px-2 md:py-1 bg-gray-800 hover:bg-gray-700 text-blue-400 rounded text-[13px] font-medium transition inline-flex items-center gap-1 cursor-pointer"
+                                                      title="Editar acopio, vuelo, densidad, superficie y cubicación"
+                                                    >
+                                                      <Edit className="w-3.5 h-3.5" />
+                                                      <span className="hidden xl:inline">Editar</span>
+                                                    </button>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => handleDeleteStockpile(st)}
+                                                      className="hidden sm:inline-flex p-1.5 md:px-2 md:py-1 bg-red-500/10 hover:bg-red-500/20 text-red-400 rounded text-[13px] transition cursor-pointer"
+                                                      title="Borrar Acopio"
+                                                    >
+                                                      <Trash2 className="w-3.5 h-3.5" />
+                                                    </button>
+                                                  </div>
+                                                </td>
+                                              )}
+                                              <td className="px-1.5 py-2.5 md:p-2.5 lg:p-3 text-center">
+                                                <div className="inline-flex items-center justify-center gap-1 md:gap-1.5">
+                                                  {st.photoUrl ? (
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => setPreviewStockpilePhoto(st)}
+                                                      className="w-8 h-8 md:w-9 md:h-9 rounded-lg overflow-hidden border border-gray-700 hover:border-cyan-400 transition shrink-0 cursor-pointer"
+                                                      title={`Ver fotografía de ${st.name}`}
+                                                    >
+                                                      <img
+                                                        src={getAuthenticatedPhotoSrc(st.photoUrl)}
+                                                        alt={`Foto ${st.name}`}
+                                                        className="w-full h-full object-cover"
+                                                      />
+                                                    </button>
+                                                  ) : (
+                                                    currentUserRole !== 'admin' && (
+                                                      <span className="text-[11px] md:text-xs text-gray-500">
+                                                        <span className="md:hidden">—</span>
+                                                        <span className="hidden md:inline">Sin foto</span>
+                                                      </span>
+                                                    )
+                                                  )}
+                                                  {currentUserRole === 'admin' && (
+                                                    <label
+                                                      className={`p-1.5 md:px-2 md:py-1 bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/40 rounded text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer ${
+                                                        uploadingStockpilePhotoId === st.id ? 'opacity-60 pointer-events-none' : ''
+                                                      }`}
+                                                      title={st.photoUrl ? 'Sustituir fotografía del acopio' : 'Subir fotografía del acopio'}
+                                                    >
+                                                      <Upload className="w-3.5 h-3.5" />
+                                                      <span className={st.photoUrl ? '' : 'hidden md:inline'}>
+                                                        {uploadingStockpilePhotoId === st.id
+                                                          ? '...'
+                                                          : st.photoUrl
+                                                            ? ''
+                                                            : 'Subir'}
+                                                      </span>
+                                                      <input
+                                                        type="file"
+                                                        accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                                                        className="hidden"
+                                                        onChange={(e) => {
+                                                          const file = e.target.files?.[0];
+                                                          e.target.value = '';
+                                                          handleQuickUploadStockpilePhoto(st, file);
+                                                        }}
+                                                      />
+                                                    </label>
+                                                  )}
+                                                </div>
+                                              </td>
+                                            </tr>
+                                          );
+                                        })}
+                                      </tbody>
+                                      <tfoot className="bg-[#0b0f17]/90 font-bold border-t border-gray-700">
+                                        <tr>
+                                          <td className="hidden md:table-cell" />
+                                          <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-left md:text-right text-cyan-300 uppercase text-[11px] md:text-xs">
+                                            Totales {group.label} ({group.rows.length}{' '}
+                                            {group.rows.length === 1 ? 'acopio' : 'acopios'}):
+                                          </td>
+                                          <td colSpan={4} className="hidden md:table-cell" />
+                                          <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right font-mono text-xs md:text-sm text-emerald-400 whitespace-nowrap">
+                                            +{formatEsNumber(group.sumFill)} m³
+                                          </td>
+                                          <td className="hidden md:table-cell p-2.5 lg:p-3 text-right font-mono text-red-400 whitespace-nowrap">
+                                            -{formatEsNumber(group.sumCut)} m³
+                                          </td>
+                                          <td className="px-2 py-2.5 md:p-2.5 lg:p-3 text-right font-mono text-xs md:text-sm whitespace-nowrap">
+                                            <div className="text-blue-400">
+                                              {formatEsNumber(group.sumNet)} m³
+                                            </div>
+                                            <div className="text-[11px] md:text-[13px] text-cyan-300">
+                                              {formatEsNumber(group.sumTon, 1)} t
+                                            </div>
+                                            <div className="hidden md:block text-xs text-purple-300">
+                                              {formatEsNumber(group.sumArea)} m²
+                                            </div>
+                                          </td>
+                                          {showGroupCostColumns && (
+                                            <>
+                                              <td className="hidden md:table-cell p-2.5 lg:p-3 text-right font-mono text-xs md:text-sm text-gray-500">
+                                                —
+                                              </td>
+                                              <td className="hidden md:table-cell p-2.5 lg:p-3 text-right font-mono text-xs md:text-sm text-emerald-300 whitespace-nowrap tabular-nums">
+                                                {group.hasCost ? `${formatEsNumber(group.sumTotalCost, 2)} €` : '—'}
+                                              </td>
+                                            </>
+                                          )}
+                                          <td />
+                                          {currentUserRole === 'admin' && <td />}
+                                        </tr>
+                                      </tfoot>
+                                    </table>
+                                  </div>
+
+                                  {/* Zone Chart Directly Underneath Its Own Table */}
+                                  <Suspense
+                                    fallback={
+                                      <div className="bg-[#0b0f17]/45 p-5 rounded-xl border border-gray-800 flex items-center justify-center gap-2 text-xs text-gray-400">
+                                        <Loader2 className="w-4 h-4 animate-spin text-blue-400" />
+                                        <span>Cargando gráfica de {group.label}...</span>
+                                      </div>
+                                    }
+                                  >
+                                    <ActiveFlightStockpilesChart
+                                      embedded
+                                      title={`Gráfica de Acopios — ${group.label}`}
+                                      activeFlight={group.surveys.length === 1 ? group.surveys[0] : activeFlight}
+                                      isAllFlights={group.surveys.length > 1}
+                                      surveysCount={group.surveys.length}
+                                      quarryLabel={group.quarryLabel || activeQuarry?.name}
+                                      filterSummary={`Zona ${group.label}`}
+                                      surveys={group.surveys}
+                                      stockpiles={group.stockpiles}
+                                      zones={group.zones}
+                                      theme={theme}
+                                    />
+                                  </Suspense>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+
+                        {/* Consolidated Grand Totals across all separated zones */}
+                        {(() => {
+                          const totalRowsCount = tableSortedStockpileRows.length;
+                          const totalFill = dashboardBreakdownZoneGroups.reduce((acc, g) => acc + g.sumFill, 0);
+                          const totalCut = dashboardBreakdownZoneGroups.reduce((acc, g) => acc + g.sumCut, 0);
+                          const totalNet = totalFill - totalCut;
+                          const totalTon =
+                            Math.round(
+                              dashboardBreakdownZoneGroups.reduce((acc, g) => acc + g.sumTon, 0) * 10
+                            ) / 10;
+                          const totalArea = dashboardBreakdownZoneGroups.reduce((acc, g) => acc + g.sumArea, 0);
+                          const hasGrandCost = dashboardBreakdownZoneGroups.some((g) => g.hasCost);
+                          const grandCost =
+                            Math.round(
+                              dashboardBreakdownZoneGroups.reduce((acc, g) => acc + g.sumTotalCost, 0) * 100
+                            ) / 100;
+
+                          return (
+                            <div className="hidden md:flex glass-panel p-3.5 sm:p-4 rounded-xl border border-blue-500/35 bg-[#0b1322]/90 flex-wrap items-center justify-between gap-3">
+                              <div className="text-xs sm:text-sm font-bold text-white uppercase tracking-wide flex items-center gap-2">
+                                <CubesIcon className="w-4 h-4 text-blue-400 shrink-0" />
+                                <span>
+                                  Totales Consolidados ({dashboardBreakdownZoneGroups.length} zonas · {totalRowsCount}{' '}
+                                  {totalRowsCount === 1 ? 'acopio' : 'acopios'})
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 font-mono text-xs sm:text-sm tabular-nums">
+                                <div>
+                                  <span className="text-gray-400 font-sans text-[11px] mr-1">Relleno:</span>
+                                  <strong className="text-emerald-400">+{formatEsNumber(totalFill)} m³</strong>
+                                </div>
+                                <div>
+                                  <span className="text-gray-400 font-sans text-[11px] mr-1">Desmonte:</span>
+                                  <strong className="text-red-400">-{formatEsNumber(totalCut)} m³</strong>
+                                </div>
+                                <div>
+                                  <span className="text-gray-400 font-sans text-[11px] mr-1">Neto:</span>
+                                  <strong className="text-blue-400">{formatEsNumber(totalNet)} m³</strong>
+                                </div>
+                                <div>
+                                  <span className="text-gray-400 font-sans text-[11px] mr-1">Tonelaje:</span>
+                                  <strong className="text-cyan-300">{formatEsNumber(totalTon, 1)} t</strong>
+                                </div>
+                                <div className="hidden sm:block">
+                                  <span className="text-gray-400 font-sans text-[11px] mr-1">Sup.:</span>
+                                  <strong className="text-purple-300">{formatEsNumber(totalArea)} m²</strong>
+                                </div>
+                                {hasGrandCost && (
+                                  <div>
+                                    <span className="text-gray-400 font-sans text-[11px] mr-1">Coste Total:</span>
+                                    <strong className="text-emerald-300">{formatEsNumber(grandCost, 2)} €</strong>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {/* Below Table: Active Flight & Table Stockpiles Bar Chart (shown when single zone or empty; multi-zone renders per-zone charts inside each zone card) */}
+                {!isMultiZoneSeparated && (
                 <Suspense
                   fallback={
                     <div className="glass-panel p-6 rounded-xl border border-gray-800 flex items-center justify-center gap-2 text-xs text-gray-400">
@@ -6762,16 +8290,19 @@ export default function App() {
                     theme={theme}
                   />
                 </Suspense>
+                )}
 
                 {/* Bottom: Official PDF Report Generator Card (Synced 1:1 with visible table filters; hidden on mobile < md) */}
                 <div className="hidden md:block glass-panel p-3.5 sm:p-5 rounded-xl border border-gray-800 space-y-4 min-w-0">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h3 className="font-bold text-white text-sm sm:text-base flex items-center gap-1.5">
-                        <FileText className="w-4 h-4 text-blue-500" /> Informe Técnico PDF según Filtros de Tabla
+                        <FileText className="w-4 h-4 text-blue-500" /> Informe Técnico Comparativo
                       </h3>
                       <p className="text-xs text-gray-400 mt-0.5">
-                        Selecciona uno, varios o todos los vuelos y zonas. Con 2 o más vuelos se comparan automáticamente los acopios de las mismas zonas entre vuelos con tabla de variación y gráfica comparativa.
+                        {isSingleZoneQuarry
+                          ? 'Selecciona uno, varios o todos los vuelos. Con 2 o más vuelos se comparan automáticamente los acopios entre vuelos con tabla de variación y gráfica comparativa.'
+                          : 'Selecciona uno, varios o todos los vuelos y zonas. Con 2 o más vuelos se comparan automáticamente los acopios de las mismas zonas entre vuelos con tabla de variación y gráfica comparativa.'}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -6798,7 +8329,7 @@ export default function App() {
                       </span>
                       <MultiFlightSelect
                         flights={headerSortedSurveys}
-                        zones={currentQuarryZones}
+                        zones={isSingleZoneQuarry ? [] : currentQuarryZones}
                         mode={isAllFlights ? 'all' : 'custom_flights'}
                         customModeValue="custom_flights"
                         selectedFlightIds={headerFlightSelectionIds}
@@ -6830,119 +8361,315 @@ export default function App() {
                       />
                       <p className="text-[10px] text-gray-400 leading-snug">
                         {tableFilteredSurveys.length >= 2
-                          ? 'Se incluirán tablas comparativas y gráficas por acopio entre vuelos dentro de cada zona.'
-                          : 'Marca 2 o más vuelos para comparar evolución de acopios por zona con gráfica comparativa.'}
+                          ? isSingleZoneQuarry
+                            ? 'Se incluirán tablas comparativas y gráficas por acopio entre vuelos.'
+                            : 'Se incluirán tablas comparativas y gráficas por acopio entre vuelos dentro de cada zona.'
+                          : isSingleZoneQuarry
+                            ? 'Marca 2 o más vuelos para comparar evolución de acopios con gráfica comparativa.'
+                            : 'Marca 2 o más vuelos para comparar evolución de acopios por zona con gráfica comparativa.'}
                       </p>
                     </div>
 
-                    <div className="lg:col-span-4 space-y-2 lg:border-l lg:border-r lg:border-gray-800 lg:px-4">
-                      <div>
-                        <span className="text-gray-400 text-[11px] flex items-center justify-between gap-2 mb-1">
-                          <span>Zona(s) para Tabla e Informe:</span>
-                          <span className="text-[10px] font-mono text-blue-300 font-semibold">
-                            {tableFilteredZones.length} {tableFilteredZones.length === 1 ? 'zona' : 'zonas'}
-                          </span>
-                        </span>
-                        <MultiZoneSelect
-                          zones={currentQuarryZones}
-                          quarries={scopedQuarries}
-                          selectedZoneIds={selectedZoneFilterIds}
-                          onToggleZone={handleToggleZoneFilter}
-                          onSelectAll={() => setSelectedZoneFilterIds([])}
-                          onSelectSingle={handleSelectSingleZoneFilter}
-                          disabled={currentQuarryZones.length === 0}
-                          align="left"
-                          title="Seleccionar una, varias o todas las zonas para filtrar la tabla y el informe PDF"
-                        />
-                      </div>
+                    {(() => {
+                      const hasMultiplePdfZones = tableFilteredZones.length > 1;
+                      const effectiveSingleZoneId = tableFilteredZones.some(
+                        (z) => z.id === pdfSingleZoneId
+                      )
+                        ? pdfSingleZoneId
+                        : (activeZone &&
+                            tableFilteredZones.find((z) => z.id === activeZone.id)?.id) ||
+                          tableFilteredZones[0]?.id ||
+                          0;
+                      const pdfTargetZones =
+                        hasMultiplePdfZones &&
+                        pdfZoneScopeMode === 'single' &&
+                        effectiveSingleZoneId > 0
+                          ? tableFilteredZones.filter((z) => z.id === effectiveSingleZoneId)
+                          : tableFilteredZones;
+                      const pdfTargetZoneIds = new Set(pdfTargetZones.map((z) => z.id));
+                      const pdfTargetSurveys = tableFilteredSurveys.filter((s) =>
+                        surveyIntersectsZones(s, pdfTargetZoneIds)
+                      );
+                      const pdfTargetSurveyIds = new Set(pdfTargetSurveys.map((s) => s.id));
+                      const pdfTargetStockpiles = tableFilteredStockpiles.filter((st) => {
+                        if (!pdfTargetSurveyIds.has(st.surveyId)) return false;
+                        const parentSurvey = currentSurveyByIdMap.get(st.surveyId);
+                        return stockpileMatchesZoneIds(st, parentSurvey, pdfTargetZoneIds);
+                      });
+                      const pdfOverrideIds =
+                        hasMultiplePdfZones &&
+                        pdfZoneScopeMode === 'single' &&
+                        effectiveSingleZoneId > 0
+                          ? [effectiveSingleZoneId]
+                          : undefined;
 
-                      <div>
-                        <span className="text-gray-400 text-[11px] block mb-1">
-                          Modalidad de Informe PDF:
-                        </span>
-                        <div className="grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setPdfReportType('standard')}
-                            className={`p-2 rounded-lg border text-left transition cursor-pointer ${
-                              pdfReportType === 'standard'
-                                ? 'bg-blue-600/20 border-blue-500 text-white'
-                                : 'bg-[#0b0f17] border-gray-700 text-gray-300 hover:border-gray-500'
-                            }`}
-                          >
-                            <div className="flex items-center gap-1.5 font-semibold text-[11px]">
-                              <FileText className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                              Estándar
-                            </div>
-                            <div className="text-[10px] text-gray-400 mt-0.5 leading-tight">
-                              Tabla técnica actual sin fotos
-                            </div>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setPdfReportType('photographic')}
-                            className={`p-2 rounded-lg border text-left transition cursor-pointer ${
-                              pdfReportType === 'photographic'
-                                ? 'bg-amber-600/20 border-amber-500 text-white'
-                                : 'bg-[#0b0f17] border-gray-700 text-gray-300 hover:border-gray-500'
-                            }`}
-                          >
-                            <div className="flex items-center gap-1.5 font-semibold text-[11px]">
-                              <Camera className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                              Fotográfico
-                            </div>
-                            <div className="text-[10px] text-gray-400 mt-0.5 leading-tight">
-                              Añade columna final con miniaturas ({tableFilteredStockpiles.filter((s) => Boolean(s.photoUrl)).length}/{tableFilteredStockpiles.length})
-                            </div>
-                          </button>
-                        </div>
-                      </div>
-                    </div>
+                      return (
+                        <>
+                          <div className="lg:col-span-4 space-y-2 lg:border-l lg:border-r lg:border-gray-800 lg:px-4">
+                            {!isSingleZoneQuarry ? (
+                              <div>
+                                <span className="text-gray-400 text-[11px] flex items-center justify-between gap-2 mb-1">
+                                  <span>Alcance de Zonas para el Informe PDF:</span>
+                                  <span className="text-[10px] font-mono text-blue-300 font-semibold">
+                                    {pdfTargetZones.length}{' '}
+                                    {pdfTargetZones.length === 1 ? 'zona' : 'zonas'}
+                                  </span>
+                                </span>
 
-                    <div className="lg:col-span-4 space-y-3">
-                      <div className="grid grid-cols-3 gap-2 text-[11px]">
-                        <div>
-                          <span className="text-gray-500 block">Zonas:</span>
-                          <span className="text-cyan-400 font-mono font-semibold">
-                            {tableFilteredZones.length} {tableFilteredZones.length === 1 ? 'zona' : 'zonas'}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-gray-500 block">Acopios:</span>
-                          <span className="text-white font-mono font-semibold">
-                            {tableFilteredStockpiles.length} reg.
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-gray-500 block">Vuelos:</span>
-                          <span className="text-emerald-400 font-mono font-semibold">
-                            {tableFilteredSurveys.length} sel.
-                          </span>
-                        </div>
-                      </div>
+                                {hasMultiplePdfZones ? (
+                                  <div className="space-y-2">
+                                    <div className="grid grid-cols-2 gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => setPdfZoneScopeMode('all')}
+                                        className={`px-2 py-1.5 rounded-lg border text-[11px] font-semibold transition cursor-pointer text-center ${
+                                          pdfZoneScopeMode === 'all'
+                                            ? 'bg-cyan-600/25 border-cyan-500 text-cyan-200'
+                                            : 'bg-[#0b0f17] border-gray-700 text-gray-300 hover:border-gray-500'
+                                        }`}
+                                      >
+                                        Todas ({tableFilteredZones.length})
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setPdfZoneScopeMode('single');
+                                          if (effectiveSingleZoneId > 0) {
+                                            setPdfSingleZoneId(effectiveSingleZoneId);
+                                          }
+                                        }}
+                                        className={`px-2 py-1.5 rounded-lg border text-[11px] font-semibold transition cursor-pointer text-center ${
+                                          pdfZoneScopeMode === 'single'
+                                            ? 'bg-blue-600/25 border-blue-500 text-blue-200'
+                                            : 'bg-[#0b0f17] border-gray-700 text-gray-300 hover:border-gray-500'
+                                        }`}
+                                      >
+                                        Solo una zona
+                                      </button>
+                                    </div>
+                                    {pdfZoneScopeMode === 'single' && (
+                                      <select
+                                        value={effectiveSingleZoneId}
+                                        onChange={(e) =>
+                                          setPdfSingleZoneId(parseInt(e.target.value, 10) || 0)
+                                        }
+                                        aria-label="Seleccionar una zona para el informe PDF"
+                                        className="w-full bg-[#0b0f17] border border-blue-500/50 rounded-lg px-2.5 py-1.5 text-xs text-white cursor-pointer focus:outline-none focus:ring-1 focus:ring-blue-400"
+                                      >
+                                        {tableFilteredZones.map((z) => (
+                                          <option key={z.id} value={z.id}>
+                                            {z.name} ({z.code})
+                                          </option>
+                                        ))}
+                                      </select>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <div className="px-2.5 py-1.5 rounded-lg bg-[#0b0f17] border border-gray-800 text-cyan-300 text-xs font-medium truncate">
+                                    {tableFilteredZones[0]
+                                      ? `${tableFilteredZones[0].name} (${tableFilteredZones[0].code})`
+                                      : 'Sin zonas disponibles'}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <div>
+                                <span className="text-gray-400 text-[11px] block mb-1">
+                                  Alcance del Informe PDF:
+                                </span>
+                                <div className="px-2.5 py-1.5 rounded-lg bg-[#0b0f17] border border-gray-800 text-cyan-300 text-xs font-medium truncate">
+                                  {activeQuarry?.name || 'Explotación completa'} (zona única)
+                                </div>
+                              </div>
+                            )}
 
-                      <button
-                        type="button"
-                        disabled={isGeneratingPdf || tableFilteredSurveys.length === 0 || tableFilteredZones.length === 0}
-                        onClick={() => handleGenerateZonePdf(undefined, undefined, false, pdfReportType)}
-                        className="w-full py-2.5 px-3 bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500 disabled:opacity-50 text-white rounded-lg text-xs font-bold shadow-lg flex items-center justify-center gap-2 transition cursor-pointer"
-                      >
-                        {pdfReportType === 'photographic' ? (
-                          <Camera className="w-4 h-4 shrink-0" />
-                        ) : (
-                          <FileText className="w-4 h-4 shrink-0" />
-                        )}
-                        {isGeneratingPdf
-                          ? 'Generando PDF...'
-                          : pdfReportType === 'photographic'
-                            ? `Descargar PDF Fotográfico (${tableFilteredStockpiles.length} ${
-                                tableFilteredStockpiles.length === 1 ? 'acopio' : 'acopios'
-                              })`
-                            : `Descargar PDF Estándar (${tableFilteredStockpiles.length} ${
-                                tableFilteredStockpiles.length === 1 ? 'acopio' : 'acopios'
-                              })`}
-                      </button>
-                    </div>
+                            <div>
+                              <span className="text-gray-400 text-[11px] block mb-1">
+                                Modalidad de Informe PDF:
+                              </span>
+                              <div className="grid grid-cols-3 gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setPdfReportType('simple')}
+                                  className={`p-2 rounded-lg border text-left transition cursor-pointer ${
+                                    pdfReportType === 'simple'
+                                      ? 'bg-emerald-600/20 border-emerald-500 text-white'
+                                      : 'bg-[#0b0f17] border-gray-700 text-gray-300 hover:border-gray-500'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-1.5 font-semibold text-[11px]">
+                                    <FileText className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                    Simple
+                                  </div>
+                                  <div className="text-[10px] text-gray-400 mt-0.5 leading-tight">
+                                    Sin resumen individual por acopio
+                                  </div>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setPdfReportType('standard')}
+                                  className={`p-2 rounded-lg border text-left transition cursor-pointer ${
+                                    pdfReportType === 'standard'
+                                      ? 'bg-blue-600/20 border-blue-500 text-white'
+                                      : 'bg-[#0b0f17] border-gray-700 text-gray-300 hover:border-gray-500'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-1.5 font-semibold text-[11px]">
+                                    <FileText className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                                    Estándar
+                                  </div>
+                                  <div className="text-[10px] text-gray-400 mt-0.5 leading-tight">
+                                    Tabla técnica completa sin fotos
+                                  </div>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setPdfReportType('photographic')}
+                                  className={`p-2 rounded-lg border text-left transition cursor-pointer ${
+                                    pdfReportType === 'photographic'
+                                      ? 'bg-amber-600/20 border-amber-500 text-white'
+                                      : 'bg-[#0b0f17] border-gray-700 text-gray-300 hover:border-gray-500'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-1.5 font-semibold text-[11px]">
+                                    <Camera className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                                    Fotográfico
+                                  </div>
+                                  <div className="text-[10px] text-gray-400 mt-0.5 leading-tight">
+                                    Con miniaturas (
+                                    {pdfTargetStockpiles.filter((s) => Boolean(s.photoUrl)).length}/
+                                    {pdfTargetStockpiles.length})
+                                  </div>
+                                </button>
+                              </div>
+                            </div>
+                            <div>
+                              <span className="text-gray-400 text-[11px] block mb-1">
+                                Datos opcionales en el informe:
+                              </span>
+                              <div className="grid grid-cols-2 gap-2">
+                                <button
+                                  type="button"
+                                  role="checkbox"
+                                  aria-checked={pdfIncludeDensity}
+                                  onClick={() => setPdfIncludeDensity((v) => !v)}
+                                  className={`px-2.5 py-1.5 rounded-lg border text-left transition cursor-pointer flex items-center gap-2 ${
+                                    pdfIncludeDensity
+                                      ? 'bg-amber-500/15 border-amber-500/70 text-white'
+                                      : 'bg-[#0b0f17] border-gray-800 text-gray-400 hover:border-gray-600'
+                                  }`}
+                                >
+                                  <span
+                                    className={`w-3.5 h-3.5 rounded flex items-center justify-center border shrink-0 ${
+                                      pdfIncludeDensity
+                                        ? 'bg-amber-500 border-amber-400 text-slate-950'
+                                        : 'border-gray-600 bg-transparent'
+                                    }`}
+                                  >
+                                    {pdfIncludeDensity && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                                  </span>
+                                  <span className="text-[11px] font-semibold truncate">
+                                    Densidades (t/m³)
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  role="checkbox"
+                                  aria-checked={pdfIncludeCosts}
+                                  onClick={() => setPdfIncludeCosts((v) => !v)}
+                                  className={`px-2.5 py-1.5 rounded-lg border text-left transition cursor-pointer flex items-center gap-2 ${
+                                    pdfIncludeCosts
+                                      ? 'bg-emerald-500/15 border-emerald-500/70 text-white'
+                                      : 'bg-[#0b0f17] border-gray-800 text-gray-400 hover:border-gray-600'
+                                  }`}
+                                >
+                                  <span
+                                    className={`w-3.5 h-3.5 rounded flex items-center justify-center border shrink-0 ${
+                                      pdfIncludeCosts
+                                        ? 'bg-emerald-500 border-emerald-400 text-slate-950'
+                                        : 'border-gray-600 bg-transparent'
+                                    }`}
+                                  >
+                                    {pdfIncludeCosts && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                                  </span>
+                                  <span className="text-[11px] font-semibold truncate">
+                                    Costes (€/t y €)
+                                  </span>
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="lg:col-span-4 space-y-3">
+                            <div className={`grid ${isSingleZoneQuarry ? 'grid-cols-2' : 'grid-cols-3'} gap-2 text-[11px]`}>
+                              {!isSingleZoneQuarry && (
+                                <div>
+                                  <span className="text-gray-500 block">Zonas:</span>
+                                  <span className="text-cyan-400 font-mono font-semibold">
+                                    {pdfTargetZones.length}{' '}
+                                    {pdfTargetZones.length === 1 ? 'zona' : 'zonas'}
+                                  </span>
+                                </div>
+                              )}
+                              <div>
+                                <span className="text-gray-500 block">Acopios:</span>
+                                <span className="text-white font-mono font-semibold">
+                                  {pdfTargetStockpiles.length} reg.
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-gray-500 block">Vuelos:</span>
+                                <span className="text-emerald-400 font-mono font-semibold">
+                                  {pdfTargetSurveys.length} sel.
+                                </span>
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={
+                                isGeneratingPdf ||
+                                pdfTargetSurveys.length === 0 ||
+                                pdfTargetZones.length === 0
+                              }
+                              onClick={() =>
+                                handleGenerateZonePdf(
+                                  undefined,
+                                  undefined,
+                                  false,
+                                  pdfReportType,
+                                  pdfOverrideIds,
+                                  {
+                                    includeDensity: pdfIncludeDensity,
+                                    includeCosts: pdfIncludeCosts,
+                                  }
+                                )
+                              }
+                              className="w-full py-2.5 px-3 bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500 disabled:opacity-50 text-white rounded-lg text-xs font-bold shadow-lg flex items-center justify-center gap-2 transition cursor-pointer"
+                            >
+                              {pdfReportType === 'photographic' ? (
+                                <Camera className="w-4 h-4 shrink-0" />
+                              ) : (
+                                <FileText className="w-4 h-4 shrink-0" />
+                              )}
+                              {isGeneratingPdf
+                                ? 'Generando PDF...'
+                                : pdfReportType === 'photographic'
+                                  ? `Descargar PDF Fotográfico (${pdfTargetStockpiles.length} ${
+                                      pdfTargetStockpiles.length === 1 ? 'acopio' : 'acopios'
+                                    })`
+                                  : pdfReportType === 'simple'
+                                    ? `Descargar PDF Simple (${pdfTargetStockpiles.length} ${
+                                        pdfTargetStockpiles.length === 1 ? 'acopio' : 'acopios'
+                                      })`
+                                    : `Descargar PDF Estándar (${pdfTargetStockpiles.length} ${
+                                        pdfTargetStockpiles.length === 1 ? 'acopio' : 'acopios'
+                                      })`}
+                            </button>
+                          </div>
+                        </>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
@@ -6987,14 +8714,15 @@ export default function App() {
 
           {/* TAB 5: DESCARGAS Y ENTREGABLES OFICIALES */}
           {hasQuarryScope && activeTab === 'tab-downloads' && (
-            <section className="space-y-6">
-              <div className="glass-panel p-3.5 sm:p-5 rounded-xl border border-gray-800 space-y-5 sm:space-y-6">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 border-b border-gray-800 pb-2.5 sm:pb-3">
+            <section className="space-y-4 sm:space-y-6">
+              <div className="glass-panel p-3 sm:p-5 rounded-xl border border-gray-800 space-y-3 sm:space-y-6">
+                <div className="flex items-center justify-between gap-2 sm:gap-3 border-b border-gray-800 pb-2.5 sm:pb-3">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-sm sm:text-base font-bold text-white flex items-center gap-1.5 min-w-0">
                         <Download className="w-4 h-4 text-blue-500 shrink-0" />
-                        <span className="truncate">
+                        <span className="sm:hidden truncate">Archivos</span>
+                        <span className="hidden sm:inline truncate">
                           Entregables Oficiales ·{' '}
                           <span className="text-blue-400">
                             {isAllQuarries
@@ -7004,11 +8732,14 @@ export default function App() {
                         </span>
                       </h2>
                       <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30 shrink-0">
-                        {officialDeliverables.length}{' '}
-                        {officialDeliverables.length === 1 ? 'archivo' : 'archivos'}
+                        <span className="sm:hidden">{officialDeliverables.length}</span>
+                        <span className="hidden sm:inline">
+                          {officialDeliverables.length}{' '}
+                          {officialDeliverables.length === 1 ? 'archivo' : 'archivos'}
+                        </span>
                       </span>
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px]">
+                    <div className="hidden sm:flex flex-wrap items-center gap-1.5 mt-1 text-[11px]">
                       {activeClient && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-semibold">
                           <Building className="w-3 h-3 shrink-0" /> {activeClient.name}
@@ -7047,9 +8778,11 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleOpenUploadDeliverableModal}
-                      className="self-start sm:self-center shrink-0 px-2.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg shadow inline-flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer"
+                      className="shrink-0 px-2.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg shadow inline-flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer"
                     >
-                      <Upload className="w-3.5 h-3.5 shrink-0" /> Subir archivos
+                      <Upload className="w-3.5 h-3.5 shrink-0" />
+                      <span className="sm:hidden">Subir</span>
+                      <span className="hidden sm:inline">Subir archivos</span>
                     </button>
                   )}
                 </div>
@@ -7091,7 +8824,105 @@ export default function App() {
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+                {/* Vista móvil: listado simple y mínimo */}
+                <div className="sm:hidden">
+                  {officialDeliverables.length === 0 ? (
+                    <div className="py-8 text-center text-xs text-gray-400 border border-dashed border-gray-800 rounded-xl">
+                      No hay archivos disponibles.
+                    </div>
+                  ) : (
+                    <ul className="divide-y divide-gray-800 border border-gray-800 rounded-xl overflow-hidden bg-[#0b0f17]/40">
+                      {officialDeliverables.map((item) => {
+                        const meta = getDeliverableMeta(item.category);
+                        const Icon = meta.icon;
+                        const linkedFlight = item.surveyId
+                          ? surveyByIdMap.get(item.surveyId)
+                          : undefined;
+                        const linkedQuarry = quarryByIdMap.get(item.quarryId);
+                        const linkedClient = linkedQuarry
+                          ? clientByIdMap.get(linkedQuarry.clientId)
+                          : undefined;
+                        const displayClientFolder =
+                          item.clientFolder ||
+                          buildClientFolderName(
+                            item.clientCode || linkedClient?.code,
+                            item.clientName || linkedClient?.name,
+                            linkedClient?.id
+                          );
+                        const flightSub =
+                          item.flightSubFolder ||
+                          (linkedFlight ? buildFlightSubFolderName(linkedFlight.flightCode, linkedFlight.notes) : '');
+                        const displayPath =
+                          item.relativePath ||
+                          `storage/${displayClientFolder}/${flightSub ? `${flightSub}/` : ''}${item.fileName}`;
+                        const triggerDownload = () => {
+                          if (item.isServerStored && item.hasPhysicalFile) {
+                            const a = document.createElement('a');
+                            const token = localStorage.getItem('ingeodron_token');
+                            a.href = `/api/deliverables/${item.id}/download${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+                            a.download = item.fileName;
+                            document.body.appendChild(a);
+                            a.click();
+                            document.body.removeChild(a);
+                            showToast('Descarga Entregable', `Descargando ${item.fileName} desde ${displayPath}`);
+                          } else {
+                            downloadDeliverableFile(item);
+                            showToast('Descarga Entregable', `Descargando ${item.fileName} en el navegador.`);
+                          }
+                        };
+
+                        return (
+                          <li
+                            key={item.id}
+                            className="flex items-center justify-between gap-2 px-3 py-2.5 transition-colors hover:bg-gray-800/40"
+                          >
+                            <button
+                              type="button"
+                              onClick={triggerDownload}
+                              className="flex items-center gap-2 min-w-0 flex-1 text-left bg-transparent cursor-pointer"
+                              title={`Descargar ${item.fileName}`}
+                            >
+                              <Icon className={`w-4 h-4 shrink-0 ${meta.color}`} />
+                              <span className="text-xs font-medium text-white truncate min-w-0">
+                                {item.fileName}
+                              </span>
+                              {item.fileSize && (
+                                <span className="text-[10px] font-mono text-gray-400 shrink-0">
+                                  {item.fileSize}
+                                </span>
+                              )}
+                            </button>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {currentUserRole === 'admin' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteDeliverable(item)}
+                                  className="p-1.5 text-gray-400 hover:text-red-400 rounded-lg hover:bg-red-500/10 transition cursor-pointer"
+                                  title="Eliminar archivo"
+                                  aria-label={`Eliminar ${item.fileName}`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={triggerDownload}
+                                className="p-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg transition cursor-pointer"
+                                title={`Descargar ${item.fileName}`}
+                                aria-label={`Descargar ${item.fileName}`}
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+
+                {/* Vista escritorio / tablet: tarjetas completas */}
+                <div className="hidden sm:grid sm:grid-cols-2 xl:grid-cols-4 gap-4">
                   {officialDeliverables.length === 0 ? (
                     <div className="col-span-full py-10 text-center text-xs text-gray-400 border border-dashed border-gray-800 rounded-xl">
                       No hay entregables oficiales registrados para{' '}
@@ -7177,25 +9008,27 @@ export default function App() {
                             )}
                           </div>
 
-                          <div className="space-y-1 text-[10px] text-gray-400 font-mono bg-[#0b0f17]/60 p-2 rounded border border-gray-800">
-                            <div className="flex items-start gap-1">
-                              <FolderOpen className="w-3 h-3 text-emerald-400 shrink-0 mt-0.5" />
-                              <span className="text-emerald-400 break-all">{displayPath}</span>
+                          {authenticatedRole === 'admin' && currentUserRole === 'admin' && (
+                            <div className="space-y-1 text-[10px] text-gray-400 font-mono bg-[#0b0f17]/60 p-2 rounded border border-gray-800">
+                              <div className="flex items-start gap-1">
+                                <FolderOpen className="w-3 h-3 text-emerald-400 shrink-0 mt-0.5" />
+                                <span className="text-emerald-400 break-all">{displayPath}</span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2 pt-0.5">
+                                <span>📅 {formatDateEu(item.uploadDate)}</span>
+                                {linkedFlight && (
+                                  <span className="text-blue-300 truncate">{linkedFlight.flightCode}</span>
+                                )}
+                              </div>
+                              <div className="text-[9px]">
+                                {item.isServerStored && item.hasPhysicalFile ? (
+                                  <span className="text-emerald-400">● Archivo real compartido en servidor</span>
+                                ) : (
+                                  <span className="text-amber-400/80">○ Registro de muestra (descarga generada)</span>
+                                )}
+                              </div>
                             </div>
-                            <div className="flex items-center justify-between gap-2 pt-0.5">
-                              <span>📅 {formatDateEu(item.uploadDate)}</span>
-                              {linkedFlight && (
-                                <span className="text-blue-300 truncate">{linkedFlight.flightCode}</span>
-                              )}
-                            </div>
-                            <div className="text-[9px]">
-                              {item.isServerStored && item.hasPhysicalFile ? (
-                                <span className="text-emerald-400">● Archivo real compartido en servidor</span>
-                              ) : (
-                                <span className="text-amber-400/80">○ Registro de muestra (descarga generada)</span>
-                              )}
-                            </div>
-                          </div>
+                          )}
 
                           <div className="flex items-center gap-2">
                             <button
@@ -7547,38 +9380,39 @@ export default function App() {
               </div>
 
               <form onSubmit={handleSaveStockpile} className="space-y-3 text-xs">
-                <div>
-                  <label className="block text-gray-300 font-medium mb-1">Vuelo / Levantamiento Vinculado:</label>
-                  <select
-                    required
-                    disabled={currentUserRole !== 'admin'}
-                    value={modalStockpileData.surveyId}
-                    onChange={(e) => {
-                      const nextSurveyId = parseInt(e.target.value, 10);
-                      const nextSurvey = currentSurveys.find((s) => s.id === nextSurveyId);
-                      const nextZones = nextSurvey ? getSurveyZones(nextSurvey, currentQuarryZones) : [];
-                      setModalStockpileData({
-                        ...modalStockpileData,
-                        surveyId: nextSurveyId,
-                        zoneId: nextZones.some((z) => z.id === modalStockpileData.zoneId)
-                          ? modalStockpileData.zoneId
-                          : nextZones[0]?.id || 0,
-                      });
-                    }}
-                    className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white cursor-pointer disabled:opacity-60"
-                  >
-                    {currentSurveys.map((s) => {
-                      const zLabel = formatSurveyZonesLabel(s, currentQuarryZones);
-                      return (
-                        <option key={s.id} value={s.id}>
-                          {s.flightCode} ({formatDateEu(s.surveyDate)}){zLabel ? ` — ${zLabel}` : ''}
-                        </option>
-                      );
-                    })}
-                  </select>
-                </div>
+                {currentUserRole === 'admin' && (
+                  <div>
+                    <label className="block text-gray-300 font-medium mb-1">Vuelo / Levantamiento Vinculado:</label>
+                    <select
+                      required
+                      value={modalStockpileData.surveyId}
+                      onChange={(e) => {
+                        const nextSurveyId = parseInt(e.target.value, 10);
+                        const nextSurvey = currentSurveys.find((s) => s.id === nextSurveyId);
+                        const nextZones = nextSurvey ? getSurveyZones(nextSurvey, currentQuarryZones) : [];
+                        setModalStockpileData({
+                          ...modalStockpileData,
+                          surveyId: nextSurveyId,
+                          zoneId: nextZones.some((z) => z.id === modalStockpileData.zoneId)
+                            ? modalStockpileData.zoneId
+                            : nextZones[0]?.id || 0,
+                        });
+                      }}
+                      className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white cursor-pointer disabled:opacity-60"
+                    >
+                      {currentSurveys.map((s) => {
+                        const zLabel = formatSurveyZonesLabel(s, currentQuarryZones);
+                        return (
+                          <option key={s.id} value={s.id}>
+                            {s.flightCode} ({formatDateEu(s.surveyDate)}){zLabel ? ` — ${zLabel}` : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                )}
 
-                {(() => {
+                {currentUserRole === 'admin' && !isSingleZoneQuarry && (() => {
                   const selectedSurveyForModal =
                     currentSurveys.find((s) => s.id === modalStockpileData.surveyId) ||
                     surveys.find((s) => s.id === modalStockpileData.surveyId);
@@ -7588,19 +9422,66 @@ export default function App() {
                         currentQuarryZones.length > 0 ? currentQuarryZones : zones
                       )
                     : [];
+                  const modalQuarryId = modalFlightZones[0]?.quarryId ?? activeQuarry?.id;
+                  const modalQuarry =
+                    modalQuarryId !== undefined
+                      ? quarries.find((q) => q.id === modalQuarryId)
+                      : activeQuarry;
+                  const modalClient = modalQuarry
+                    ? clients.find((c) => c.id === modalQuarry.clientId)
+                    : activeClient;
+                  const sameQuarryZones =
+                    modalQuarryId !== undefined
+                      ? zones.filter(
+                          (z) =>
+                            z.quarryId === modalQuarryId &&
+                            (!modalQuarry ||
+                              quarries.find((q) => q.id === z.quarryId)?.clientId ===
+                                modalQuarry.clientId)
+                        )
+                      : modalFlightZones;
+                  const selectableZones =
+                    currentUserRole === 'admin' ? sameQuarryZones : modalFlightZones;
+                  const flightZoneIdSet = new Set(modalFlightZones.map((z) => z.id));
+                  const otherQuarryZones =
+                    currentUserRole === 'admin'
+                      ? sameQuarryZones.filter((z) => !flightZoneIdSet.has(z.id))
+                      : [];
                   const effectiveZoneValue =
-                    modalFlightZones.length === 1
-                      ? modalFlightZones[0].id
-                      : modalFlightZones.some((z) => z.id === modalStockpileData.zoneId)
-                        ? modalStockpileData.zoneId
+                    selectableZones.some((z) => z.id === modalStockpileData.zoneId)
+                      ? modalStockpileData.zoneId
+                      : modalFlightZones.length === 1
+                        ? modalFlightZones[0].id
                         : 0;
+                  const selectedZoneObj = selectableZones.find((z) => z.id === effectiveZoneValue);
+                  const isMovingToOtherQuarryZone =
+                    currentUserRole === 'admin' &&
+                    effectiveZoneValue > 0 &&
+                    !flightZoneIdSet.has(effectiveZoneValue);
+                  const currentFlightSiblingCount = selectedSurveyForModal
+                    ? stockpiles.filter((st) => st.surveyId === selectedSurveyForModal.id).length
+                    : 0;
+                  const canReassignFlight =
+                    modalStockpileData.id === 'new' || currentFlightSiblingCount > 1;
+                  const targetZoneLatestSurvey =
+                    isMovingToOtherQuarryZone && canReassignFlight
+                      ? currentSurveys
+                          .filter(
+                            (s) =>
+                              s.id !== modalStockpileData.surveyId &&
+                              surveyHasZone(s, effectiveZoneValue)
+                          )
+                          .sort((a, b) => b.surveyDate.localeCompare(a.surveyDate))[0]
+                      : undefined;
                   return (
                     <div>
                       <label className="block text-gray-300 font-medium mb-1">
-                        Zona Asignada (según vuelo):
+                        {currentUserRole === 'admin'
+                          ? 'Zona Asignada (misma cantera y cliente):'
+                          : 'Zona Asignada (según vuelo):'}
                       </label>
                       <select
-                        disabled={currentUserRole !== 'admin' || modalFlightZones.length === 0}
+                        disabled={currentUserRole !== 'admin' || selectableZones.length === 0}
                         value={effectiveZoneValue}
                         onChange={(e) =>
                           setModalStockpileData({
@@ -7610,14 +9491,34 @@ export default function App() {
                         }
                         className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white cursor-pointer disabled:opacity-60"
                       >
-                        {modalFlightZones.length === 0 ? (
-                          <option value={0}>Sin zonas asociadas a este vuelo</option>
+                        {selectableZones.length === 0 ? (
+                          <option value={0}>Sin zonas asociadas a esta cantera</option>
+                        ) : otherQuarryZones.length > 0 ? (
+                          <>
+                            {modalFlightZones.length > 1 && effectiveZoneValue === 0 && (
+                              <option value={0}>Todas las zonas del vuelo</option>
+                            )}
+                            <optgroup label="Zonas actuales del vuelo">
+                              {modalFlightZones.map((z) => (
+                                <option key={z.id} value={z.id}>
+                                  {z.name} ({z.code})
+                                </option>
+                              ))}
+                            </optgroup>
+                            <optgroup label="Otras zonas de la misma cantera">
+                              {otherQuarryZones.map((z) => (
+                                <option key={z.id} value={z.id}>
+                                  {z.name} ({z.code})
+                                </option>
+                              ))}
+                            </optgroup>
+                          </>
                         ) : (
                           <>
                             {modalFlightZones.length > 1 && effectiveZoneValue === 0 && (
                               <option value={0}>Todas las zonas del vuelo</option>
                             )}
-                            {modalFlightZones.map((z) => (
+                            {selectableZones.map((z) => (
                               <option key={z.id} value={z.id}>
                                 {z.name} ({z.code})
                               </option>
@@ -7625,6 +9526,37 @@ export default function App() {
                           </>
                         )}
                       </select>
+                      {currentUserRole === 'admin' && modalQuarry && (
+                        <p className="text-[10px] text-gray-400 mt-1">
+                          Ámbito permitido: <span className="text-gray-300">{modalQuarry.name}</span>
+                          {modalClient ? ` · ${modalClient.name}` : ''}
+                        </p>
+                      )}
+                      {isMovingToOtherQuarryZone && selectedZoneObj && (
+                        <div className="mt-2 p-2 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-[11px] text-cyan-200 space-y-1.5">
+                          <p>
+                            Al guardar, el acopio pasará a <strong>{selectedZoneObj.name}</strong> y el vuelo{' '}
+                            <span className="font-mono">{selectedSurveyForModal?.flightCode}</span> quedará
+                            vinculado también a esta zona.
+                          </p>
+                          {targetZoneLatestSurvey && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setModalStockpileData({
+                                  ...modalStockpileData,
+                                  surveyId: targetZoneLatestSurvey.id,
+                                  zoneId: selectedZoneObj.id,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-100 font-medium cursor-pointer transition"
+                            >
+                              O mover al vuelo {targetZoneLatestSurvey.flightCode} (
+                              {formatDateEu(targetZoneLatestSurvey.surveyDate)})
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })()}
@@ -7827,42 +9759,41 @@ export default function App() {
                   })()}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-gray-300 font-medium mb-1">Relleno (+m³):</label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      disabled={currentUserRole !== 'admin'}
-                      value={modalStockpileData.relleno}
-                      onChange={(e) => setModalStockpileData({ ...modalStockpileData, relleno: parseFloat(e.target.value) || 0 })}
-                      className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white font-mono disabled:opacity-60 disabled:cursor-not-allowed"
-                    />
+                {currentUserRole === 'admin' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-gray-300 font-medium mb-1">Relleno (+m³):</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={modalStockpileData.relleno}
+                        onChange={(e) => setModalStockpileData({ ...modalStockpileData, relleno: parseFloat(e.target.value) || 0 })}
+                        className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white font-mono disabled:opacity-60 disabled:cursor-not-allowed"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-gray-300 font-medium mb-1">Desmonte (-m³):</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={modalStockpileData.desmonte}
+                        onChange={(e) => setModalStockpileData({ ...modalStockpileData, desmonte: parseFloat(e.target.value) || 0 })}
+                        className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white font-mono disabled:opacity-60 disabled:cursor-not-allowed"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-gray-300 font-medium mb-1">Superficie (m²):</label>
+                      <input
+                        type="number"
+                        step="1"
+                        min="0"
+                        value={modalStockpileData.areaM2}
+                        onChange={(e) => setModalStockpileData({ ...modalStockpileData, areaM2: parseFloat(e.target.value) || 0 })}
+                        className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-purple-300 font-mono disabled:opacity-60 disabled:cursor-not-allowed"
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-gray-300 font-medium mb-1">Desmonte (-m³):</label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      disabled={currentUserRole !== 'admin'}
-                      value={modalStockpileData.desmonte}
-                      onChange={(e) => setModalStockpileData({ ...modalStockpileData, desmonte: parseFloat(e.target.value) || 0 })}
-                      className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-white font-mono disabled:opacity-60 disabled:cursor-not-allowed"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-gray-300 font-medium mb-1">Superficie (m²):</label>
-                    <input
-                      type="number"
-                      step="1"
-                      min="0"
-                      disabled={currentUserRole !== 'admin'}
-                      value={modalStockpileData.areaM2}
-                      onChange={(e) => setModalStockpileData({ ...modalStockpileData, areaM2: parseFloat(e.target.value) || 0 })}
-                      className="w-full bg-[#0b0f17] border border-gray-700 rounded-lg p-2 text-purple-300 font-mono disabled:opacity-60 disabled:cursor-not-allowed"
-                    />
-                  </div>
-                </div>
+                )}
 
                 <div>
                   <label className="block text-gray-300 font-medium mb-1">Observaciones (opcional):</label>
@@ -7877,7 +9808,7 @@ export default function App() {
                 </div>
 
                 {/* Fotografía del Acopio */}
-                {(() => {
+                {currentUserRole === 'admin' && (() => {
                   const previewSrc =
                     pendingStockpilePhotoPreview ||
                     (modalStockpileData.photoUrl ? getAuthenticatedPhotoSrc(modalStockpileData.photoUrl) : '');
@@ -8075,18 +10006,20 @@ export default function App() {
               </div>
 
               <form onSubmit={handleSaveFlight} className="space-y-3 text-xs">
-                <MultiZonePicker
-                  zones={currentQuarryZones}
-                  selectedZoneIds={modalFlightData.zoneIds}
-                  quarries={quarries}
-                  onChange={(nextZoneIds) =>
-                    setModalFlightData((prev) => ({
-                      ...prev,
-                      zoneIds: nextZoneIds,
-                      zoneId: nextZoneIds[0] || prev.zoneId,
-                    }))
-                  }
-                />
+                {!isSingleZoneQuarry && (
+                  <MultiZonePicker
+                    zones={currentQuarryZones}
+                    selectedZoneIds={modalFlightData.zoneIds}
+                    quarries={quarries}
+                    onChange={(nextZoneIds) =>
+                      setModalFlightData((prev) => ({
+                        ...prev,
+                        zoneIds: nextZoneIds,
+                        zoneId: nextZoneIds[0] || prev.zoneId,
+                      }))
+                    }
+                  />
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
@@ -8159,6 +10092,7 @@ export default function App() {
                 <FlightPhotosFormSection
                   selectedZoneIds={modalFlightData.zoneIds}
                   zones={zones}
+                  singleZoneQuarry={isSingleZoneQuarry}
                   generalPhotoUrl={modalFlightExistingPhotoUrl}
                   generalPhotoFileName={modalFlightExistingPhotoFileName}
                   pendingGeneralFile={pendingFlightGeneralFile}
@@ -8933,7 +10867,7 @@ export default function App() {
             }}
             className={`mobile-nav-btn min-h-[48px] py-1 px-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 text-[10px] transition active:scale-[0.96] cursor-pointer ${
               activeTab === 'tab-flights'
-                ? 'mobile-nav-btn-active mobile-nav-btn-active-blue font-bold text-white'
+                ? 'mobile-nav-btn-active mobile-nav-btn-active-cyan font-bold text-white'
                 : 'mobile-nav-btn-idle font-semibold text-white'
             }`}
           >
@@ -8949,7 +10883,7 @@ export default function App() {
             }}
             className={`mobile-nav-btn min-h-[48px] py-1 px-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 text-[10px] transition active:scale-[0.96] cursor-pointer ${
               activeTab === 'tab-dashboard'
-                ? 'mobile-nav-btn-active mobile-nav-btn-active-blue font-bold text-white'
+                ? 'mobile-nav-btn-active mobile-nav-btn-active-cyan font-bold text-white'
                 : 'mobile-nav-btn-idle font-semibold text-white'
             }`}
           >
@@ -8983,7 +10917,7 @@ export default function App() {
             }}
             className={`mobile-nav-btn min-h-[48px] py-1 px-1 rounded-xl border flex flex-col items-center justify-center gap-0.5 text-[10px] transition active:scale-[0.96] cursor-pointer ${
               activeTab === 'tab-downloads'
-                ? 'mobile-nav-btn-active mobile-nav-btn-active-blue font-bold text-white'
+                ? 'mobile-nav-btn-active mobile-nav-btn-active-cyan font-bold text-white'
                 : 'mobile-nav-btn-idle font-semibold text-white'
             }`}
           >
@@ -9000,7 +10934,7 @@ export default function App() {
                 activeTab === 'tab-web-viewer' ||
                 activeTab === 'tab-clients-admin' ||
                 activeTab === 'tab-settings'
-                  ? 'mobile-nav-btn-active mobile-nav-btn-active-amber font-bold text-white'
+                  ? 'mobile-nav-btn-active mobile-nav-btn-active-cyan font-bold text-white'
                   : 'mobile-nav-btn-idle font-semibold text-white'
               }`}
               aria-expanded={mobileMoreOpen}
@@ -9030,6 +10964,379 @@ export default function App() {
         </div>
       </nav>
 
+      {/* MODAL: CONFIGURACIÓN DE REPORTE PDF (tipo, inclusión de densidades/costes y selección de zonas) */}
+      {showPdfZoneScopeModal && tableFilteredZones.length > 0 && (() => {
+        const hasMultipleZonesInModal = tableFilteredZones.length > 1;
+        const effectiveSingleZoneId = tableFilteredZones.some((z) => z.id === pdfSingleZoneId)
+          ? pdfSingleZoneId
+          : tableFilteredZones[0].id;
+        const selectedZonesForPreview =
+          hasMultipleZonesInModal && pdfZoneScopeMode === 'single'
+            ? tableFilteredZones.filter((z) => z.id === effectiveSingleZoneId)
+            : tableFilteredZones;
+        const previewZoneIds = new Set(selectedZonesForPreview.map((z) => z.id));
+        const previewSurveys = tableFilteredSurveys.filter((s) =>
+          surveyIntersectsZones(s, previewZoneIds)
+        );
+        const previewSurveyIds = new Set(previewSurveys.map((s) => s.id));
+        const previewStockpiles = tableFilteredStockpiles.filter((st) => {
+          if (!previewSurveyIds.has(st.surveyId)) return false;
+          const parentSurvey = currentSurveyByIdMap.get(st.surveyId);
+          return stockpileMatchesZoneIds(st, parentSurvey, previewZoneIds);
+        });
+        const previewHasCosts = previewStockpiles.some(
+          (st) =>
+            typeof st.costPerTonEur === 'number' &&
+            Number.isFinite(st.costPerTonEur) &&
+            st.costPerTonEur > 0
+        );
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+            onClick={() => setShowPdfZoneScopeModal(false)}
+          >
+            <div
+              className="glass-panel w-full max-w-md p-4 sm:p-6 rounded-2xl border border-gray-700 shadow-2xl space-y-4 max-h-[90dvh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-gray-800 pb-3">
+                <h3 className="font-bold text-white text-base flex items-center gap-2">
+                  {pdfReportType === 'photographic' ? (
+                    <Camera className="w-5 h-5 text-amber-400 shrink-0" />
+                  ) : pdfReportType === 'simple' ? (
+                    <FileText className="w-5 h-5 text-emerald-400 shrink-0" />
+                  ) : (
+                    <FileText className="w-5 h-5 text-blue-400 shrink-0" />
+                  )}
+                  <span>Configurar Reporte PDF</span>
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowPdfZoneScopeModal(false)}
+                  className="text-gray-400 hover:text-white cursor-pointer"
+                  aria-label="Cerrar configurador de reporte PDF"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="space-y-3 text-xs">
+                <div>
+                  <span className="text-[11px] text-gray-400 block mb-1.5">Tipo de informe PDF:</span>
+                  <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Modalidad del informe PDF">
+                    <button
+                      type="button"
+                      onClick={() => setPdfReportType('simple')}
+                      className={`px-2 py-1.5 rounded-lg border text-[11px] font-semibold transition cursor-pointer flex items-center justify-center gap-1 ${
+                        pdfReportType === 'simple'
+                          ? 'bg-emerald-600/20 border-emerald-500 text-white'
+                          : 'bg-[#0b0f17] border-gray-800 text-gray-400 hover:border-gray-600 hover:text-white'
+                      }`}
+                      title="Misma plantilla sin el capítulo de Resumen Individual por Vuelo, Zona y Acopio"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      Simple
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPdfReportType('standard')}
+                      className={`px-2 py-1.5 rounded-lg border text-[11px] font-semibold transition cursor-pointer flex items-center justify-center gap-1 ${
+                        pdfReportType === 'standard'
+                          ? 'bg-blue-600/20 border-blue-500 text-white'
+                          : 'bg-[#0b0f17] border-gray-800 text-gray-400 hover:border-gray-600 hover:text-white'
+                      }`}
+                    >
+                      <FileText className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                      Estándar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPdfReportType('photographic')}
+                      className={`px-2 py-1.5 rounded-lg border text-[11px] font-semibold transition cursor-pointer flex items-center justify-center gap-1 ${
+                        pdfReportType === 'photographic'
+                          ? 'bg-amber-600/20 border-amber-500 text-white'
+                          : 'bg-[#0b0f17] border-gray-800 text-gray-400 hover:border-gray-600 hover:text-white'
+                      }`}
+                    >
+                      <Camera className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      Fotográfico
+                    </button>
+                  </div>
+                </div>
+
+                {/* Optional data inclusion checkboxes (Densities & Costs) */}
+                <div>
+                  <span className="text-[11px] text-gray-400 block mb-1.5">
+                    Datos a incluir en el informe seleccionado:
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={pdfIncludeDensity}
+                      onClick={() => setPdfIncludeDensity((v) => !v)}
+                      className={`px-3 py-2 rounded-xl border text-left transition cursor-pointer flex items-center gap-2.5 ${
+                        pdfIncludeDensity
+                          ? 'bg-amber-500/15 border-amber-500/80 text-white'
+                          : 'bg-[#0b0f17] border-gray-800 text-gray-400 hover:border-gray-600'
+                      }`}
+                    >
+                      <span
+                        className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                          pdfIncludeDensity
+                            ? 'bg-amber-500 border-amber-400 text-slate-950'
+                            : 'border-gray-600 bg-transparent'
+                        }`}
+                      >
+                        {pdfIncludeDensity && <Check className="w-3 h-3 stroke-[3]" />}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[11px] leading-tight">
+                          Incluir densidades
+                        </div>
+                        <div className="text-[10px] text-gray-400 leading-tight mt-0.5">
+                          Columna y valores (t/m³)
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={pdfIncludeCosts}
+                      onClick={() => setPdfIncludeCosts((v) => !v)}
+                      className={`px-3 py-2 rounded-xl border text-left transition cursor-pointer flex items-center gap-2.5 ${
+                        pdfIncludeCosts
+                          ? 'bg-emerald-500/15 border-emerald-500/80 text-white'
+                          : 'bg-[#0b0f17] border-gray-800 text-gray-400 hover:border-gray-600'
+                      }`}
+                    >
+                      <span
+                        className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                          pdfIncludeCosts
+                            ? 'bg-emerald-500 border-emerald-400 text-slate-950'
+                            : 'border-gray-600 bg-transparent'
+                        }`}
+                      >
+                        {pdfIncludeCosts && <Check className="w-3 h-3 stroke-[3]" />}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[11px] leading-tight">
+                          Incluir costes
+                        </div>
+                        <div className="text-[10px] text-gray-400 leading-tight mt-0.5">
+                          {previewHasCosts ? 'Unitarios (€/t) y totales (€)' : 'Sin costes asignados'}
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
+                {hasMultipleZonesInModal ? (
+                  <>
+                    <p className="text-gray-300 leading-relaxed">
+                      Esta explotación dispone de <strong>{tableFilteredZones.length} zonas</strong>. Elige si deseas generar el informe PDF con todas las zonas o únicamente con una zona concreta:
+                    </p>
+
+                    {/* Option 1: All zones */}
+                    <button
+                      type="button"
+                      onClick={() => setPdfZoneScopeMode('all')}
+                      className={`w-full p-3 rounded-xl border text-left transition cursor-pointer flex items-start gap-3 ${
+                        pdfZoneScopeMode === 'all'
+                          ? 'bg-cyan-600/15 border-cyan-500 text-white'
+                          : 'bg-[#0b0f17] border-gray-800 text-gray-300 hover:border-gray-600'
+                      }`}
+                    >
+                      <span
+                        className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                          pdfZoneScopeMode === 'all'
+                            ? 'border-cyan-400 bg-cyan-500/20'
+                            : 'border-gray-600'
+                        }`}
+                      >
+                        {pdfZoneScopeMode === 'all' && (
+                          <span className="w-2 h-2 rounded-full bg-cyan-400" />
+                        )}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-bold text-white flex items-center justify-between gap-2">
+                          <span>Todas las zonas ({tableFilteredZones.length})</span>
+                          <span className="text-[11px] font-mono text-cyan-300">
+                            {tableFilteredStockpiles.length} acopios
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-gray-400 mt-0.5">
+                          Incluye todas las zonas visibles, sus tablas de acopios y gráficas en un único PDF.
+                        </p>
+                      </div>
+                    </button>
+
+                    {/* Option 2: Single zone */}
+                    <div
+                      className={`rounded-xl border transition ${
+                        pdfZoneScopeMode === 'single'
+                          ? 'bg-blue-600/10 border-blue-500'
+                          : 'bg-[#0b0f17] border-gray-800 hover:border-gray-600'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPdfZoneScopeMode('single');
+                          setPdfSingleZoneId(effectiveSingleZoneId);
+                        }}
+                        className="w-full p-3 text-left cursor-pointer flex items-start gap-3"
+                      >
+                        <span
+                          className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                            pdfZoneScopeMode === 'single'
+                              ? 'border-blue-400 bg-blue-500/20'
+                              : 'border-gray-600'
+                          }`}
+                        >
+                          {pdfZoneScopeMode === 'single' && (
+                            <span className="w-2 h-2 rounded-full bg-blue-400" />
+                          )}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-bold text-white">Solo una zona</div>
+                          <p className="text-[11px] text-gray-400 mt-0.5">
+                            Genera el informe PDF centrado exclusivamente en la zona seleccionada.
+                          </p>
+                        </div>
+                      </button>
+
+                      {pdfZoneScopeMode === 'single' && (
+                        <div className="px-3 pb-3 pt-1 space-y-1.5 border-t border-blue-500/20">
+                          {tableFilteredZones.map((z) => {
+                            const zIdSet = new Set([z.id]);
+                            const zSurveys = tableFilteredSurveys.filter((s) =>
+                              surveyIntersectsZones(s, zIdSet)
+                            );
+                            const zSurveyIds = new Set(zSurveys.map((s) => s.id));
+                            const zStockpilesCount = tableFilteredStockpiles.filter((st) => {
+                              if (!zSurveyIds.has(st.surveyId)) return false;
+                              const parentSurvey = currentSurveyByIdMap.get(st.surveyId);
+                              return stockpileMatchesZoneIds(st, parentSurvey, zIdSet);
+                            }).length;
+                            const isSelected = z.id === effectiveSingleZoneId;
+                            return (
+                              <button
+                                key={`pdf-zone-opt-${z.id}`}
+                                type="button"
+                                onClick={() => setPdfSingleZoneId(z.id)}
+                                className={`w-full px-2.5 py-2 rounded-lg border text-left transition cursor-pointer flex items-center justify-between gap-2 ${
+                                  isSelected
+                                    ? 'bg-blue-600/25 border-blue-400 text-white'
+                                    : 'bg-[#0b0f17]/80 border-gray-800 text-gray-300 hover:border-gray-600'
+                                }`}
+                              >
+                                <div className="min-w-0 flex items-center gap-2">
+                                  <MapPin
+                                    className={`w-3.5 h-3.5 shrink-0 ${
+                                      isSelected ? 'text-cyan-300' : 'text-gray-500'
+                                    }`}
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="font-semibold truncate">{z.name}</div>
+                                    <div className="text-[10px] font-mono text-gray-400">{z.code}</div>
+                                  </div>
+                                </div>
+                                <span className="text-[10px] font-mono text-cyan-300 shrink-0 whitespace-nowrap">
+                                  {zStockpilesCount} {zStockpilesCount === 1 ? 'acopio' : 'acopios'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <div className="px-3 py-2.5 rounded-xl border border-gray-800 bg-[#0b0f17] flex items-center justify-between gap-2">
+                    <div className="min-w-0 flex items-center gap-2">
+                      <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="font-semibold text-white truncate">
+                          {isSingleZoneQuarry
+                            ? activeQuarry?.name || tableFilteredZones[0]?.name
+                            : tableFilteredZones[0]?.name}
+                        </div>
+                        <div className="text-[10px] text-gray-400">
+                          {isSingleZoneQuarry ? 'Explotación (zona única)' : 'Zona seleccionada'}
+                        </div>
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-mono text-cyan-300 shrink-0">
+                      {previewStockpiles.length} acopios
+                    </span>
+                  </div>
+                )}
+
+                {/* Modal footer summary + actions */}
+                <div className="pt-2 border-t border-gray-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div className="text-[11px] text-gray-400 font-mono">
+                    {selectedZonesForPreview.length}{' '}
+                    {selectedZonesForPreview.length === 1 ? 'zona' : 'zonas'} ·{' '}
+                    {previewStockpiles.length}{' '}
+                    {previewStockpiles.length === 1 ? 'acopio' : 'acopios'} ·{' '}
+                    {previewSurveys.length}{' '}
+                    {previewSurveys.length === 1 ? 'vuelo' : 'vuelos'}
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowPdfZoneScopeModal(false)}
+                      className="px-3 py-2 rounded-lg bg-[#0b0f17] hover:bg-gray-800 border border-gray-700 text-gray-300 font-semibold cursor-pointer transition"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isGeneratingPdf || previewSurveys.length === 0}
+                      onClick={() => {
+                        const override =
+                          hasMultipleZonesInModal && pdfZoneScopeMode === 'single'
+                            ? [effectiveSingleZoneId]
+                            : undefined;
+                        setShowPdfZoneScopeModal(false);
+                        void handleGenerateZonePdf(
+                          undefined,
+                          undefined,
+                          false,
+                          pdfReportType,
+                          override,
+                          {
+                            includeDensity: pdfIncludeDensity,
+                            includeCosts: pdfIncludeCosts,
+                          }
+                        );
+                      }}
+                      className="px-4 py-2 rounded-lg bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500 disabled:opacity-50 text-white font-bold shadow flex items-center gap-1.5 cursor-pointer transition"
+                    >
+                      {pdfReportType === 'photographic' ? (
+                        <Camera className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <FileText className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>
+                        {pdfReportType === 'photographic'
+                          ? 'Generar PDF Fotográfico'
+                          : pdfReportType === 'simple'
+                            ? 'Generar PDF Simple'
+                            : 'Generar Reporte PDF'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* MOBILE "MÁS" BOTTOM SHEET (Admin extra tabs, role toggle & profile info) */}
       {mobileMoreOpen && authenticatedRole === 'admin' && (
         <div
@@ -9044,7 +11351,7 @@ export default function App() {
               <div className="min-w-0">
                 <p className="text-sm font-bold text-white truncate">{loggedUserName}</p>
                 <p className="text-[11px] font-mono text-blue-400 truncate">
-                  {userEmail || (loggedUsername ? `@${loggedUsername}` : '@admin')} · INGEODRON v6.50
+                  {userEmail || (loggedUsername ? `@${loggedUsername}` : '@admin')} · INGEODRON v7.00
                 </p>
               </div>
               <button
